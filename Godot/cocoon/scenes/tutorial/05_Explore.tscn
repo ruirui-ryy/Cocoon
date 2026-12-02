@@ -85,3 +85,12 @@ target_scene = "res://scenes/tutorial/09_Foundry.tscn"
 portal_title = "余砂铸坊"
 portal_subtitle = "控制一次砂崩"
 accent_color = Color(1, 0.72, 0.28, 1)
+
+[node name="PortalDrawbridge" type="Area3D" parent="Portals"]
+position = Vector3(-20.5, 0, 7)
+rotation_degrees = Vector3(0, 90, 0)
+script = ExtResource("2_portal")
+target_scene = "res://scenes/tutorial/10_Drawbridge.tscn"
+portal_title = "回砂船坞"
+portal_subtitle = "同一条路，上下走两次"
+accent_color = Color(1, 0.5, 0.29, 1)
