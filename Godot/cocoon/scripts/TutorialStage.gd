@@ -1,12 +1,13 @@
 extends Node3D
 
-enum Lesson { MOVEMENT, BRUSH, TERRAIN, LIFT, EXPLORE, ARROWS, HALFPIPE, SPHERE }
+enum Lesson { MOVEMENT, BRUSH, TERRAIN, LIFT, EXPLORE, ARROWS, HALFPIPE, SPHERE, FOUNDRY }
 
 const EXPLORE_SCENE: String = "res://scenes/tutorial/05_Explore.tscn"
 const NEXT_SCENES: Array[String] = [
 	"res://scenes/tutorial/02_Brush.tscn",
 	"res://scenes/tutorial/03_Terrain.tscn",
 	"res://scenes/tutorial/04_Lift.tscn",
+	EXPLORE_SCENE,
 	EXPLORE_SCENE,
 	EXPLORE_SCENE,
 	EXPLORE_SCENE,
@@ -22,6 +23,7 @@ const TITLES: Array[String] = [
 	"暗箭长廊",
 	"极速碗池",
 	"铁球压板",
+	"余砂铸坊",
 ]
 const LOOK_CONTROLS: String = "WASD  移动   ·   鼠标  转动视角"
 const MOVE_CONTROLS: String = "\nShift  疾跑   ·   空格  跳跃\nC / Ctrl  滑铲"
@@ -36,6 +38,7 @@ const CONTROLS: Array[String] = [
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
+	LOOK_CONTROLS + "\n右键  释放铁砂   ·   滚轮  调整释放范围",
 ]
 const WALL_HINT: String = "（如果站在上面拔高的话。。。）"
 const PIT_EXIT_Z: float = 3.5

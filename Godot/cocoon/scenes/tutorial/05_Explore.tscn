@@ -76,3 +76,12 @@ target_scene = "res://scenes/Main.tscn"
 portal_title = "磁豺电路"
 portal_subtitle = ""
 accent_color = Color(0.68, 0.55, 1, 1)
+
+[node name="PortalFoundry" type="Area3D" parent="Portals"]
+position = Vector3(-20.5, 0, -5)
+rotation_degrees = Vector3(0, 90, 0)
+script = ExtResource("2_portal")
+target_scene = "res://scenes/tutorial/09_Foundry.tscn"
+portal_title = "余砂铸坊"
+portal_subtitle = "控制一次砂崩"
+accent_color = Color(1, 0.72, 0.28, 1)
