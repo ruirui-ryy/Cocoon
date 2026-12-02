@@ -1,0 +1,61 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/MagnetJackal.gd" id="1_jackal"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_jackal"]
+radius = 0.55
+height = 1.6
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_armor"]
+albedo_color = Color(0.14, 0.15, 0.18, 1)
+metallic = 0.82
+roughness = 0.34
+
+[sub_resource type="BoxMesh" id="BoxMesh_chassis"]
+material = SubResource("StandardMaterial3D_armor")
+size = Vector3(0.85, 0.55, 1.55)
+
+[sub_resource type="BoxMesh" id="BoxMesh_head"]
+material = SubResource("StandardMaterial3D_armor")
+size = Vector3(0.55, 0.4, 0.7)
+
+[sub_resource type="BoxMesh" id="BoxMesh_eye"]
+size = Vector3(0.48, 0.14, 0.12)
+
+[sub_resource type="BoxMesh" id="BoxMesh_spine"]
+size = Vector3(0.12, 0.5, 0.18)
+
+[node name="MagnetJackal" type="CharacterBody3D"]
+collision_layer = 8
+collision_mask = 3
+script = ExtResource("1_jackal")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0.55, 0)
+shape = SubResource("CapsuleShape3D_jackal")
+
+[node name="BodyPivot" type="Node3D" parent="."]
+
+[node name="ChassisMesh" type="MeshInstance3D" parent="BodyPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.52, 0)
+mesh = SubResource("BoxMesh_chassis")
+
+[node name="HeadMesh" type="MeshInstance3D" parent="BodyPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.965926, -0.258819, 0, 0.258819, 0.965926, 0, 0.72, -0.82)
+mesh = SubResource("BoxMesh_head")
+
+[node name="EyeMesh" type="MeshInstance3D" parent="BodyPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, -1.14)
+mesh = SubResource("BoxMesh_eye")
+
+[node name="Spine1" type="MeshInstance3D" parent="BodyPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.939693, 0.34202, 0, -0.34202, 0.939693, 0, 0.98, -0.35)
+mesh = SubResource("BoxMesh_spine")
+
+[node name="Spine2" type="MeshInstance3D" parent="BodyPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.939693, 0.34202, 0, -0.34202, 0.939693, 0, 1.02, 0.08)
+mesh = SubResource("BoxMesh_spine")
+
+[node name="Spine3" type="MeshInstance3D" parent="BodyPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.939693, 0.34202, 0, -0.34202, 0.939693, 0, 0.96, 0.5)
+mesh = SubResource("BoxMesh_spine")

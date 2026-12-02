@@ -1,0 +1,15 @@
+# Local-only directories (not tracked in this repository)
+/UE5/
+/Builds/
+
+# Godot 4+ generated files and caches
+**/.godot/
+Godot/**/android/
+Godot/**/export_presets.cfg
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.log

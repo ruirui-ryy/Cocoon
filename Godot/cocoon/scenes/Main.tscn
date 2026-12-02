@@ -1,0 +1,129 @@
+[gd_scene format=3 uid="uid://bpitd6260cjh0"]
+
+[ext_resource type="Script" uid="uid://c2eqmiq26jx4x" path="res://scripts/Main.gd" id="1_main"]
+[ext_resource type="Script" uid="uid://dj3oedxvf21e2" path="res://scripts/SandTerrain.gd" id="2_terrain"]
+[ext_resource type="PackedScene" path="res://scenes/Player.tscn" id="3_player"]
+[ext_resource type="Script" uid="uid://d3l4kd4kl7kh6" path="res://scripts/HUD.gd" id="4_hud"]
+[ext_resource type="PackedScene" path="res://scenes/RustyBlock.tscn" id="5_rusty"]
+[ext_resource type="PackedScene" path="res://scenes/PowerPylon.tscn" id="6_pylon"]
+[ext_resource type="PackedScene" path="res://scenes/PowerGate.tscn" id="7_gate"]
+[ext_resource type="PackedScene" path="res://scenes/MagnetJackal.tscn" id="8_jackal"]
+[ext_resource type="Script" uid="uid://6v84hkhdp8d5" path="res://scripts/SoundManager.gd" id="9_sound"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_wasteland"]
+sky_top_color = Color(0.24, 0.22, 0.26, 1)
+sky_horizon_color = Color(0.55, 0.37, 0.31, 1)
+ground_bottom_color = Color(0.14, 0.1, 0.09, 1)
+ground_horizon_color = Color(0.45, 0.28, 0.23, 1)
+sun_angle_max = 28.0
+
+[sub_resource type="Sky" id="Sky_wasteland"]
+sky_material = SubResource("ProceduralSkyMaterial_wasteland")
+
+[sub_resource type="Environment" id="Environment_wasteland"]
+background_mode = 2
+sky = SubResource("Sky_wasteland")
+tonemap_mode = 2
+glow_enabled = true
+glow_intensity = 0.65
+glow_strength = 0.9
+glow_bloom = 0.18
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_border"]
+albedo_color = Color(0.14, 0.16, 0.19, 1)
+metallic = 0.6
+roughness = 0.55
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_ns"]
+material = SubResource("StandardMaterial3D_border")
+size = Vector3(32.5, 1.2, 0.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_ns"]
+size = Vector3(32.5, 1.2, 0.5)
+
+[node name="Main" type="Node3D" unique_id=1402379376]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1571640337]
+environment = SubResource("Environment_wasteland")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=303575694]
+transform = Transform3D(0.866025, -0.321394, 0.383022, 0, 0.766044, 0.642788, -0.5, -0.55667, 0.663414, 0, 14, 0)
+light_color = Color(1, 0.91, 0.84, 1)
+light_energy = 1.45
+shadow_enabled = true
+
+[node name="SandTerrain" type="StaticBody3D" parent="." unique_id=2135919201]
+collision_mask = 0
+script = ExtResource("2_terrain")
+
+[node name="TerrainMesh" type="MeshInstance3D" parent="SandTerrain" unique_id=395569432]
+
+[node name="TerrainCollision" type="CollisionShape3D" parent="SandTerrain" unique_id=1943966866]
+
+[node name="BrushIndicator" type="MeshInstance3D" parent="SandTerrain" unique_id=1829907512]
+
+[node name="ArenaBorder" type="StaticBody3D" parent="." unique_id=1596915832]
+collision_mask = 0
+
+[node name="NorthWallMesh" type="MeshInstance3D" parent="ArenaBorder" unique_id=463220533]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -16)
+mesh = SubResource("BoxMesh_wall_ns")
+
+[node name="NorthWallShape" type="CollisionShape3D" parent="ArenaBorder" unique_id=732163941]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, -16)
+shape = SubResource("BoxShape3D_wall_ns")
+
+[node name="SouthWallMesh" type="MeshInstance3D" parent="ArenaBorder" unique_id=1663907667]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 16)
+mesh = SubResource("BoxMesh_wall_ns")
+
+[node name="SouthWallShape" type="CollisionShape3D" parent="ArenaBorder" unique_id=2095752128]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 16)
+shape = SubResource("BoxShape3D_wall_ns")
+
+[node name="WestWallMesh" type="MeshInstance3D" parent="ArenaBorder" unique_id=2073744120]
+transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, -16, 0.4, 0)
+mesh = SubResource("BoxMesh_wall_ns")
+
+[node name="WestWallShape" type="CollisionShape3D" parent="ArenaBorder" unique_id=126617581]
+transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, -16, 0.4, 0)
+shape = SubResource("BoxShape3D_wall_ns")
+
+[node name="EastWallMesh" type="MeshInstance3D" parent="ArenaBorder" unique_id=501309732]
+transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, 16, 0.4, 0)
+mesh = SubResource("BoxMesh_wall_ns")
+
+[node name="EastWallShape" type="CollisionShape3D" parent="ArenaBorder" unique_id=1488477728]
+transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, 16, 0.4, 0)
+shape = SubResource("BoxShape3D_wall_ns")
+
+[node name="PowerPylon" parent="." unique_id=263131531 instance=ExtResource("6_pylon")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0, 1.5)
+
+[node name="PowerGate" parent="." unique_id=1228547091 instance=ExtResource("7_gate")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.5, 0, -10.5)
+
+[node name="MagnetJackal" parent="." unique_id=2107630230 instance=ExtResource("8_jackal")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0.5, -3.5)
+
+[node name="RustyBlocks" type="Node3D" parent="." unique_id=128465744]
+
+[node name="RustyBlock1" parent="RustyBlocks" unique_id=1534122370 instance=ExtResource("5_rusty")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0.6, -1.5)
+
+[node name="RustyBlock2" parent="RustyBlocks" unique_id=743570807 instance=ExtResource("5_rusty")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.5, 0.6, 1.5)
+
+[node name="RustyBlock3" parent="RustyBlocks" unique_id=1302814072 instance=ExtResource("5_rusty")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0.6, -8.5)
+
+[node name="Player" parent="." unique_id=1358362832 instance=ExtResource("3_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 11)
+sand_terrain_path = NodePath("../SandTerrain")
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=629881308]
+script = ExtResource("4_hud")
+
+[node name="SoundManager" type="Node" parent="." unique_id=521605095]
+script = ExtResource("9_sound")

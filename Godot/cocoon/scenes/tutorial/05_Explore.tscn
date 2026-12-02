@@ -1,0 +1,78 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/tutorial/TutorialRoom.tscn" id="1_room"]
+[ext_resource type="Script" path="res://scripts/LevelPortal.gd" id="2_portal"]
+[ext_resource type="PackedScene" path="res://scenes/RustyBlock.tscn" id="3_rusty"]
+
+[sub_resource type="StandardMaterial3D" id="RailMaterial"]
+albedo_color = Color(0.17, 0.22, 0.25, 1)
+metallic = 0.42
+roughness = 0.6
+
+[node name="Explore" instance=ExtResource("1_room")]
+lesson = 4
+
+[node name="SandTerrain" parent="." index="2"]
+grid_size = 100
+minimum_height = -2.5
+
+[node name="LeftRail" parent="." index="3"]
+position = Vector3(-24.55, 0.15, 0)
+size = Vector3(0.4, 1.8, 49.5)
+
+[node name="RightRail" parent="." index="4"]
+position = Vector3(24.55, 0.15, 0)
+size = Vector3(0.4, 1.8, 49.5)
+
+[node name="RearRail" parent="." index="5"]
+position = Vector3(0, 0.15, 24.55)
+size = Vector3(49.5, 1.8, 0.4)
+
+[node name="FarRail" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.15, -24.55)
+size = Vector3(49.5, 1.8, 0.4)
+material = SubResource("RailMaterial")
+use_collision = true
+
+[node name="RustyBlocks" type="Node3D" parent="."]
+
+[node name="RustyBlock1" parent="RustyBlocks" instance=ExtResource("3_rusty")]
+position = Vector3(-6, 0.6, 4)
+
+[node name="RustyBlock2" parent="RustyBlocks" instance=ExtResource("3_rusty")]
+position = Vector3(6, 0.6, 4)
+
+[node name="Portals" type="Node3D" parent="."]
+
+[node name="PortalArrows" type="Area3D" parent="Portals"]
+position = Vector3(-13.5, 0, -20.5)
+script = ExtResource("2_portal")
+target_scene = "res://scenes/tutorial/06_ArrowCorridor.tscn"
+portal_title = "暗箭长廊"
+portal_subtitle = ""
+accent_color = Color(1, 0.45, 0.22, 1)
+
+[node name="PortalHalfPipe" type="Area3D" parent="Portals"]
+position = Vector3(0, 0, -21)
+script = ExtResource("2_portal")
+target_scene = "res://scenes/tutorial/07_HalfPipe.tscn"
+portal_title = "极速碗池"
+portal_subtitle = ""
+accent_color = Color(0.24, 0.9, 1, 1)
+
+[node name="PortalSphere" type="Area3D" parent="Portals"]
+position = Vector3(13.5, 0, -20.5)
+script = ExtResource("2_portal")
+target_scene = "res://scenes/tutorial/08_IronSphere.tscn"
+portal_title = "铁球压板"
+portal_subtitle = ""
+accent_color = Color(0.32, 0.95, 0.65, 1)
+
+[node name="PortalMainSlice" type="Area3D" parent="Portals"]
+position = Vector3(20.5, 0, -5)
+rotation_degrees = Vector3(0, -90, 0)
+script = ExtResource("2_portal")
+target_scene = "res://scenes/Main.tscn"
+portal_title = "磁豺电路"
+portal_subtitle = ""
+accent_color = Color(0.68, 0.55, 1, 1)

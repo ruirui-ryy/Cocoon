@@ -1,0 +1,152 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/TutorialStage.gd" id="1_stage"]
+[ext_resource type="Script" path="res://scripts/SandTerrain.gd" id="2_sand"]
+[ext_resource type="PackedScene" path="res://scenes/Player.tscn" id="3_player"]
+[ext_resource type="Script" path="res://scripts/TutorialHUD.gd" id="4_hud"]
+[ext_resource type="Script" path="res://scripts/SoundManager.gd" id="5_sound"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.13, 0.17, 0.22, 1)
+sky_horizon_color = Color(0.55, 0.37, 0.31, 1)
+ground_bottom_color = Color(0.07, 0.09, 0.12, 1)
+ground_horizon_color = Color(0.38, 0.27, 0.24, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.61, 0.74, 0.86, 1)
+ambient_light_energy = 0.52
+tonemap_mode = 2
+glow_enabled = true
+glow_bloom = 0.15
+
+[sub_resource type="StandardMaterial3D" id="RailMaterial"]
+albedo_color = Color(0.17, 0.22, 0.25, 1)
+metallic = 0.42
+roughness = 0.6
+
+[sub_resource type="StyleBoxFlat" id="InstructionPanel"]
+bg_color = Color(0.026, 0.047, 0.06, 0.9)
+border_width_top = 2
+border_color = Color(0.33, 0.74, 0.78, 0.9)
+
+[node name="TutorialRoom" type="Node3D"]
+script = ExtResource("1_stage")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-53, -35, 0)
+light_color = Color(1, 0.87, 0.77, 1)
+light_energy = 1.45
+shadow_enabled = true
+
+[node name="SandTerrain" type="StaticBody3D" parent="."]
+collision_mask = 0
+script = ExtResource("2_sand")
+power_network_enabled = false
+
+[node name="TerrainMesh" type="MeshInstance3D" parent="SandTerrain"]
+
+[node name="TerrainCollision" type="CollisionShape3D" parent="SandTerrain"]
+
+[node name="BrushIndicator" type="MeshInstance3D" parent="SandTerrain"]
+
+[node name="LeftRail" type="CSGBox3D" parent="."]
+position = Vector3(-5.7, -0.5, 0)
+size = Vector3(0.4, 5, 31.5)
+material = SubResource("RailMaterial")
+use_collision = true
+
+[node name="RightRail" type="CSGBox3D" parent="."]
+position = Vector3(5.7, -0.5, 0)
+size = Vector3(0.4, 5, 31.5)
+material = SubResource("RailMaterial")
+use_collision = true
+
+[node name="RearRail" type="CSGBox3D" parent="."]
+position = Vector3(0, -0.5, 15.55)
+size = Vector3(11, 5, 0.4)
+material = SubResource("RailMaterial")
+use_collision = true
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+position = Vector3(0, 0.6, 12)
+
+[node name="SoundManager" type="Node" parent="."]
+script = ExtResource("5_sound")
+
+[node name="TutorialHUD" type="CanvasLayer" parent="."]
+script = ExtResource("4_hud")
+
+[node name="Interface" type="Control" parent="TutorialHUD"]
+mouse_filter = 2
+
+[node name="Lesson" type="Label" parent="TutorialHUD/Interface"]
+offset_left = 24.0
+offset_top = 18.0
+theme_override_colors/font_color = Color(0.76, 0.97, 1, 1)
+theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
+theme_override_constants/outline_size = 7
+theme_override_font_sizes/font_size = 26
+
+[node name="Controls" type="PanelContainer" parent="TutorialHUD/Interface"]
+mouse_filter = 2
+theme_override_styles/panel = SubResource("InstructionPanel")
+
+[node name="Margin" type="MarginContainer" parent="TutorialHUD/Interface/Controls"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="Keys" type="Label" parent="TutorialHUD/Interface/Controls/Margin"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.89, 0.95, 0.97, 1)
+theme_override_font_sizes/font_size = 15
+
+[node name="Readout" type="Label" parent="TutorialHUD/Interface"]
+horizontal_alignment = 2
+theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 18
+
+[node name="Crosshair" type="ColorRect" parent="TutorialHUD/Interface"]
+mouse_filter = 2
+color = Color(0.84, 0.99, 1, 0.9)
+
+[node name="Instruction" type="PanelContainer" parent="TutorialHUD/Interface"]
+mouse_filter = 2
+theme_override_styles/panel = SubResource("InstructionPanel")
+
+[node name="Margin" type="MarginContainer" parent="TutorialHUD/Interface/Instruction"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_bottom = 10
+
+[node name="Objective" type="Label" parent="TutorialHUD/Interface/Instruction/Margin"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 19
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Help" type="Label" parent="TutorialHUD/Interface"]
+horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.82, 0.87, 0.89, 1)
+theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
+theme_override_constants/outline_size = 5
+theme_override_font_sizes/font_size = 15
+text = "R 重来     ·     Enter 自由探索     ·     Esc 释放鼠标"

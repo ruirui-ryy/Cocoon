@@ -1,0 +1,126 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/tutorial/TutorialRoom.tscn" id="1_room"]
+
+[sub_resource type="StandardMaterial3D" id="Marker"]
+albedo_color = Color(0.66, 0.81, 0.68, 1)
+emission_enabled = true
+emission = Color(0.37, 0.61, 0.48, 1)
+emission_energy_multiplier = 0.55
+
+[sub_resource type="StandardMaterial3D" id="Platform"]
+albedo_color = Color(0.23, 0.3, 0.34, 1)
+metallic = 0.42
+roughness = 0.65
+
+[node name="Terrain" instance=ExtResource("1_room")]
+lesson = 2
+
+[node name="SandTerrain" parent="." index="2"]
+minimum_height = -3.2
+
+[node name="PitLeft" type="CSGBox3D" parent="."]
+position = Vector3(-4.9, 0.55, 6)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="PitRight" type="CSGBox3D" parent="."]
+position = Vector3(4.9, 0.55, 6)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="PitLabel" type="Label3D" parent="."]
+position = Vector3(0, 2.4299999999999997, 6)
+pixel_size = 0.013
+billboard = 1
+visibility_range_end = 16.0
+modulate = Color(0.84, 0.97, 0.98, 1)
+outline_modulate = Color(0.03, 0.06, 0.08, 1)
+text = "填坑"
+font_size = 44
+outline_size = 14
+
+[node name="StartOfPit" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.02, 11.25)
+size = Vector3(10.7, 0.04, 0.13)
+material = SubResource("Marker")
+
+[node name="PitRetainingWall" type="CSGBox3D" parent="."]
+position = Vector3(0, -1.7, 4.08)
+size = Vector3(11, 2.56, 0.4)
+material = SubResource("Platform")
+use_collision = true
+
+[node name="RampLeft" type="CSGBox3D" parent="."]
+position = Vector3(-4.6, 1.5, -7.5)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="RampRight" type="CSGBox3D" parent="."]
+position = Vector3(4.6, 1.5, -7.5)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="RampLabel" type="Label3D" parent="."]
+position = Vector3(0, 3.38, -7.5)
+pixel_size = 0.013
+billboard = 1
+visibility_range_end = 16.0
+modulate = Color(0.84, 0.97, 0.98, 1)
+outline_modulate = Color(0.03, 0.06, 0.08, 1)
+text = "堆砂造坡"
+font_size = 44
+outline_size = 14
+
+[node name="LeftTakeoff" type="CSGBox3D" parent="."]
+position = Vector3(-4.9, 0.35, -15.25)
+size = Vector3(0.18, 0.7, 0.18)
+material = SubResource("Marker")
+
+[node name="RightTakeoff" type="CSGBox3D" parent="."]
+position = Vector3(4.9, 0.35, -15.25)
+size = Vector3(0.18, 0.7, 0.18)
+material = SubResource("Marker")
+
+[node name="TakeoffLine" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.025, -15.2)
+size = Vector3(10.7, 0.05, 0.12)
+material = SubResource("Marker")
+
+[node name="LandingPlatform" type="CSGBox3D" parent="."]
+position = Vector3(0, -0.58, -30.45)
+size = Vector3(11, 1, 7.6)
+material = SubResource("Platform")
+use_collision = true
+
+[node name="LandingEdge" type="CSGBox3D" parent="."]
+position = Vector3(0, -0.05, -26.71)
+size = Vector3(10.8, 0.06, 0.12)
+material = SubResource("Marker")
+
+[node name="LandingEnd" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.42, -34.0)
+size = Vector3(11, 1, 0.4)
+material = SubResource("Platform")
+use_collision = true
+
+[node name="ExitLeft" type="CSGBox3D" parent="."]
+position = Vector3(-4.65, 0.48, -31.15)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="ExitRight" type="CSGBox3D" parent="."]
+position = Vector3(4.65, 0.48, -31.15)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="ExitLabel" type="Label3D" parent="."]
+position = Vector3(0, 2.36, -31.15)
+pixel_size = 0.013
+billboard = 1
+visibility_range_end = 16.0
+modulate = Color(0.84, 0.97, 0.98, 1)
+outline_modulate = Color(0.03, 0.06, 0.08, 1)
+text = "落点"
+font_size = 44
+outline_size = 14

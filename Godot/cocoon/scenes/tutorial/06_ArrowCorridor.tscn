@@ -1,0 +1,97 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/tutorial/TutorialRoom.tscn" id="1_room"]
+[ext_resource type="Script" path="res://scripts/DartShooter.gd" id="2_shooter"]
+
+[sub_resource type="StandardMaterial3D" id="Marker"]
+albedo_color = Color(0.66, 0.81, 0.68, 1)
+emission_enabled = true
+emission = Color(0.37, 0.61, 0.48, 1)
+emission_energy_multiplier = 0.55
+
+[sub_resource type="StandardMaterial3D" id="DangerMarker"]
+albedo_color = Color(0.95, 0.35, 0.22, 1)
+emission_enabled = true
+emission = Color(0.9, 0.26, 0.14, 1)
+emission_energy_multiplier = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Platform"]
+albedo_color = Color(0.23, 0.3, 0.34, 1)
+metallic = 0.42
+roughness = 0.65
+
+[node name="ArrowCorridor" instance=ExtResource("1_room")]
+lesson = 5
+
+[node name="Player" parent="." index="6"]
+position = Vector3(0, 0.6, 12.5)
+
+[node name="Shooters" type="Node3D" parent="."]
+
+[node name="Shooter1" type="Node3D" parent="Shooters"]
+position = Vector3(-5.3, 1.15, 5.5)
+script = ExtResource("2_shooter")
+fire_interval = 0.55
+initial_delay = 0.4
+dart_speed = 32.0
+max_range = 11.2
+alt_height_offset = 0.0
+
+[node name="Shooter2" type="Node3D" parent="Shooters"]
+position = Vector3(-5.3, 1.15, -0.5)
+script = ExtResource("2_shooter")
+fire_interval = 0.45
+initial_delay = 0.7
+dart_speed = 35.0
+max_range = 11.2
+alt_height_offset = 0.75
+
+[node name="Shooter3" type="Node3D" parent="Shooters"]
+position = Vector3(-5.3, 1.15, -7.0)
+script = ExtResource("2_shooter")
+fire_interval = 0.38
+initial_delay = 0.5
+dart_speed = 38.0
+max_range = 11.2
+alt_height_offset = 0.8
+
+[node name="LaneStrip1" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.02, 5.5)
+size = Vector3(10.6, 0.04, 0.14)
+material = SubResource("DangerMarker")
+
+[node name="LaneStrip2" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.02, -0.5)
+size = Vector3(10.6, 0.04, 0.14)
+material = SubResource("DangerMarker")
+
+[node name="LaneStrip3" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.02, -7.0)
+size = Vector3(10.6, 0.04, 0.14)
+material = SubResource("DangerMarker")
+
+[node name="ExitLeft" type="CSGBox3D" parent="."]
+position = Vector3(-3.8, 0.55, -12.5)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="ExitRight" type="CSGBox3D" parent="."]
+position = Vector3(3.8, 0.55, -12.5)
+size = Vector3(0.16, 1.18, 0.18)
+material = SubResource("Marker")
+
+[node name="ExitLabel" type="Label3D" parent="."]
+position = Vector3(0, 2.43, -12.5)
+pixel_size = 0.013
+billboard = 1
+modulate = Color(0.84, 0.97, 0.98, 1)
+outline_modulate = Color(0.03, 0.06, 0.08, 1)
+text = "出口"
+font_size = 44
+outline_size = 14
+
+[node name="EndRail" type="CSGBox3D" parent="."]
+position = Vector3(0, 0.3, -15.55)
+size = Vector3(11, 1.2, 0.4)
+material = SubResource("Platform")
+use_collision = true

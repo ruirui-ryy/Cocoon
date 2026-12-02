@@ -1,0 +1,180 @@
+[gd_scene load_steps=15 format=3]
+
+[ext_resource type="Script" path="res://scripts/PowerGate.gd" id="1_gate"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_frame"]
+albedo_color = Color(0.15, 0.17, 0.21, 1)
+metallic = 0.72
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_door"]
+albedo_color = Color(0.23, 0.26, 0.31, 1)
+metallic = 0.82
+roughness = 0.35
+
+[sub_resource type="BoxMesh" id="BoxMesh_pillar"]
+material = SubResource("StandardMaterial3D_frame")
+size = Vector3(1, 4, 1.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_pillar"]
+size = Vector3(1, 4, 1.2)
+
+[sub_resource type="BoxMesh" id="BoxMesh_lintel"]
+material = SubResource("StandardMaterial3D_frame")
+size = Vector3(5.4, 0.8, 1.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_lintel"]
+size = Vector3(5.4, 0.8, 1.2)
+
+[sub_resource type="BoxMesh" id="BoxMesh_sidewall"]
+material = SubResource("StandardMaterial3D_frame")
+size = Vector3(0.5, 4, 4.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_sidewall"]
+size = Vector3(0.5, 4, 4.2)
+
+[sub_resource type="BoxMesh" id="BoxMesh_backwall"]
+material = SubResource("StandardMaterial3D_frame")
+size = Vector3(5.4, 4, 0.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_backwall"]
+size = Vector3(5.4, 4, 0.5)
+
+[sub_resource type="BoxMesh" id="BoxMesh_floor"]
+material = SubResource("StandardMaterial3D_frame")
+size = Vector3(5, 0.12, 4.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
+size = Vector3(5, 0.12, 4.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_door"]
+material = SubResource("StandardMaterial3D_door")
+size = Vector3(1.7, 3.3, 0.35)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_door"]
+size = Vector3(1.7, 3.3, 0.35)
+
+[sub_resource type="SphereMesh" id="SphereMesh_beacon"]
+radius = 0.35
+height = 0.7
+
+[sub_resource type="TorusMesh" id="TorusMesh_gate_ring"]
+inner_radius = 2.15
+outer_radius = 2.45
+rings = 32
+ring_segments = 12
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_relic"]
+radius = 1.25
+
+[sub_resource type="BoxMesh" id="BoxMesh_relic"]
+size = Vector3(0.7, 0.7, 0.7)
+
+[node name="PowerGate" type="Node3D"]
+script = ExtResource("1_gate")
+
+[node name="Structure" type="StaticBody3D" parent="."]
+collision_layer = 1
+collision_mask = 0
+
+[node name="LeftPillarMesh" type="MeshInstance3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 2, 0)
+mesh = SubResource("BoxMesh_pillar")
+
+[node name="LeftPillarShape" type="CollisionShape3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 2, 0)
+shape = SubResource("BoxShape3D_pillar")
+
+[node name="RightPillarMesh" type="MeshInstance3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 2, 0)
+mesh = SubResource("BoxMesh_pillar")
+
+[node name="RightPillarShape" type="CollisionShape3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 2, 0)
+shape = SubResource("BoxShape3D_pillar")
+
+[node name="LintelMesh" type="MeshInstance3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.7, 0)
+mesh = SubResource("BoxMesh_lintel")
+
+[node name="LintelShape" type="CollisionShape3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.7, 0)
+shape = SubResource("BoxShape3D_lintel")
+
+[node name="LeftWallMesh" type="MeshInstance3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.45, 2, -2.4)
+mesh = SubResource("BoxMesh_sidewall")
+
+[node name="LeftWallShape" type="CollisionShape3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.45, 2, -2.4)
+shape = SubResource("BoxShape3D_sidewall")
+
+[node name="RightWallMesh" type="MeshInstance3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.45, 2, -2.4)
+mesh = SubResource("BoxMesh_sidewall")
+
+[node name="RightWallShape" type="CollisionShape3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.45, 2, -2.4)
+shape = SubResource("BoxShape3D_sidewall")
+
+[node name="BackWallMesh" type="MeshInstance3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -4.3)
+mesh = SubResource("BoxMesh_backwall")
+
+[node name="BackWallShape" type="CollisionShape3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -4.3)
+shape = SubResource("BoxShape3D_backwall")
+
+[node name="FloorMesh" type="MeshInstance3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, -2.2)
+mesh = SubResource("BoxMesh_floor")
+
+[node name="FloorShape" type="CollisionShape3D" parent="Structure"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, -2.2)
+shape = SubResource("BoxShape3D_floor")
+
+[node name="LeftDoor" type="AnimatableBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.85, 1.65, 0)
+collision_layer = 1
+collision_mask = 0
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="LeftDoor"]
+mesh = SubResource("BoxMesh_door")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LeftDoor"]
+shape = SubResource("BoxShape3D_door")
+
+[node name="RightDoor" type="AnimatableBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.85, 1.65, 0)
+collision_layer = 1
+collision_mask = 0
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="RightDoor"]
+mesh = SubResource("BoxMesh_door")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="RightDoor"]
+shape = SubResource("BoxShape3D_door")
+
+[node name="BeaconMesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.45, 0.15)
+mesh = SubResource("SphereMesh_beacon")
+
+[node name="BeaconLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.45, 0.6)
+omni_range = 10.0
+
+[node name="ContactRing" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0)
+mesh = SubResource("TorusMesh_gate_ring")
+
+[node name="RelicGoal" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.35, -2.5)
+collision_layer = 0
+collision_mask = 4
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="RelicGoal"]
+shape = SubResource("SphereShape3D_relic")
+
+[node name="RelicMesh" type="MeshInstance3D" parent="RelicGoal"]
+transform = Transform3D(0.707107, -0.5, 0.5, 0.707107, 0.5, -0.5, 0, 0.707107, 0.707107, 0, 0, 0)
+mesh = SubResource("BoxMesh_relic")

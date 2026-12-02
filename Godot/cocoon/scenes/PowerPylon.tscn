@@ -1,0 +1,76 @@
+[gd_scene load_steps=9 format=3]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_pylon_body"]
+albedo_color = Color(0.18, 0.2, 0.24, 1)
+metallic = 0.78
+roughness = 0.42
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_spire"]
+material = SubResource("StandardMaterial3D_pylon_body")
+top_radius = 0.22
+bottom_radius = 0.52
+height = 4.2
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_spire"]
+height = 4.2
+radius = 0.52
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_core"]
+albedo_color = Color(1, 0.85, 0.35, 1)
+emission_enabled = true
+emission = Color(1, 0.75, 0.2, 1)
+emission_energy_multiplier = 3.2
+
+[sub_resource type="SphereMesh" id="SphereMesh_core"]
+material = SubResource("StandardMaterial3D_core")
+radius = 0.48
+height = 0.96
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ring"]
+shading_mode = 0
+albedo_color = Color(1, 0.82, 0.28, 0.95)
+
+[sub_resource type="TorusMesh" id="TorusMesh_contact"]
+material = SubResource("StandardMaterial3D_ring")
+inner_radius = 2.15
+outer_radius = 2.45
+rings = 32
+ring_segments = 12
+
+[sub_resource type="BoxMesh" id="BoxMesh_fin"]
+material = SubResource("StandardMaterial3D_pylon_body")
+size = Vector3(1.5, 0.14, 0.22)
+
+[node name="PowerPylon" type="StaticBody3D"]
+collision_layer = 1
+collision_mask = 0
+
+[node name="SpireMesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.1, 0)
+mesh = SubResource("CylinderMesh_spire")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.1, 0)
+shape = SubResource("CylinderShape3D_spire")
+
+[node name="CoreMesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.4, 0)
+mesh = SubResource("SphereMesh_core")
+
+[node name="Fin1" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.3, 0)
+mesh = SubResource("BoxMesh_fin")
+
+[node name="Fin2" type="MeshInstance3D" parent="."]
+transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, 0, 3.3, 0)
+mesh = SubResource("BoxMesh_fin")
+
+[node name="ContactRing" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0)
+mesh = SubResource("TorusMesh_contact")
+
+[node name="OmniLight3D" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.4, 0)
+light_color = Color(1, 0.8, 0.3, 1)
+light_energy = 3.5
+omni_range = 10.0

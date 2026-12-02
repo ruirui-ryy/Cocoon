@@ -1,0 +1,21 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/RustyBlock.gd" id="1_rusty"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_rusty"]
+size = Vector3(1.2, 1.2, 1.2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_rusty"]
+size = Vector3(1.2, 1.2, 1.2)
+
+[node name="RustyBlock" type="RigidBody3D"]
+collision_layer = 2
+collision_mask = 15
+mass = 35.0
+script = ExtResource("1_rusty")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+mesh = SubResource("BoxMesh_rusty")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("BoxShape3D_rusty")
