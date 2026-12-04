@@ -5,6 +5,7 @@
 [ext_resource type="PackedScene" path="res://scenes/Player.tscn" id="3_player"]
 [ext_resource type="Script" path="res://scripts/TutorialHUD.gd" id="4_hud"]
 [ext_resource type="Script" path="res://scripts/SoundManager.gd" id="5_sound"]
+[ext_resource type="Script" path="res://scripts/WastelandBackdrop.gd" id="6_backdrop"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
 sky_top_color = Color(0.13, 0.17, 0.22, 1)
@@ -24,6 +25,9 @@ ambient_light_energy = 0.52
 tonemap_mode = 2
 glow_enabled = true
 glow_bloom = 0.15
+fog_enabled = true
+fog_light_color = Color(0.5, 0.35, 0.3, 1)
+fog_density = 0.0045
 
 [sub_resource type="StandardMaterial3D" id="RailMaterial"]
 albedo_color = Color(0.17, 0.22, 0.25, 1)
@@ -149,4 +153,7 @@ theme_override_colors/font_color = Color(0.82, 0.87, 0.89, 1)
 theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
 theme_override_constants/outline_size = 5
 theme_override_font_sizes/font_size = 15
-text = "R 重来     ·     Enter 自由探索     ·     Esc 释放鼠标"
+text = "R 重来     ·     Enter 自由探索     ·     Esc 暂停"
+
+[node name="WastelandBackdrop" type="Node3D" parent="."]
+script = ExtResource("6_backdrop")

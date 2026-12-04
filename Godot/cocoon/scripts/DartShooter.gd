@@ -150,7 +150,7 @@ func _physics_process(delta: float) -> void:
 		var hit_pos: Vector3 = next_pos
 
 		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(prev_pos, next_pos)
-		query.collision_mask = 5 # Layers 1 (world/sand) + 4 (player)
+		query.collision_mask = 7 # Layers 1 (world/sand) + 2 (rigidbodies/chunks) + 4 (player)
 		var ray_hit: Dictionary = space.intersect_ray(query)
 		if not ray_hit.is_empty():
 			var collider: Object = ray_hit.get("collider")

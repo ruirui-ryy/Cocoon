@@ -1,14 +1,18 @@
 class_name LevelPortal
 extends Area3D
 
+const GOLD_ACCENT: Color = Color(1.0, 0.84, 0.28)
+
 @export_file("*.tscn") var target_scene: String = ""
 @export var portal_title: String = "挑战入口"
 @export var portal_subtitle: String = ""
 @export var accent_color: Color = Color(0.28, 0.88, 0.95)
 
+var is_completed: bool = false
 var _grace_timer: float = 0.6
 var _triggered: bool = false
 var _veil_mat: StandardMaterial3D
+var _crown_mesh: MeshInstance3D
 
 
 func _ready() -> void:
@@ -17,6 +21,10 @@ func _ready() -> void:
 	monitoring = true
 	monitorable = false
 
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null and not target_scene.is_empty():
+		is_completed = gs.is_challenge_completed(target_scene)
+
 	_build_visuals_and_trigger()
 	body_entered.connect(_on_body_entered)
 
@@ -24,12 +32,18 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _grace_timer > 0.0:
 		_grace_timer = maxf(_grace_timer - delta, 0.0)
+	var col: Color = GOLD_ACCENT if is_completed else accent_color
 	if _veil_mat != null:
 		var pulse: float = 0.48 + 0.14 * sin(Time.get_ticks_msec() * 0.004)
-		_veil_mat.albedo_color = Color(accent_color.r, accent_color.g, accent_color.b, pulse)
+		_veil_mat.albedo_color = Color(col.r, col.g, col.b, pulse)
+	if _crown_mesh != null:
+		_crown_mesh.rotate_y(2.0 * delta)
+		_crown_mesh.position.y = 4.05 + sin(Time.get_ticks_msec() * 0.004) * 0.08
 
 
 func _build_visuals_and_trigger() -> void:
+	var active_col: Color = GOLD_ACCENT if is_completed else accent_color
+
 	var trigger_shape: CollisionShape3D = CollisionShape3D.new()
 	var box_shape: BoxShape3D = BoxShape3D.new()
 	box_shape.size = Vector3(2.8, 3.2, 1.4)
@@ -63,10 +77,10 @@ func _build_visuals_and_trigger() -> void:
 	var g_mesh: BoxMesh = BoxMesh.new()
 	g_mesh.size = Vector3(2.8, 0.12, 0.62)
 	var g_mat: StandardMaterial3D = StandardMaterial3D.new()
-	g_mat.albedo_color = accent_color
+	g_mat.albedo_color = active_col
 	g_mat.emission_enabled = true
-	g_mat.emission = accent_color
-	g_mat.emission_energy_multiplier = 2.6
+	g_mat.emission = active_col
+	g_mat.emission_energy_multiplier = 2.8 if is_completed else 2.6
 	g_mesh.material = g_mat
 	glow_bar.mesh = g_mesh
 	glow_bar.position = Vector3(0.0, 3.45, 0.0)
@@ -76,10 +90,10 @@ func _build_visuals_and_trigger() -> void:
 	var pad_mesh: BoxMesh = BoxMesh.new()
 	pad_mesh.size = Vector3(3.1, 0.08, 1.8)
 	var pad_mat: StandardMaterial3D = StandardMaterial3D.new()
-	pad_mat.albedo_color = Color(accent_color.r * 0.45, accent_color.g * 0.45, accent_color.b * 0.45)
+	pad_mat.albedo_color = Color(active_col.r * 0.45, active_col.g * 0.45, active_col.b * 0.45)
 	pad_mat.emission_enabled = true
-	pad_mat.emission = accent_color
-	pad_mat.emission_energy_multiplier = 0.85
+	pad_mat.emission = active_col
+	pad_mat.emission_energy_multiplier = 1.1 if is_completed else 0.85
 	pad_mesh.material = pad_mat
 	pad.mesh = pad_mesh
 	pad.position = Vector3(0.0, 0.04, 0.0)
@@ -89,7 +103,7 @@ func _build_visuals_and_trigger() -> void:
 	_veil_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_veil_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_veil_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_veil_mat.albedo_color = Color(accent_color.r, accent_color.g, accent_color.b, 0.5)
+	_veil_mat.albedo_color = Color(active_col.r, active_col.g, active_col.b, 0.5)
 
 	var veil: MeshInstance3D = MeshInstance3D.new()
 	var v_mesh: BoxMesh = BoxMesh.new()
@@ -99,15 +113,26 @@ func _build_visuals_and_trigger() -> void:
 	veil.position = Vector3(0.0, 1.7, 0.0)
 	add_child(veil)
 
+	if is_completed:
+		_crown_mesh = MeshInstance3D.new()
+		var d_mesh: BoxMesh = BoxMesh.new()
+		d_mesh.size = Vector3(0.32, 0.32, 0.32)
+		d_mesh.material = g_mat
+		_crown_mesh.mesh = d_mesh
+		_crown_mesh.position = Vector3(0.0, 4.05, 0.0)
+		_crown_mesh.rotation_degrees = Vector3(45.0, 0.0, 45.0)
+		add_child(_crown_mesh)
+
 	var label: Label3D = Label3D.new()
-	label.position = Vector3(0.0, 4.35, 0.0)
+	label.position = Vector3(0.0, 4.65 if is_completed else 4.35, 0.0)
 	label.pixel_size = 0.014
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.modulate = Color(0.92, 0.99, 1.0)
+	label.modulate = Color(1.0, 0.94, 0.72) if is_completed else Color(0.92, 0.99, 1.0)
 	label.outline_modulate = Color(0.03, 0.06, 0.08)
 	label.outline_size = 14
 	label.font_size = 44
-	label.text = portal_title if portal_subtitle.is_empty() else "%s\n%s" % [portal_title, portal_subtitle]
+	var title_text: String = "%s  ✓" % portal_title if is_completed else portal_title
+	label.text = title_text if portal_subtitle.is_empty() else "%s\n%s" % [title_text, portal_subtitle]
 	add_child(label)
 
 
@@ -116,4 +141,8 @@ func _on_body_entered(body: Node3D) -> void:
 		return
 	if body is Player:
 		_triggered = true
-		get_tree().call_deferred("change_scene_to_file", target_scene)
+		var gs: Node = get_node_or_null("/root/GameState")
+		if gs != null:
+			gs.transition_to_scene(target_scene, false)
+		else:
+			get_tree().call_deferred("change_scene_to_file", target_scene)

@@ -94,3 +94,12 @@ target_scene = "res://scenes/tutorial/10_Drawbridge.tscn"
 portal_title = "回砂船坞"
 portal_subtitle = "同一条路，上下走两次"
 accent_color = Color(1, 0.5, 0.29, 1)
+
+[node name="PortalArena" type="Area3D" parent="Portals"]
+position = Vector3(20.5, 0, 7)
+rotation_degrees = Vector3(0, -90, 0)
+script = ExtResource("2_portal")
+target_scene = "res://scenes/tutorial/11_Arena.tscn"
+portal_title = "磁砂竞技场"
+portal_subtitle = "地形杀 · 装备商店 · 波次生存"
+accent_color = Color(1, 0.28, 0.36, 1)

@@ -52,4 +52,8 @@ func set_readout(speed: float, sliding: bool, radius: float) -> void:
 	var slide_status: String = "  ·  滑铲" if sliding else ""
 	readout.text = "%.1f m/s%s" % [speed, slide_status]
 	if _show_brush:
-		readout.text += "\n笔刷半径  %.2f m" % radius
+		var gs: Node = get_node_or_null("/root/GameState")
+		if gs != null and int(gs.get("sculpt_mode")) == 0:
+			readout.text += "\n形态  【%s】" % str(gs.call("get_sculpt_shape_info").get("name", "磁墙"))
+		else:
+			readout.text += "\n笔刷半径  %.2f m" % radius

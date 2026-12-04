@@ -7,7 +7,7 @@ var bank_height := 0.0
 func _ready() -> void:
 	super()
 	hud.set_objective("把橙色标柱之间的砂堆高，借砂坡跳上检修台，接通船坞电源。")
-	hud.set_help("R 重置船坞     ·     Enter 返回自由探索     ·     Esc 释放鼠标")
+	hud.set_help("R 重置船坞     ·     Enter 返回自由探索     ·     Esc 暂停")
 
 
 func _physics_process(delta: float) -> void:

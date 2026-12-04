@@ -89,11 +89,7 @@ func _physics_process(delta: float) -> void:
 	if global_position.y < terrain_y + sphere_radius - 0.02:
 		sleeping = false
 		global_position.y = terrain_y + sphere_radius + 0.01
-		linear_velocity.y = maxf(linear_velocity.y, minf(surf_vel.y, 14.5))
-
-	if surf_vel.y > 0.5 and global_position.y <= terrain_y + sphere_radius + 0.45:
-		sleeping = false
-		linear_velocity.y = maxf(linear_velocity.y, minf(surf_vel.y, 14.5))
+		linear_velocity.y = maxf(linear_velocity.y, 0.0)
 
 	if global_position.y <= terrain_y + sphere_radius + 0.35:
 		var n: Vector3 = _sand_terrain.get_normal_at_world_pos(global_position)

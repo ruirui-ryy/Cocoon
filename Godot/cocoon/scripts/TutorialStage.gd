@@ -28,15 +28,15 @@ const TITLES: Array[String] = [
 	"回砂船坞",
 ]
 const LOOK_CONTROLS: String = "WASD  移动   ·   鼠标  转动视角"
-const MOVE_CONTROLS: String = "\nShift  疾跑   ·   空格  跳跃\nC / Ctrl  滑铲"
-const BRUSH_CONTROLS: String = "\n滚轮  调整笔刷半径\n按住左键  磁化抬砂   ·   右键  消磁"
+const MOVE_CONTROLS: String = "\n空格  跳跃   ·   Shift / C / Ctrl  滑铲"
+const BRUSH_CONTROLS: String = "\n滚轮  切换 磁墙 / 磁坡 / 细笔刷\n按住左键  塑形抬砂   ·   右键  消磁/挖槽"
 const LIFT_CONTROLS: String = "\n按住 E + 鼠标上下拖  拔高 / 压扁铁砂"
 const CONTROLS: Array[String] = [
 	LOOK_CONTROLS + MOVE_CONTROLS,
 	LOOK_CONTROLS + BRUSH_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS,
 	LOOK_CONTROLS + LIFT_CONTROLS,
-	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
+	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS + "\n按住/轻按 Q  磁切截断砂构体   ·   残体按 E 抓举 / 左键发射 / 右键还砂",
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
@@ -81,14 +81,28 @@ func _ready() -> void:
 	player.sand_demagnetized.connect(_on_sand_demagnetized)
 	player.sand_lifted.connect(_on_sand_lifted)
 	if lesson != Lesson.BRUSH:
-		sand.set_height_profile(_initial_height)
+		var mag_thresh: float = 0.08 if (lesson == Lesson.LIFT or lesson == Lesson.ARROWS) else INF
+		sand.set_height_profile(_initial_height, mag_thresh)
 
 	_setup_lesson_entities()
 
-	hud.set_lesson(lesson + 1, TITLES.size(), TITLES[lesson], player.brush_enabled)
-	hud.set_controls(CONTROLS[lesson])
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null:
+		gs.sculpt_shape_changed.connect(_on_sculpt_shape_changed)
+		gs.sculpt_mode_changed.connect(_on_sculpt_shape_changed)
+
+	var title_text: String = TITLES[lesson]
 	if lesson == Lesson.EXPLORE:
-		hud.set_help("走进传送门选择挑战     ·     R 重置沙地     ·     Esc 释放鼠标")
+		if gs != null:
+			var done: int = gs.get_completed_count()
+			var total: int = gs.get_total_challenges()
+			if done >= total:
+				title_text = "自由探索   ·   全部挑战完成 ✓"
+			elif done > 0:
+				title_text = "自由探索   ·   挑战 %d/%d" % [done, total]
+		hud.set_help("走进传送门选择挑战     ·     R 重置沙地     ·     Esc 暂停")
+	hud.set_lesson(lesson + 1, TITLES.size(), title_text, player.brush_enabled)
+	hud.set_controls(CONTROLS[lesson])
 	_on_speed_changed(0.0, false)
 	_show_step()
 
@@ -134,7 +148,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if lesson != Lesson.EXPLORE and event.is_action_pressed("continue_tutorial"):
 		get_viewport().set_input_as_handled()
 		_scheduled = true
-		get_tree().call_deferred("change_scene_to_file", EXPLORE_SCENE)
+		var gs: Node = get_node_or_null("/root/GameState")
+		if gs != null:
+			gs.transition_to_scene(EXPLORE_SCENE, false)
+		else:
+			get_tree().call_deferred("change_scene_to_file", EXPLORE_SCENE)
 
 
 func _physics_process(_delta: float) -> void:
@@ -205,15 +223,15 @@ func _show_step() -> void:
 		Lesson.MOVEMENT:
 			var hints: Array[String] = [
 				"WASD 移动，沿标线向前走。",
-				"按住 Shift + W，跑向前面的横栏。",
+				"继续向前奔跑，冲向横栏。",
 				"靠近横栏时按空格，跳过去。",
-				"走上沙坡，沿下坡方向按住 C 或 Ctrl 滑铲。",
+				"走上沙坡，沿下坡方向按住 Shift / C / Ctrl 滑铲加速。",
 				"继续向前，穿过出口。",
 			]
 			hud.set_objective(hints[_step])
 		Lesson.BRUSH:
 			var hints: Array[String] = [
-				"把准星对准砂地，滚动滚轮，观察笔刷圆圈的大小。",
+				"把准星对准砂地，滚动滚轮切换【磁墙 / 磁坡 / 细笔刷】。",
 				"瞄准标出的练习区，按住左键，磁化并抬起一撮砂。",
 				"对着刚才鼓起的砂丘按右键，观察铁砂消磁后散落。",
 				"继续向前，穿过出口。",
@@ -221,9 +239,9 @@ func _show_step() -> void:
 			hud.set_objective(hints[_step])
 		Lesson.TERRAIN:
 			var hints: Array[String] = [
-				"走到坑沿，低头瞄准坑底。把笔刷调大，按住左键把铁砂抬到接近地面，再走过去。",
-				"把笔刷半径调到约 5 米，对准两根标柱之间的浅坡按住左键，堆出一座大砂丘。",
-				"按住 Shift 跑上砂丘，从丘顶朝断口按住 C 或 Ctrl 下滑，到边缘的亮线再按空格。",
+				"走到坑沿，滚动滚轮切到【磁坡】或【磁墙】，按住左键瞄准坑中拖出通行砂体，再走过去。",
+				"滚动滚轮切到【磁坡】，从前侧地面向高处标柱方向拖出斜坡（抬头拉高至 3.6m 以上）。",
+				"跑上砂坡，从坡顶朝断口按住 Shift / C / Ctrl 滑铲加速，到亮线起跳。",
 			]
 			hud.set_objective(hints[_step])
 		Lesson.LIFT:
@@ -298,8 +316,11 @@ func _retry_gap() -> void:
 func _on_arrow_hit(_shooter_name: String) -> void:
 	if _scheduled:
 		return
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null:
+		gs.flash_hit()
 	if sound != null:
-		sound.play_land(12.0)
+		sound.play_hit()
 	var shooters_node: Node = get_node_or_null("Shooters")
 	if shooters_node != null:
 		for child: Node in shooters_node.get_children():
@@ -321,6 +342,12 @@ func _on_speed_changed(speed: float, sliding: bool) -> void:
 	_speed = speed
 	_sliding = sliding
 	hud.set_readout(speed, sliding, player.brush_radius)
+
+
+func _on_sculpt_shape_changed(_val: int) -> void:
+	hud.set_readout(_speed, _sliding, player.brush_radius)
+	if lesson == Lesson.BRUSH and _step == 0:
+		_advance()
 
 
 func _on_brush_changed(_radius: float) -> void:
@@ -362,12 +389,18 @@ func _finish() -> void:
 	if _scheduled:
 		return
 	_scheduled = true
-	if lesson >= Lesson.ARROWS:
-		hud.set_objective("挑战完成！即将返回自由探索场。")
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null and lesson >= Lesson.ARROWS:
+		gs.mark_challenge_completed(scene_file_path)
+	if sound != null:
+		sound.play_victory()
+	if lesson < Lesson.ARROWS:
+		hud.set_objective("通过。")
+	await get_tree().create_timer(0.45).timeout
+	if gs != null:
+		gs.transition_to_scene(NEXT_SCENES[lesson], true)
 	else:
-		hud.set_objective("通过。即将进入下一场景。")
-	await get_tree().create_timer(0.8).timeout
-	get_tree().change_scene_to_file(NEXT_SCENES[lesson])
+		get_tree().change_scene_to_file(NEXT_SCENES[lesson])
 
 
 func _restart() -> void:

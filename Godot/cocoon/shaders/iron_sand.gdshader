@@ -9,6 +9,13 @@ uniform float em_rim_strength : hint_range(0.0, 4.0) = 1.15;
 uniform float em_edge_strength : hint_range(0.0, 4.0) = 0.90;
 uniform float power_glow_strength : hint_range(0.0, 6.0) = 2.40;
 uniform float grain_strength : hint_range(0.0, 0.3) = 0.08;
+uniform bool use_local_grain = false;
+uniform float construct_powered : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 absorb_hot_color : source_color = vec3(1.0, 0.30, 0.08);
+uniform vec3 absorb_core_color : source_color = vec3(1.0, 0.84, 0.28);
+uniform float absorb_glow_strength : hint_range(0.0, 8.0) = 3.8;
+uniform float chunk_absorbed_charge : hint_range(0.0, 1.0) = 0.0;
+uniform float chunk_sonic_glow : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 
@@ -30,14 +37,19 @@ float value_noise(vec2 p) {
 }
 
 void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	world_pos = use_local_grain ? VERTEX : (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (use_local_grain) {
+		// Let detached chunks fade below their baked charge as they cool.
+		UV2.x = min(UV2.x, chunk_absorbed_charge);
+	}
 }
 
 void fragment() {
 	float mag = clamp(COLOR.r, 0.0, 1.0);
 	float mag_edge = clamp(COLOR.g, 0.0, 1.0);
 	float slope_shade = clamp(COLOR.b, 0.0, 1.0);
-	float powered = clamp(COLOR.a, 0.0, 1.0);
+	float powered = max(clamp(COLOR.a, 0.0, 1.0), construct_powered);
+	float absorbed = max(clamp(UV2.x, 0.0, 1.0), chunk_absorbed_charge);
 
 	// Multi-scale procedural grain in world XZ space
 	float fine_grain = value_noise(world_pos.xz * 26.0);
@@ -49,6 +61,9 @@ void fragment() {
 
 	vec3 albedo_col = mix(base_loose, base_mag, mag);
 	albedo_col *= mix(0.88, 1.08, slope_shade);
+	if (absorbed > 0.001) {
+		albedo_col = mix(albedo_col, vec3(0.44, 0.14, 0.08), absorbed * 0.65);
+	}
 
 	ALBEDO = clamp(albedo_col, vec3(0.0), vec3(1.0));
 	ROUGHNESS = mix(0.92, 0.36, mag);
@@ -68,5 +83,9 @@ void fragment() {
 	float power_intensity = powered * (0.38 + 0.42 * arc_wave + 0.55 * sparkle) * power_glow_strength;
 	vec3 power_emission = mix(em_glow_color, power_color, arc_wave * 0.75 + sparkle * 0.25) * power_intensity;
 
-	EMISSION = em_emission + power_emission;
+	float heat_pulse = 0.72 + 0.28 * sin(TIME * 9.5 + world_pos.y * 4.5 + world_pos.x * 2.5);
+	float heat_crackle = smoothstep(0.50, 0.90, value_noise(world_pos.xz * 8.5 + vec2(-TIME * 3.2, TIME * 2.8)));
+	vec3 absorb_emission = mix(absorb_hot_color, absorb_core_color, heat_crackle * 0.68 + fresnel * 0.32) * absorbed * (0.55 + 0.45 * heat_pulse + 0.65 * heat_crackle) * absorb_glow_strength;
+	vec3 sonic_emission = vec3(0.52, 0.96, 1.0) * chunk_sonic_glow * (1.15 + fresnel * 2.6);
+	EMISSION = em_emission + power_emission + absorb_emission + sonic_emission;
 }

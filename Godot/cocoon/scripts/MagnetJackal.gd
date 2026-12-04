@@ -73,6 +73,17 @@ func set_references(terrain: SandTerrain, target_player: Player, sound_mgr: Soun
 	_sound_manager = sound_mgr
 
 
+func stun_from_impact(impulse: Vector3) -> void:
+	if current_state == State.STUNNED:
+		return
+	_state_timer = stun_duration
+	_set_state(State.STUNNED)
+	var knock: Vector3 = Vector3(impulse.x, maxf(impulse.y, 2.5), impulse.z).limit_length(11.0)
+	velocity += knock
+	if _sound_manager != null:
+		_sound_manager.play_jackal_stun()
+
+
 func reset_jackal() -> void:
 	global_position = _spawn_position
 	velocity = Vector3.ZERO
@@ -106,10 +117,6 @@ func _handle_terrain_lift_and_collapse_trap(delta: float) -> void:
 	if global_position.y < terrain_y - 0.04:
 		global_position.y = terrain_y + 0.02
 		velocity.y = maxf(velocity.y, 0.0)
-
-	# Rising sand beneath Jackal launches it upward
-	if surf_vel.y > 0.6 and global_position.y <= terrain_y + 0.4:
-		velocity.y = maxf(velocity.y, surf_vel.y * 1.35)
 
 	# Collapsing sand avalanche pushes Jackal downhill
 	if (surf_vel.x != 0.0 or surf_vel.z != 0.0) and global_position.y <= terrain_y + 0.55:

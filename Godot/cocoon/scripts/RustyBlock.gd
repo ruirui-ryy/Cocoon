@@ -9,6 +9,7 @@ var _is_pulverized: bool = false
 var _sand_terrain: SandTerrain
 
 @onready var mesh_instance: MeshInstance3D = $MeshInstance3D
+@onready var _half_size: Vector3 = ($CollisionShape3D.shape as BoxShape3D).size * 0.5
 
 
 func _ready() -> void:
@@ -49,15 +50,12 @@ func _physics_process(delta: float) -> void:
 	var terrain_y: float = _sand_terrain.get_height_at_world_pos(global_position)
 	var surf_vel: Vector3 = _sand_terrain.get_surface_velocity_at_world_pos(global_position)
 
-	# Keep crate from sinking inside rapidly rising sand and impart real upward momentum
-	if global_position.y < terrain_y + 0.52:
+	var vertical_axis: Vector3 = Vector3(global_basis.x.y, global_basis.y.y, global_basis.z.y)
+	var clearance: float = vertical_axis.abs().dot(_half_size)
+	if global_position.y < terrain_y + clearance - 0.02:
 		sleeping = false
-		global_position.y = terrain_y + 0.54
-		linear_velocity.y = maxf(linear_velocity.y, maxf(minf(surf_vel.y, 14.5), 0.5))
-
-	if surf_vel.y > 0.5 and global_position.y <= terrain_y + 1.25:
-		sleeping = false
-		linear_velocity.y = maxf(linear_velocity.y, minf(surf_vel.y, 14.5))
+		global_position.y = terrain_y + clearance + 0.01
+		linear_velocity.y = maxf(linear_velocity.y, 0.0)
 
 	# Collapsing avalanche pushes & tumbles crate downslope
 	var flow_sq: float = surf_vel.x * surf_vel.x + surf_vel.z * surf_vel.z

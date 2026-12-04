@@ -60,7 +60,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _returning_to_hub and event.is_action_pressed("continue_tutorial"):
 		get_viewport().set_input_as_handled()
 		_returning_to_hub = true
-		get_tree().call_deferred("change_scene_to_file", EXPLORE_SCENE)
+		var gs: Node = get_node_or_null("/root/GameState")
+		if gs != null:
+			gs.transition_to_scene(EXPLORE_SCENE, false)
+		else:
+			get_tree().call_deferred("change_scene_to_file", EXPLORE_SCENE)
 
 
 func _on_power_circuit_changed(is_powered: bool) -> void:
@@ -69,32 +73,41 @@ func _on_power_circuit_changed(is_powered: bool) -> void:
 	if sound_manager != null:
 		sound_manager.play_circuit(is_powered)
 	if is_powered:
-		hud.show_banner("电磁回路导通！遗迹闸门已开启！", Color(0.3, 0.95, 1.0), 3.0)
+		hud.show_banner("电路导通 · 闸门开启", Color(0.3, 0.95, 1.0), 2.2)
 	else:
-		hud.show_banner("电磁回路中断 — 闸门正在关闭", Color(1.0, 0.45, 0.3), 2.2)
+		hud.show_banner("电路中断", Color(1.0, 0.45, 0.3), 1.8)
 
 
 func _on_relic_collected() -> void:
 	if _returning_to_hub:
 		return
 	_returning_to_hub = true
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null:
+		gs.mark_challenge_completed("res://scenes/Main.tscn")
 	if sound_manager != null:
-		sound_manager.play_circuit(true)
-	hud.show_banner("已获取前文明遗物！即将返回自由探索。", Color(0.35, 1.0, 0.65), 2.5)
-	await get_tree().create_timer(1.2).timeout
-	get_tree().change_scene_to_file(EXPLORE_SCENE)
+		sound_manager.play_victory()
+	await get_tree().create_timer(0.55).timeout
+	if gs != null:
+		gs.transition_to_scene(EXPLORE_SCENE, true)
+	else:
+		get_tree().change_scene_to_file(EXPLORE_SCENE)
 
 
 func _on_jackal_state_changed(state_name: String, detail: String) -> void:
 	hud.set_jackal_status(detail)
 	if state_name == "STUNNED" and _last_jackal_state_name != "STUNNED":
-		hud.show_banner("成功触发流沙陷阱！磁感豺已瘫痪 4 秒！", Color(1.0, 0.85, 0.3), 2.8)
+		hud.show_banner("流沙瘫痪磁豺 4 秒", Color(1.0, 0.85, 0.3), 2.2)
 	_last_jackal_state_name = state_name
 
 
 func _on_player_caught() -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null:
+		gs.flash_hit()
+	if sound_manager != null:
+		sound_manager.play_hit()
 	player.respawn()
-	hud.show_banner("被磁感豺扑倒！已返回入口处", Color(1.0, 0.25, 0.25), 2.5)
 
 
 func _on_reset_requested() -> void:

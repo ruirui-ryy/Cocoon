@@ -9,6 +9,7 @@
 [ext_resource type="PackedScene" path="res://scenes/PowerGate.tscn" id="7_gate"]
 [ext_resource type="PackedScene" path="res://scenes/MagnetJackal.tscn" id="8_jackal"]
 [ext_resource type="Script" uid="uid://6v84hkhdp8d5" path="res://scripts/SoundManager.gd" id="9_sound"]
+[ext_resource type="Script" path="res://scripts/WastelandBackdrop.gd" id="10_backdrop"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_wasteland"]
 sky_top_color = Color(0.24, 0.22, 0.26, 1)
@@ -28,6 +29,9 @@ glow_enabled = true
 glow_intensity = 0.65
 glow_strength = 0.9
 glow_bloom = 0.18
+fog_enabled = true
+fog_light_color = Color(0.5, 0.35, 0.3, 1)
+fog_density = 0.0045
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_border"]
 albedo_color = Color(0.14, 0.16, 0.19, 1)
@@ -127,3 +131,6 @@ script = ExtResource("4_hud")
 
 [node name="SoundManager" type="Node" parent="." unique_id=521605095]
 script = ExtResource("9_sound")
+
+[node name="WastelandBackdrop" type="Node3D" parent="."]
+script = ExtResource("10_backdrop")

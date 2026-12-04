@@ -10,7 +10,7 @@ func _ready() -> void:
 	super()
 	sand.apply_brush_raise(FIRST_PILE, 2.7, 0.78)
 	hud.set_objective("对准磁化砂堆按右键，让散落的铁砂漫过金色刻度。")
-	hud.set_help("R 重新开始     ·     Enter 返回自由探索     ·     Esc 释放鼠标")
+	hud.set_help("R 重新开始     ·     Enter 返回自由探索     ·     Esc 暂停")
 
 
 func _physics_process(delta: float) -> void:

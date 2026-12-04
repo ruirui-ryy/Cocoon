@@ -1,0 +1,168 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/TitleScreen.gd" id="1_title"]
+[ext_resource type="Script" path="res://scripts/SandTerrain.gd" id="2_sand"]
+[ext_resource type="Script" path="res://scripts/WastelandBackdrop.gd" id="3_backdrop"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
+sky_top_color = Color(0.13, 0.16, 0.22, 1)
+sky_horizon_color = Color(0.56, 0.37, 0.30, 1)
+ground_bottom_color = Color(0.08, 0.08, 0.10, 1)
+ground_horizon_color = Color(0.38, 0.27, 0.24, 1)
+
+[sub_resource type="Sky" id="SkyRes"]
+sky_material = SubResource("SkyMat")
+
+[sub_resource type="Environment" id="EnvRes"]
+background_mode = 2
+sky = SubResource("SkyRes")
+ambient_light_source = 3
+ambient_light_color = Color(0.61, 0.74, 0.86, 1)
+ambient_light_energy = 0.52
+tonemap_mode = 2
+glow_enabled = true
+glow_bloom = 0.18
+fog_enabled = true
+fog_light_color = Color(0.50, 0.35, 0.30, 1)
+fog_density = 0.0045
+
+[sub_resource type="StyleBoxFlat" id="TitlePanelStyle"]
+bg_color = Color(0.026, 0.047, 0.06, 0.86)
+border_width_top = 2
+border_color = Color(0.33, 0.74, 0.78, 0.9)
+content_margin_left = 28.0
+content_margin_right = 28.0
+content_margin_top = 22.0
+content_margin_bottom = 22.0
+
+[node name="Title" type="Node3D"]
+script = ExtResource("1_title")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("EnvRes")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-48, -32, 0)
+light_color = Color(1, 0.87, 0.77, 1)
+light_energy = 1.45
+shadow_enabled = true
+
+[node name="SandTerrain" type="StaticBody3D" parent="."]
+collision_mask = 0
+script = ExtResource("2_sand")
+power_network_enabled = false
+
+[node name="TerrainMesh" type="MeshInstance3D" parent="SandTerrain"]
+
+[node name="TerrainCollision" type="CollisionShape3D" parent="SandTerrain"]
+
+[node name="BrushIndicator" type="MeshInstance3D" parent="SandTerrain"]
+
+[node name="WastelandBackdrop" type="Node3D" parent="."]
+script = ExtResource("3_backdrop")
+
+[node name="OrbitCamera" type="Camera3D" parent="."]
+position = Vector3(14, 7.2, 10)
+current = true
+fov = 58.0
+
+[node name="TitleUI" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="Root" type="Control" parent="TitleUI"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="TitleBlock" type="VBoxContainer" parent="TitleUI/Root"]
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -280.0
+offset_top = 74.0
+offset_right = 280.0
+offset_bottom = 205.0
+grow_horizontal = 2
+theme_override_constants/separation = 8
+
+[node name="MainTitle" type="Label" parent="TitleUI/Root/TitleBlock"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.84, 0.98, 1, 1)
+theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
+theme_override_constants/outline_size = 10
+theme_override_font_sizes/font_size = 64
+text = "C O C O O N"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="TitleUI/Root/TitleBlock"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.88, 0.92, 0.95)
+theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 18
+text = "星骸与光  ·  实时铁砂物理原型"
+horizontal_alignment = 1
+
+[node name="MenuPanel" type="PanelContainer" parent="TitleUI/Root"]
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -180.0
+offset_top = -314.0
+offset_right = 180.0
+offset_bottom = -82.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_styles/panel = SubResource("TitlePanelStyle")
+
+[node name="VBox" type="VBoxContainer" parent="TitleUI/Root/MenuPanel"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="StartButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "开始体验（基础教学）"
+
+[node name="ExploreButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
+custom_minimum_size = Vector2(0, 42)
+layout_mode = 2
+theme_override_font_sizes/font_size = 17
+text = "直接进入自由探索"
+
+[node name="DuoButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "磁砂竞技场 · 双人联机测试"
+
+[node name="QuitButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "退出游戏"
+
+[node name="FooterHint" type="Label" parent="TitleUI/Root"]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -42.0
+offset_bottom = -14.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_colors/font_color = Color(0.78, 0.85, 0.88, 0.9)
+theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
+theme_override_constants/outline_size = 5
+theme_override_font_sizes/font_size = 14
+text = "WASD 移动   ·   左键 磁化   ·   右键 消磁   ·   E 塑形/粉化   ·   Esc 暂停与设置"
+horizontal_alignment = 1
