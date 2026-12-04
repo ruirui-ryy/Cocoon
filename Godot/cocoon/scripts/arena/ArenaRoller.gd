@@ -29,7 +29,7 @@ var _ricochet_timer: float = 0.0
 var _ramp_flight_active: bool = false
 var _ramp_flight_grace: float = 0.0
 var _trap_escape_timer: float = 0.0
-var _trap_tick_timer: float = 0.0
+var _trap_label_timer: float = 0.0
 var _hit_player_cooldown: float = 0.0
 var _elec_cooldown: float = 0.0
 var _peak_recent_y: float = 0.0
@@ -148,7 +148,7 @@ func _handle_sand_physics_and_traps(delta: float) -> void:
 			if best_p != null and best_p.has_method("consume_use"):
 				best_p.call("consume_use", 1)
 		ArenaVFX.spawn_lightning_arc(get_parent(), global_position - Vector3(0.0, sphere_radius, 0.0), global_position + Vector3(0.0, 0.6, 0.0))
-		take_damage(42.0, "高压通电砂地", Vector3.ZERO, true)
+		take_damage(42.0, "高压通电砂地", Vector3.ZERO, true, ArenaVFX.DamageType.ELECTRIC)
 
 	# Pit depth ring check for Counterplay A: Demagnetize / Bomb collapse pit trap
 	var pit_rim_delta: float = _compute_pit_rim_delta(terrain_y)
@@ -213,8 +213,6 @@ func _launch_ramp_ricochet(approach_dir: Vector3, ramp_normal: Vector3, approach
 	_ricochet_timer = 2.6
 	_update_core_visual()
 	ArenaVFX.spawn_shockwave_ring(get_parent(), global_position, 3.2, Color(1.0, 0.72, 0.22), 0.35)
-	var label_text: String = "防空弹射!" if assist.get("target_kind", "") == "drone" else "陡坡弹射!"
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), label_text, Color(1.0, 0.76, 0.28), 1.25)
 	if _sound != null:
 		_sound.play_throw()
 
@@ -229,9 +227,8 @@ func _end_ramp_flight() -> void:
 func _enter_trapped() -> void:
 	current_state = State.TRAPPED
 	_trap_escape_timer = 0.0
-	_trap_tick_timer = 0.2
+	_trap_label_timer = 0.2
 	_update_core_visual()
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "陷入塌陷坑! 核心过热", Color(1.0, 0.45, 0.22), 1.15)
 	if _sound != null:
 		_sound.play_jackal_stun()
 
@@ -243,12 +240,12 @@ func _update_state_machine(delta: float) -> void:
 			linear_velocity.z *= maxf(1.0 - 7.0 * delta, 0.0)
 			angular_velocity *= maxf(1.0 - 6.0 * delta, 0.0)
 
-			_trap_tick_timer -= delta
+			_trap_label_timer -= delta
 			var dps: float = 34.0
-			take_damage(dps * delta, "流沙陷坑困杀", Vector3.ZERO, true)
-			if _trap_tick_timer <= 0.0 and not _dead:
-				_trap_tick_timer = 0.7
-				ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.0, 0.0), "过热灼烧 -24", Color(1.0, 0.48, 0.22), 0.95)
+			take_damage(dps * delta, "流沙陷坑困杀", Vector3.ZERO, true, ArenaVFX.DamageType.EXPLOSIVE, false)
+			if _trap_label_timer <= 0.0 and not _dead:
+				_trap_label_timer = 0.9
+				ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 2.1, 0.0), 24.0, ArenaVFX.DamageType.EXPLOSIVE, false)
 
 			if _sand != null and is_instance_valid(_sand):
 				var rim: float = _compute_pit_rim_delta(_sand.get_height_at_world_pos(global_position))
@@ -328,8 +325,7 @@ func _trigger_pylon_impact(pylon: Node) -> void:
 	if pylon.has_method("trigger_roller_overload"):
 		pylon.call("trigger_roller_overload", self)
 	linear_velocity = -Vector3(linear_velocity.x, 0.0, linear_velocity.z).normalized() * 6.5 + Vector3(0.0, 3.5, 0.0)
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.4, 0.0), "⚡ 撞柱过载! -140", Color(0.32, 0.96, 1.0), 1.3)
-	take_damage(140.0, "弹射撞柱电杀", Vector3.ZERO, true)
+	take_damage(140.0, "弹射撞柱电杀", Vector3.ZERO, true, ArenaVFX.DamageType.ELECTRIC)
 
 
 func _trigger_enemy_chain_hit(other: Node) -> void:
@@ -338,7 +334,7 @@ func _trigger_enemy_chain_hit(other: Node) -> void:
 		ArenaVFX.spawn_shockwave_ring(get_parent(), global_position, 3.4, Color(1.0, 0.6, 0.2), 0.35)
 		if _sound != null:
 			_sound.play_armor_break()
-		take_damage(58.0, "重球连锁撞杀", Vector3.ZERO, true)
+		take_damage(58.0, "重球连锁撞杀", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func _check_player_contact() -> void:
@@ -363,22 +359,13 @@ func on_chunk_impact(_chunk: Node3D, impact_vel: Vector3, is_powered: bool, dmg_
 	if current_state == State.TRAPPED:
 		base *= 1.5
 	var dmg: float = base * dmg_mult
-	var tag: String = "⚡ 带电磁体" if is_powered else "磁体重击"
 	var kill_tag: String = "带电磁体击杀" if is_powered else "磁体砸杀"
-	var label_col: Color = Color(0.32, 0.94, 1.0) if is_powered else Color(1.0, 0.72, 0.25)
 	if absorbed >= 0.25 and sonic:
-		tag = "💥 音爆过载击杀"
-		kill_tag = tag
-		label_col = Color(1.0, 0.52, 0.16)
+		kill_tag = "💥 音爆过载击杀"
 	elif absorbed >= 0.25:
-		tag = "🔥 吸能反击"
-		kill_tag = tag
-		label_col = Color(1.0, 0.42, 0.16)
+		kill_tag = "🔥 吸能反击"
 	elif sonic:
-		tag = "⚡ 音爆穿甲击杀"
-		kill_tag = tag
-		label_col = Color(0.45, 0.98, 1.0)
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "%s -%d" % [tag, int(round(dmg))], label_col)
+		kill_tag = "⚡ 音爆穿甲击杀"
 	if sonic or absorbed >= 0.25:
 		var push_xz: Vector3 = Vector3(impact_vel.x, 0.0, impact_vel.z)
 		var push_dir: Vector3 = push_xz.normalized() if push_xz.length_squared() > 0.01 else Vector3.FORWARD
@@ -388,14 +375,14 @@ func on_chunk_impact(_chunk: Node3D, impact_vel: Vector3, is_powered: bool, dmg_
 			_sound.play_electric_zap()
 		else:
 			_sound.play_armor_break()
-	take_damage(dmg, kill_tag, impact_vel * 0.25, true)
+	var dmg_type: int = ArenaVFX.DamageType.EXPLOSIVE if absorbed >= 0.25 else (ArenaVFX.DamageType.ELECTRIC if is_powered else ArenaVFX.DamageType.PHYSICAL)
+	take_damage(dmg, kill_tag, impact_vel * 0.25, true, dmg_type)
 
 
 func on_jackal_impact(jackal_vel: Vector3) -> void:
 	if _dead:
 		return
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.3, 0.0), "豺狼飞撞! -95", Color(1.0, 0.58, 0.22), 1.2)
-	take_damage(95.0, "豺狼飞撞连锁", Vector3(jackal_vel.x * 0.4, 4.0, jackal_vel.z * 0.4), true)
+	take_damage(95.0, "豺狼飞撞连锁", Vector3(jackal_vel.x * 0.4, 4.0, jackal_vel.z * 0.4), true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
@@ -405,11 +392,14 @@ func apply_blast_launch(impulse: Vector3) -> void:
 	_update_core_visual()
 
 
-func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, _ignore_armor: bool = false) -> void:
+func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, _ignore_armor: bool = false, dmg_type: int = ArenaVFX.DamageType.PHYSICAL, show_number: bool = true) -> void:
 	if _dead:
 		return
 	var mult: float = 1.5 if current_state == State.TRAPPED else 1.0
-	hp = maxf(hp - amount * mult, 0.0)
+	var actual: float = amount * mult
+	if show_number and actual >= 1.0:
+		ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 2.25, 0.0), actual, dmg_type, actual >= 95.0)
+	hp = maxf(hp - actual, 0.0)
 	if knockback.length_squared() > 0.01:
 		linear_velocity += knockback * 0.35
 	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), false)

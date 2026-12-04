@@ -99,7 +99,6 @@ func _activate() -> void:
 		if _sand != null and is_instance_valid(_sand):
 			_sand.spawn_magnetized_spire(pos, 3.1, 3.3)
 		ArenaVFX.spawn_shockwave_ring(parent_fx, pos, 3.6, Color(0.24, 0.92, 1.0), 0.35)
-		ArenaVFX.spawn_floating_label(parent_fx, pos + Vector3(0.0, 2.2, 0.0), "磁砂壁垒升起!", Color(0.28, 0.94, 1.0))
 		if _sound != null:
 			_sound.play_deploy()
 	else:
@@ -125,6 +124,6 @@ func _activate() -> void:
 						if e.has_method("apply_blast_launch"):
 							e.call("apply_blast_launch", impulse)
 						if e.has_method("take_damage"):
-							e.call("take_damage", dmg, "磁暴炸弹", impulse, true)
+							e.call("take_damage", dmg, "磁暴炸弹", impulse, true, ArenaVFX.DamageType.EXPLOSIVE)
 
 	queue_free()

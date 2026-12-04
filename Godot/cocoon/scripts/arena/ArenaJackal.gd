@@ -51,6 +51,8 @@ var _hit_player_cooldown: float = 0.0
 var _walk_cycle: float = 0.0
 var _peak_recent_y: float = 0.0
 var _peak_decay_timer: float = 0.0
+var _elec_dot_accum: float = 0.0
+var _elec_dot_timer: float = 0.0
 var _dead: bool = false
 var _hp_scale: float = 1.0
 
@@ -132,8 +134,12 @@ func _physics_process(delta: float) -> void:
 func _handle_terrain_interaction(delta: float) -> void:
 	# Ramp flight handles terrain contact in _check_launched_impacts().
 	if current_state == State.LAUNCHED or (_recovering_from_launch and not is_on_floor()):
+		_elec_dot_accum = 0.0
+		_elec_dot_timer = 0.0
 		return
 	if _sand == null or not is_instance_valid(_sand) or not _sand.is_within_bounds(global_position):
+		_elec_dot_accum = 0.0
+		_elec_dot_timer = 0.0
 		return
 
 	var terrain_y: float = _sand.get_height_at_world_pos(global_position)
@@ -159,11 +165,23 @@ func _handle_terrain_interaction(delta: float) -> void:
 	if current_state != State.STUNNED and current_state != State.SHOCKED and _sand.has_active_sand:
 		if not _sand.is_magnetized_at_world_pos(global_position) and (_peak_recent_y - terrain_y) >= 0.38:
 			_enter_stunned(3.0)
-			take_damage(24.0, "流沙瘫痪", Vector3.ZERO, true)
+			take_damage(24.0, "流沙瘫痪", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
+			_elec_dot_accum = 0.0
+			_elec_dot_timer = 0.0
 			return
 
 	if current_state != State.SHOCKED and _sand.is_powered_at_world_pos(global_position):
-		take_damage(26.0 * delta, "高压通电砂地", Vector3.ZERO, true)
+		var dot_dmg: float = 26.0 * delta
+		take_damage(dot_dmg, "高压通电砂地", Vector3.ZERO, true, ArenaVFX.DamageType.ELECTRIC, false)
+		_elec_dot_accum += dot_dmg
+		_elec_dot_timer += delta
+		if _elec_dot_timer >= 0.45 and _elec_dot_accum >= 5.0:
+			ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 2.15, 0.0), _elec_dot_accum, ArenaVFX.DamageType.ELECTRIC, false)
+			_elec_dot_accum = 0.0
+			_elec_dot_timer = 0.0
+	else:
+		_elec_dot_accum = 0.0
+		_elec_dot_timer = 0.0
 
 
 func _update_ai(delta: float) -> void:
@@ -329,9 +347,7 @@ func _launch_from_ramp() -> void:
 	_ramp_climb_active = false
 	_set_state(State.LAUNCHED)
 
-	var label_text: String = "斜坡防空起飞!" if assist.get("target_kind", "") == "drone" else "斜坡抛射!"
 	ArenaVFX.spawn_shockwave_ring(get_parent(), global_position, 3.0, Color(1.0, 0.63, 0.22), 0.35)
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), label_text, Color(1.0, 0.72, 0.25), 1.25)
 	if _sound != null:
 		_sound.play_throw()
 
@@ -406,14 +422,14 @@ func _check_launched_impacts() -> void:
 					_break_armor()
 					ArenaVFX.spawn_shockwave_ring(get_parent(), global_position, 3.4, Color(1.0, 0.60, 0.20), 0.35)
 					_enter_stunned(2.6)
-					take_damage(80.0, "空中撞机坠毁", Vector3(-velocity.x * 0.25, 2.0, -velocity.z * 0.25), true)
+					take_damage(80.0, "空中撞机坠毁", Vector3(-velocity.x * 0.25, 2.0, -velocity.z * 0.25), true, ArenaVFX.DamageType.PHYSICAL)
 					return
 			elif dist <= 1.85 and en.has_method("on_jackal_impact"):
 				_launched_hit_ids[id] = true
 				en.call("on_jackal_impact", velocity)
 				_break_armor()
 				_enter_stunned(2.5)
-				take_damage(65.0, "斜坡连锁撞杀", Vector3(-velocity.x * 0.2, 2.5, -velocity.z * 0.2), true)
+				take_damage(65.0, "斜坡连锁撞杀", Vector3(-velocity.x * 0.2, 2.5, -velocity.z * 0.2), true, ArenaVFX.DamageType.PHYSICAL)
 				return
 
 		for p: Node in tree.get_nodes_in_group("arena_pylons"):
@@ -436,13 +452,11 @@ func _check_launched_impacts() -> void:
 			_break_armor()
 			var rim_delta: float = BallisticAssist.get_pit_rim_delta(_sand, global_position, terrain_y) if over_sand else 0.0
 			if terrain_y <= -0.55 or rim_delta >= 0.70:
-				ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "落坑重摔! -78", Color(1.0, 0.48, 0.18), 1.25)
 				_enter_stunned(3.4)
-				take_damage(78.0, "斜坡抛坑摔杀", Vector3.ZERO, true)
+				take_damage(78.0, "斜坡抛坑摔杀", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
 			else:
-				ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "高空坠落! -42", Color(1.0, 0.72, 0.25), 1.15)
 				_enter_stunned(2.2)
-				take_damage(42.0, "斜坡抛摔", Vector3.ZERO, true)
+				take_damage(42.0, "斜坡抛摔", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func _on_charge_slammed_wall(impact_pos: Vector3, is_electrified: bool, direct_pylon: Node = null) -> void:
@@ -451,9 +465,7 @@ func _on_charge_slammed_wall(impact_pos: Vector3, is_electrified: bool, direct_p
 	velocity = -_charge_dir * 7.5 + Vector3(0.0, 3.8, 0.0)
 
 	if _sand != null and is_instance_valid(_sand):
-		var charged_cells: int = _sand.absorb_energy_at_world_pos(impact_pos, 2.3, 1.0 if is_electrified else 0.85)
-		if charged_cells > 0:
-			ArenaVFX.spawn_floating_label(get_parent(), impact_pos + Vector3(0.0, 1.35, 0.0), "🔥 盾墙吸能! [Q 切砖]", Color(1.0, 0.46, 0.18), 0.95)
+		_sand.absorb_energy_at_world_pos(impact_pos, 2.3, 1.0 if is_electrified else 0.85)
 
 	if is_electrified:
 		var source_pylon: Node = direct_pylon
@@ -470,22 +482,19 @@ func _on_charge_slammed_wall(impact_pos: Vector3, is_electrified: bool, direct_p
 
 		ArenaVFX.spawn_lightning_arc(get_parent(), impact_pos + Vector3(0.0, 1.2, 0.0), global_position + Vector3(0.0, 0.8, 0.0), Color(0.28, 0.94, 1.0), 0.35)
 		ArenaVFX.spawn_shockwave_ring(get_parent(), global_position, 4.2, Color(0.28, 0.94, 1.0), 0.35)
-		ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.3, 0.0), "⚡ 高压电击 -135!", Color(0.32, 0.96, 1.0), 1.25)
 		if _sound != null:
 			_sound.play_electric_zap()
 			if was_armored:
 				_sound.play_armor_break()
 		_enter_shocked(2.6)
-		take_damage(135.0, "高压电击秒杀", Vector3.ZERO, true)
+		take_damage(135.0, "高压电击秒杀", Vector3.ZERO, true, ArenaVFX.DamageType.ELECTRIC)
 	else:
 		ArenaVFX.spawn_shockwave_ring(get_parent(), impact_pos + Vector3(0.0, 0.6, 0.0), 2.8, Color(1.0, 0.62, 0.22), 0.3)
-		var label_txt: String = "撞墙破甲眩晕! -72" if was_armored else "撞墙眩晕! -72"
-		ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), label_txt, Color(1.0, 0.72, 0.25), 1.15)
 		if _sound != null:
 			_sound.play_armor_break()
 			_sound.play_jackal_stun()
 		_enter_stunned(3.8)
-		take_damage(72.0, "磁墙撞杀", Vector3.ZERO, true)
+		take_damage(72.0, "磁墙撞杀", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func _break_armor() -> void:
@@ -559,41 +568,35 @@ func on_chunk_impact(_chunk: Node3D, impact_vel: Vector3, is_powered: bool, dmg_
 	var knock_lim: float = 13.0 if (sonic or absorbed >= 0.25) else 8.5
 	var knock: Vector3 = Vector3(impact_vel.x, 0.0, impact_vel.z).limit_length(knock_lim) + Vector3(0.0, 4.2 if sonic else 3.2, 0.0)
 	var tag: String = "⚡ 带电磁体击杀" if is_powered else "磁体砸杀"
-	var label_col: Color = Color(0.32, 0.94, 1.0) if is_powered else Color(1.0, 0.72, 0.32)
 	if absorbed >= 0.25 and sonic:
 		tag = "💥 音爆过载击杀"
-		label_col = Color(1.0, 0.52, 0.16)
 	elif absorbed >= 0.25:
 		tag = "🔥 吸能反击"
-		label_col = Color(1.0, 0.42, 0.16)
 	elif sonic:
 		tag = "⚡ 音爆穿甲击杀"
-		label_col = Color(0.45, 0.98, 1.0)
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.0, 0.0), "%s -%d" % [tag, int(round(dmg))], label_col)
 	if _sound != null:
 		if pierce:
 			_sound.play_electric_zap()
 		else:
 			_sound.play_armor_break()
 	_enter_stunned(2.4)
-	take_damage(dmg, tag, knock, pierce)
+	var dmg_type: int = ArenaVFX.DamageType.EXPLOSIVE if absorbed >= 0.25 else (ArenaVFX.DamageType.ELECTRIC if is_powered else ArenaVFX.DamageType.PHYSICAL)
+	take_damage(dmg, tag, knock, pierce, dmg_type)
 
 
 func on_roller_impact(roller_vel: Vector3) -> void:
 	if _dead:
 		return
 	_break_armor()
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.3, 0.0), "重球连锁撞杀! -125", Color(1.0, 0.58, 0.22), 1.2)
-	take_damage(125.0, "重球连锁撞杀", Vector3(roller_vel.x, 4.5, roller_vel.z), true)
+	take_damage(125.0, "重球连锁撞杀", Vector3(roller_vel.x, 4.5, roller_vel.z), true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func on_jackal_impact(impact_vel: Vector3) -> void:
 	if _dead:
 		return
 	_break_armor()
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 2.3, 0.0), "豺狼对撞! -95", Color(1.0, 0.58, 0.22), 1.2)
 	_enter_stunned(2.4)
-	take_damage(95.0, "豺狼连锁对撞", Vector3(impact_vel.x * 0.45, 4.0, impact_vel.z * 0.45), true)
+	take_damage(95.0, "豺狼连锁对撞", Vector3(impact_vel.x * 0.45, 4.0, impact_vel.z * 0.45), true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
@@ -601,10 +604,12 @@ func apply_blast_launch(impulse: Vector3) -> void:
 	_enter_stunned(2.0)
 
 
-func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, ignore_armor: bool = false) -> void:
+func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, ignore_armor: bool = false, dmg_type: int = ArenaVFX.DamageType.PHYSICAL, show_number: bool = true) -> void:
 	if _dead:
 		return
 	var actual: float = amount if (ignore_armor or not armor_intact) else amount * 0.55
+	if show_number and actual >= 1.0:
+		ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 2.15, 0.0), actual, dmg_type, actual >= 95.0)
 	hp = maxf(hp - actual, 0.0)
 	if knockback.length_squared() > 0.01:
 		velocity += knockback

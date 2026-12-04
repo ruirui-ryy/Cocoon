@@ -2,6 +2,9 @@ class_name ArenaVFX
 extends RefCounted
 
 
+enum DamageType { PHYSICAL = 0, ELECTRIC = 1, EXPLOSIVE = 2 }
+
+
 static func spawn_lightning_arc(parent: Node, from_pos: Vector3, to_pos: Vector3, color: Color = Color(0.32, 0.94, 1.0), duration: float = 0.28) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
@@ -132,6 +135,46 @@ static func _spawn_spark_burst(parent: Node, pos: Vector3, color: Color, amount:
 		if is_instance_valid(p):
 			p.queue_free()
 	)
+
+
+static func get_damage_color(dmg_type: int) -> Color:
+	match dmg_type:
+		DamageType.ELECTRIC:
+			return Color(0.24, 0.94, 1.0)
+		DamageType.EXPLOSIVE:
+			return Color(1.0, 0.34, 0.12)
+		_:
+			return Color(1.0, 0.94, 0.72)
+
+
+static func spawn_damage_number(parent: Node, pos: Vector3, amount: float, dmg_type: int = DamageType.PHYSICAL, big_hit: bool = false) -> Label3D:
+	if parent == null or not is_instance_valid(parent):
+		return null
+
+	var lbl: Label3D = Label3D.new()
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.text = "%d" % maxi(int(round(amount)), 1)
+	lbl.font_size = 64
+	lbl.outline_size = 18
+	lbl.outline_modulate = Color(0.03, 0.04, 0.06, 0.96)
+	var is_big: bool = big_hit or amount >= 95.0
+	lbl.pixel_size = 0.0195 if is_big else 0.0155
+	lbl.modulate = get_damage_color(dmg_type)
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var jitter: Vector3 = Vector3(randf_range(-0.35, 0.35), 0.0, randf_range(-0.35, 0.35))
+	parent.add_child(lbl)
+	lbl.global_position = pos + jitter
+	lbl.scale = Vector3.ONE * (1.55 if is_big else 1.38)
+
+	var tw: Tween = lbl.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lbl, "scale", Vector3.ONE, 0.11).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+	tw.tween_property(lbl, "global_position:y", pos.y + 1.55, 0.85).set_ease(Tween.EASE_OUT)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.30).set_delay(0.55)
+	tw.chain().tween_callback(lbl.queue_free)
+	return lbl
 
 
 static func spawn_floating_label(parent: Node, pos: Vector3, text: String, color: Color, scale_mult: float = 1.0) -> void:

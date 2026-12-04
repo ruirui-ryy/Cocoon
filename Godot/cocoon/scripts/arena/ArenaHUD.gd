@@ -198,7 +198,7 @@ func _build_ui() -> void:
 
 	var help_lbl: Label = _make_hud_label(13, Color(0.80, 0.88, 0.92))
 	help_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help_lbl.text = "1 磁力枪 · 2-5 切换道具 · 左键 使用/放置/扔出 · 右键 消磁/切回磁力枪 · E 塑形/抓举 · Q 磁切 · B 商店 · R 重开"
+	help_lbl.text = "1 磁力枪 · 2-5 切换道具 · 左键 使用/放置/扔出 · 右键 吸砂/消磁/切回磁力枪 · E 塑形/抓举 · Q 磁切 · B 商店 · R 重开"
 	bc_vb.add_child(help_lbl)
 	_apply_slot_styles()
 
@@ -394,9 +394,9 @@ func _make_action_button(txt: String, accent: bool) -> Button:
 	return btn
 
 
-func set_wave_status(wave_num: int, remaining: int, intermission_sec: float = -1.0) -> void:
-	if intermission_sec >= 0.0:
-		_wave_label.text = "第 %d 波已清空  ·  %.0fs 后开始第 %d 波 ([N] 跳过)" % [wave_num, ceilf(intermission_sec), wave_num + 1]
+func set_wave_status(wave_num: int, remaining: int, waiting_next: bool = false) -> void:
+	if waiting_next:
+		_wave_label.text = "第 %d 波已清空  ·  按 [N] 开始第 %d 波  ·  [B] 商店" % [wave_num, wave_num + 1]
 	else:
 		_wave_label.text = "第 %d 波  ·  剩余敌人 %d" % [wave_num, remaining]
 

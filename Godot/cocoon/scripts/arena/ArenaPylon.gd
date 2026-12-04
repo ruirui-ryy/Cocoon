@@ -133,8 +133,7 @@ func _try_active_zap() -> void:
 		var arc_start: Vector3 = global_position + Vector3(0.0, 2.0, 0.0)
 		var arc_end: Vector3 = best_enemy.global_position + Vector3(0.0, 0.8, 0.0)
 		ArenaVFX.spawn_lightning_arc(_fx_parent(), arc_start, arc_end, Color(0.28, 0.94, 1.0), 0.25)
-		best_enemy.call("take_damage", 36.0, "电塔电弧击杀", Vector3.ZERO, true)
-		ArenaVFX.spawn_floating_label(_fx_parent(), arc_end + Vector3(0.0, 0.6, 0.0), "⚡ 电塔 -36", Color(0.32, 0.94, 1.0), 0.85)
+		best_enemy.call("take_damage", 36.0, "电塔电弧击杀", Vector3.ZERO, true, ArenaVFX.DamageType.ELECTRIC)
 		if _sound != null:
 			_sound.play_electric_zap()
 		consume_use(1)
@@ -145,7 +144,6 @@ func trigger_roller_overload(_roller: Node3D) -> void:
 		return
 	var parent_fx: Node = _fx_parent()
 	ArenaVFX.spawn_shockwave_ring(parent_fx, global_position + Vector3(0.0, 0.6, 0.0), 7.2, Color(0.35, 0.94, 1.0), 0.45)
-	ArenaVFX.spawn_floating_label(parent_fx, global_position + Vector3(0.0, 3.2, 0.0), "⚡ 电塔过载脉冲!", Color(0.35, 0.96, 1.0), 1.15)
 	if _sound != null:
 		_sound.play_electric_zap()
 		_sound.play_explosion()
@@ -157,7 +155,7 @@ func trigger_roller_overload(_roller: Node3D) -> void:
 				var dist: float = global_position.distance_to((e as Node3D).global_position)
 				if dist <= 7.2:
 					ArenaVFX.spawn_lightning_arc(parent_fx, global_position + Vector3(0.0, 2.2, 0.0), (e as Node3D).global_position + Vector3(0.0, 0.8, 0.0))
-					e.call("take_damage", 72.0, "电塔过载连锁", Vector3.ZERO, true)
+					e.call("take_damage", 72.0, "电塔过载连锁", Vector3.ZERO, true, ArenaVFX.DamageType.ELECTRIC)
 
 	consume_use(2)
 
@@ -171,7 +169,6 @@ func _scrap_pylon() -> void:
 	var parent_fx: Node = _fx_parent()
 	ArenaVFX.spawn_shockwave_ring(parent_fx, global_position + Vector3(0.0, 0.6, 0.0), 3.2, Color(1.0, 0.52, 0.22), 0.35)
 	ArenaVFX.spawn_armor_shatter(parent_fx, global_position + Vector3(0.0, 1.2, 0.0), Vector3.UP)
-	ArenaVFX.spawn_floating_label(parent_fx, global_position + Vector3(0.0, 2.8, 0.0), "⚡ 电塔过载报废!", Color(1.0, 0.48, 0.22), 1.1)
 	if _sound != null:
 		_sound.play_armor_break()
 		_sound.play_circuit(false)

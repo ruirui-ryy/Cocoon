@@ -28,7 +28,6 @@ var _preferred_dist: float = 13.5
 var _lock_target_pos: Vector3 = Vector3.ZERO
 var _shots_left: int = 0
 var _shot_cooldown: float = 0.0
-var _absorb_label_cooldown: float = 0.0
 var _laser_mesh: ImmediateMesh = ImmediateMesh.new()
 var _laser_mat: StandardMaterial3D = StandardMaterial3D.new()
 var _laser_instance: MeshInstance3D
@@ -103,7 +102,6 @@ func _physics_process(delta: float) -> void:
 	if _dead:
 		return
 
-	_absorb_label_cooldown = maxf(_absorb_label_cooldown - delta, 0.0)
 	if _halo_ring != null:
 		_halo_ring.rotate_y(2.4 * delta)
 	if _iris_ring != null:
@@ -254,9 +252,6 @@ func _step_darts(delta: float) -> void:
 			ArenaVFX.spawn_shockwave_ring(get_parent(), hit_pos, 1.8, Color(1.0, 0.38, 0.14), 0.24)
 			if _sound != null:
 				_sound.play_electric_zap()
-			if _absorb_label_cooldown <= 0.0:
-				_absorb_label_cooldown = 0.65
-				ArenaVFX.spawn_floating_label(get_parent(), hit_pos + Vector3(0.0, 0.95, 0.0), "🔥 磁块吸能! [左键反击]", Color(1.0, 0.48, 0.18), 1.0)
 			if n != null and is_instance_valid(n):
 				n.queue_free()
 			_darts.remove_at(i)
@@ -280,9 +275,6 @@ func _step_darts(delta: float) -> void:
 					ArenaVFX.spawn_shockwave_ring(get_parent(), hit_pos, 2.1, Color(1.0, 0.36, 0.14), 0.28)
 					if _sound != null:
 						_sound.play_electric_zap()
-					if _absorb_label_cooldown <= 0.0:
-						_absorb_label_cooldown = 0.65
-						ArenaVFX.spawn_floating_label(get_parent(), hit_pos + Vector3(0.0, 1.05, 0.0), "🔥 盾墙吸能! [Q 切砖反击]", Color(1.0, 0.48, 0.18), 1.05)
 			ArenaVFX.spawn_armor_shatter(get_parent(), hit_pos, -dir_v + Vector3.UP * 0.4)
 			if _sound != null:
 				_sound.play_land(5.0)
@@ -309,48 +301,44 @@ func on_chunk_impact(_chunk: Node3D, impact_vel: Vector3, is_powered: bool, dmg_
 	var absorbed: float = chunk_ref.absorbed_energy if chunk_ref != null else 0.0
 	var dmg: float = ((95.0 if not is_powered else 135.0) + (lerpf(35.0, 65.0, absorbed) if absorbed >= 0.25 else 0.0)) * dmg_mult
 	var tag: String = "⚡ 带电磁体击落" if is_powered else "磁体击落"
-	var col: Color = Color(0.32, 0.96, 1.0) if is_powered else Color(1.0, 0.78, 0.25)
 	if absorbed >= 0.25 and sonic:
 		tag = "💥 音爆过载防空"
-		col = Color(1.0, 0.52, 0.16)
 	elif absorbed >= 0.25:
 		tag = "🔥 吸能反击击落"
-		col = Color(1.0, 0.42, 0.16)
 	elif sonic:
 		tag = "⚡ 音爆穿甲击落"
-		col = Color(0.45, 0.98, 1.0)
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 1.2, 0.0), "%s!" % tag, col, 1.2)
 	if _sound != null:
 		if is_powered or absorbed >= 0.25 or sonic:
 			_sound.play_electric_zap()
 		else:
 			_sound.play_armor_break()
-	take_damage(dmg, tag, impact_vel * 0.4, true)
+	var dmg_type: int = ArenaVFX.DamageType.EXPLOSIVE if absorbed >= 0.25 else (ArenaVFX.DamageType.ELECTRIC if is_powered else ArenaVFX.DamageType.PHYSICAL)
+	take_damage(dmg, tag, impact_vel * 0.4, true, dmg_type)
 
 
 func on_roller_impact(roller_vel: Vector3) -> void:
 	if _dead:
 		return
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 1.2, 0.0), "重球防空撞杀!", Color(1.0, 0.58, 0.22), 1.25)
-	take_damage(150.0, "重球防空撞杀", roller_vel * 0.5, true)
+	take_damage(150.0, "重球防空撞杀", roller_vel * 0.5, true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func on_jackal_impact(jackal_vel: Vector3) -> void:
 	if _dead:
 		return
-	ArenaVFX.spawn_floating_label(get_parent(), global_position + Vector3(0.0, 1.2, 0.0), "豺狼防空撞杀!", Color(1.0, 0.48, 0.18), 1.3)
 	if _sound != null:
 		_sound.play_armor_break()
-	take_damage(150.0, "豺狼防空撞杀", jackal_vel * 0.55, true)
+	take_damage(150.0, "豺狼防空撞杀", jackal_vel * 0.55, true, ArenaVFX.DamageType.PHYSICAL)
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
 	velocity += impulse * 0.75
 
 
-func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, _ignore_armor: bool = false) -> void:
+func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, _ignore_armor: bool = false, dmg_type: int = ArenaVFX.DamageType.PHYSICAL, show_number: bool = true) -> void:
 	if _dead:
 		return
+	if show_number and amount >= 1.0:
+		ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 1.35, 0.0), amount, dmg_type, amount >= 95.0)
 	hp = maxf(hp - amount, 0.0)
 	if knockback.length_squared() > 0.01:
 		velocity += knockback

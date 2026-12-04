@@ -190,8 +190,6 @@ func _resolve_impact(body: Node, impact_velocity: Vector3) -> void:
 		ArenaVFX.spawn_shockwave_ring(fx_parent, impact_pos, blast_r, Color(1.0, 0.36, 0.14), 0.42)
 		if is_sonic_launch:
 			ArenaVFX.spawn_shockwave_ring(fx_parent, impact_pos, blast_r * 1.15, Color(0.35, 0.96, 1.0), 0.34)
-		var burst_txt: String = "💥 音爆过载反击!" if is_sonic_launch else "🔥 吸能高爆反击!"
-		ArenaVFX.spawn_floating_label(fx_parent, impact_pos + Vector3(0.0, 1.35, 0.0), burst_txt, Color(1.0, 0.48, 0.16), 1.3)
 		var snd: SoundManager = scene.get_node_or_null("SoundManager") as SoundManager if scene != null else null
 		if snd != null:
 			snd.play_explosion()
@@ -214,7 +212,7 @@ func _resolve_impact(body: Node, impact_velocity: Vector3) -> void:
 						e3.call("apply_blast_launch", away * 11.0 + Vector3(0.0, 5.2, 0.0))
 					ArenaVFX.spawn_lightning_arc(fx_parent, impact_pos, e3.global_position + Vector3(0.0, 0.9, 0.0), Color(1.0, 0.48, 0.18), 0.28)
 					if e3.has_method("take_damage"):
-						e3.call("take_damage", splash_dmg, kill_tag, Vector3.ZERO, true)
+						e3.call("take_damage", splash_dmg, kill_tag, Vector3.ZERO, true, ArenaVFX.DamageType.EXPLOSIVE)
 					last_impact_info["aoe_hits"] = int(last_impact_info["aoe_hits"]) + 1
 			for p: Node in tree.get_nodes_in_group("arena_pylons"):
 				if p != body and is_instance_valid(p) and p is Node3D and not p.is_queued_for_deletion():

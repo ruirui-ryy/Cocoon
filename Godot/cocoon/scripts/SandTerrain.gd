@@ -84,6 +84,10 @@ var _demagnetize_particles: CPUParticles3D
 var _lift_beam_mesh: ImmediateMesh = ImmediateMesh.new()
 var _lift_beam_material: StandardMaterial3D = StandardMaterial3D.new()
 var _lift_beam_instance: MeshInstance3D
+var _vacuum_beam_mesh: ImmediateMesh = ImmediateMesh.new()
+var _vacuum_beam_mat: StandardMaterial3D = StandardMaterial3D.new()
+var _vacuum_beam_instance: MeshInstance3D
+var _vacuum_particles: CPUParticles3D
 var _chunks_root: Node3D
 var _constructs_root: Node3D
 var _falling_sand: Array[FallingSand] = []
@@ -385,6 +389,45 @@ func _setup_visuals_and_collision() -> void:
 	_lift_beam_instance.visible = false
 	add_child(_lift_beam_instance)
 
+	_vacuum_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_vacuum_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_vacuum_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_vacuum_beam_mat.albedo_color = Color(1.0, 0.56, 0.24, 0.55)
+	_vacuum_beam_instance = MeshInstance3D.new()
+	_vacuum_beam_instance.mesh = _vacuum_beam_mesh
+	_vacuum_beam_instance.material_override = _vacuum_beam_mat
+	_vacuum_beam_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vacuum_beam_instance.visible = false
+	add_child(_vacuum_beam_instance)
+
+	_vacuum_particles = CPUParticles3D.new()
+	_vacuum_particles.emitting = false
+	_vacuum_particles.amount = 40
+	_vacuum_particles.lifetime = 0.26
+	_vacuum_particles.local_coords = false
+	_vacuum_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	_vacuum_particles.emission_sphere_radius = 1.1
+	_vacuum_particles.spread = 14.0
+	_vacuum_particles.gravity = Vector3.ZERO
+	_vacuum_particles.initial_velocity_min = 6.0
+	_vacuum_particles.initial_velocity_max = 9.0
+	_vacuum_particles.scale_amount_min = 0.7
+	_vacuum_particles.scale_amount_max = 1.4
+
+	var vacuum_particle_mesh: SphereMesh = SphereMesh.new()
+	vacuum_particle_mesh.radius = 0.06
+	vacuum_particle_mesh.height = 0.12
+	vacuum_particle_mesh.radial_segments = 6
+	vacuum_particle_mesh.rings = 3
+	var vacuum_particle_mat: StandardMaterial3D = StandardMaterial3D.new()
+	vacuum_particle_mat.albedo_color = Color(0.65, 0.29, 0.18)
+	vacuum_particle_mat.emission_enabled = true
+	vacuum_particle_mat.emission = Color(1.0, 0.45, 0.16)
+	vacuum_particle_mat.emission_energy_multiplier = 1.1
+	vacuum_particle_mesh.material = vacuum_particle_mat
+	_vacuum_particles.mesh = vacuum_particle_mesh
+	add_child(_vacuum_particles)
+
 	_chunks_root = Node3D.new()
 	_chunks_root.name = "DetachedChunks"
 	add_child(_chunks_root)
@@ -547,6 +590,49 @@ func apply_brush_raise(world_pos: Vector3, radius: float, delta: float, raise_sp
 		has_active_sand = true
 		_power_dirty = true
 	return raised_any
+
+
+func apply_vacuum_suction(world_pos: Vector3, radius: float, delta: float, dig_speed: float = 4.8) -> Dictionary:
+	var local_pos: Vector3 = to_local(world_pos)
+	var bounds: Rect2i = _get_brush_grid_bounds(local_pos.x, local_pos.z, radius)
+	var r_sq: float = radius * radius
+	var modified: bool = false
+	var demag_count: int = 0
+	var vol_removed: float = 0.0
+	var cell_area: float = CELL_SIZE * CELL_SIZE
+
+	for z: int in range(bounds.position.y, bounds.end.y + 1):
+		var dz: float = float(z) * CELL_SIZE - _half_span - local_pos.z
+		for x: int in range(bounds.position.x, bounds.end.x + 1):
+			var dx: float = float(x) * CELL_SIZE - _half_span - local_pos.x
+			var dist_sq: float = dx * dx + dz * dz
+			if dist_sq > r_sq:
+				continue
+
+			var idx: int = z * grid_size + x
+			if magnetized[idx] > 0.0:
+				magnetized[idx] = 0.0
+				absorbed_energy[idx] = 0.0
+				demag_count += 1
+				modified = true
+
+			var dist: float = sqrt(dist_sq)
+			var t: float = clampf(1.0 - dist / maxf(radius, 0.001), 0.0, 1.0)
+			var falloff: float = t * t * (3.0 - 2.0 * t)
+			var old_h: float = heights[idx]
+			var new_h: float = clampf(old_h - dig_speed * falloff * delta, minimum_height, maximum_height)
+			if new_h < old_h - 0.0001:
+				heights[idx] = new_h
+				vol_removed += (old_h - new_h) * cell_area
+				modified = true
+
+	if modified:
+		_mark_active_rect(bounds.position.x - 1, bounds.end.x + 1, bounds.position.y - 1, bounds.end.y + 1)
+		_mark_mesh_dirty_rect(bounds.position.x, bounds.end.x, bounds.position.y, bounds.end.y)
+		is_dirty = true
+		has_active_sand = true
+		_power_dirty = true
+	return {"modified": modified, "demagnetized_count": demag_count, "volume_removed": vol_removed}
 
 
 func apply_brush_demagnetize(world_pos: Vector3, radius: float) -> int:
@@ -887,6 +973,7 @@ func set_height_profile(elevation: Callable, magnetize_above: float = INF) -> vo
 
 
 func reset_terrain() -> void:
+	update_vacuum_visual(false, Vector3.ZERO, Vector3.ZERO, 1.0)
 	_clear_absorbed_energy()
 	for drop: FallingSand in _falling_sand:
 		drop.visual.queue_free()
@@ -1551,6 +1638,50 @@ func apply_magnetic_lift_step(lift_delta: float, delta: float = 1.0 / 60.0) -> f
 	has_active_sand = true
 	_power_dirty = true
 	return _lift_peak_height
+
+
+func update_vacuum_visual(active: bool, target_world: Vector3, nozzle_world: Vector3, radius: float) -> void:
+	if not active or _vacuum_beam_instance == null:
+		if _vacuum_beam_instance != null:
+			_vacuum_beam_instance.visible = false
+		if _vacuum_particles != null:
+			_vacuum_particles.emitting = false
+		return
+	if not is_inside_tree():
+		return
+
+	_vacuum_beam_mesh.clear_surfaces()
+	_vacuum_beam_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	var start_world: Vector3 = target_world + Vector3.UP * 0.12
+	var end_local: Vector3 = to_local(nozzle_world)
+	var base_ring_r: float = clampf(radius * 0.65, 0.75, 2.2)
+	var t_spin: float = Time.get_ticks_msec() * 0.007
+	for s: int in range(8):
+		var start_angle: float = TAU * float(s) / 8.0 + t_spin
+		var previous: Vector3 = to_local(start_world + Vector3(cos(start_angle), 0.0, sin(start_angle)) * base_ring_r)
+		for k: int in range(1, 7):
+			var t: float = float(k) / 6.0
+			var r: float = base_ring_r * pow(1.0 - t, 1.35)
+			var ang: float = start_angle + t * 2.4
+			var center: Vector3 = start_world.lerp(nozzle_world, t) + Vector3.UP * (sin(t * PI) * 0.25)
+			var point: Vector3 = end_local if k == 6 else to_local(center + Vector3(cos(ang), 0.0, sin(ang)) * r)
+			_vacuum_beam_mesh.surface_add_vertex(previous)
+			_vacuum_beam_mesh.surface_add_vertex(point)
+			previous = point
+	_vacuum_beam_mesh.surface_end()
+	_vacuum_beam_instance.visible = true
+
+	var start_p: Vector3 = target_world + Vector3(0.0, 0.16, 0.0)
+	var to_nozzle: Vector3 = nozzle_world - start_p
+	var dist: float = maxf(to_nozzle.length(), 0.6)
+	_vacuum_particles.global_position = start_p
+	_vacuum_particles.direction = to_nozzle / dist
+	_vacuum_particles.emission_sphere_radius = clampf(radius * 0.55, 0.55, 1.9)
+	var speed: float = clampf(dist * 3.1, 7.0, 26.0)
+	_vacuum_particles.initial_velocity_min = speed * 0.85
+	_vacuum_particles.initial_velocity_max = speed * 1.15
+	_vacuum_particles.lifetime = clampf(dist / speed, 0.16, 0.42)
+	_vacuum_particles.emitting = true
 
 
 func update_lift_visual(active: bool, anchor_world: Vector3, target_y: float) -> void:

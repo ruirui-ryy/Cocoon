@@ -6,12 +6,14 @@ const SAMPLE_RATE: int = 22050
 var _magnetize_player: AudioStreamPlayer
 var _avalanche_player: AudioStreamPlayer
 var _slide_player: AudioStreamPlayer
+var _vacuum_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _sfx_cursor: int = 0
 
 var _clip_magnetize_loop: AudioStreamWAV
 var _clip_avalanche_loop: AudioStreamWAV
 var _clip_slide_loop: AudioStreamWAV
+var _clip_vacuum_loop: AudioStreamWAV
 var _clip_demagnetize: AudioStreamWAV
 var _clip_pulverize: AudioStreamWAV
 var _clip_jump: AudioStreamWAV
@@ -37,6 +39,8 @@ var _aval_target_db: float = -60.0
 var _aval_target_pitch: float = 1.0
 var _slide_target_db: float = -60.0
 var _slide_target_pitch: float = 1.0
+var _vacuum_target_db: float = -60.0
+var _vacuum_target_pitch: float = 1.0
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -51,6 +55,7 @@ func _process(delta: float) -> void:
 	_update_loop_player(_magnetize_player, _mag_target_db, _mag_target_pitch, delta, 16.0)
 	_update_loop_player(_avalanche_player, _aval_target_db, _aval_target_pitch, delta, 10.0)
 	_update_loop_player(_slide_player, _slide_target_db, _slide_target_pitch, delta, 14.0)
+	_update_loop_player(_vacuum_player, _vacuum_target_db, _vacuum_target_pitch, delta, 16.0)
 
 
 func set_magnetize_loop(active: bool, intensity: float = 1.0, height_factor: float = 0.0) -> void:
@@ -77,6 +82,15 @@ func set_slide_loop(intensity: float, speed_norm: float) -> void:
 		_slide_target_pitch = lerpf(0.85, 1.38, clampf(speed_norm, 0.0, 1.0))
 	else:
 		_slide_target_db = -60.0
+
+
+func set_vacuum_loop(active: bool, intensity: float = 1.0) -> void:
+	var c: float = clampf(intensity, 0.0, 1.0)
+	if active and c > 0.02:
+		_vacuum_target_db = lerpf(-26.0, -9.0, c)
+		_vacuum_target_pitch = lerpf(0.88, 1.24, c)
+	else:
+		_vacuum_target_db = -60.0
 
 
 func play_demagnetize() -> void:
@@ -169,6 +183,13 @@ func _setup_players() -> void:
 	_slide_player.volume_db = -60.0
 	add_child(_slide_player)
 
+	_vacuum_player = AudioStreamPlayer.new()
+	_vacuum_player.stream = _clip_vacuum_loop
+	_vacuum_player.volume_db = -60.0
+	_vacuum_player.autoplay = true
+	_vacuum_player.bus = &"Master"
+	add_child(_vacuum_player)
+
 	for _i: int in range(10):
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()
 		add_child(p)
@@ -224,6 +245,7 @@ func _synthesize_all_clips() -> void:
 	_clip_armor_break = _make_armor_break_clip(0.34)
 	_clip_deploy = _make_deploy_clip(0.26)
 	_clip_shop_buy = _make_shop_buy_clip(0.28)
+	_clip_vacuum_loop = _make_vacuum_loop(1.4)
 
 
 func _build_wav(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
@@ -303,6 +325,23 @@ func _make_slide_loop(duration: float) -> AudioStreamWAV:
 	for i: int in range(fade):
 		var alpha: float = float(i) / float(fade)
 		samples[i] = lerpf(samples[n - fade + i], samples[i], alpha)
+	return _build_wav(samples, true)
+
+
+func _make_vacuum_loop(duration: float) -> AudioStreamWAV:
+	var n: int = roundi(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var airflow: float = 0.0
+	# Carry the filter state across the loop seam by priming it with the same noise.
+	for i: int in range(n):
+		samples[i] = _rng.randf_range(-1.0, 1.0)
+		airflow = lerpf(airflow, samples[i], 0.16)
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var hum: float = sin(TAU * 105.0 * t) * 0.38 + sin(TAU * 210.0 * t) * 0.18
+		airflow = lerpf(airflow, samples[i], 0.16)
+		samples[i] = clampf(hum + airflow * 0.65, -0.95, 0.95)
 	return _build_wav(samples, true)
 
 

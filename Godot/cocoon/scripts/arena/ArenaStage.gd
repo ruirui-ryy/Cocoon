@@ -29,6 +29,7 @@ var _pylon_preview: Node3D = null
 var _spawn_queue: Array[String] = []
 var _spawn_cooldown: float = 0.0
 var _intermission_timer: float = -1.0
+var _waiting_next_wave: bool = false
 var _victory_prompt_shown: bool = false
 var _endless_unlocked: bool = false
 var _shop_open: bool = false
@@ -142,7 +143,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_5:
 				select_slot(5)
 			KEY_N:
-				if _intermission_timer >= 0.0:
+				if _waiting_next_wave:
+					_waiting_next_wave = false
 					_intermission_timer = -1.0
 					start_wave(wave + 1)
 
@@ -182,15 +184,11 @@ func _physics_process(delta: float) -> void:
 			var enemy_type: String = _spawn_queue.pop_front()
 			_spawn_enemy_at_bay(enemy_type)
 
-	if _intermission_timer >= 0.0:
-		_intermission_timer -= delta
-		hud.set_wave_status(wave, 0, maxf(_intermission_timer, 0.0))
-		if _intermission_timer <= 0.0:
-			_intermission_timer = -1.0
-			start_wave(wave + 1)
+	if _waiting_next_wave:
+		hud.set_wave_status(wave, 0, true)
 	elif _spawn_queue.is_empty():
 		var alive: int = _get_alive_enemy_count()
-		hud.set_wave_status(wave, alive)
+		hud.set_wave_status(wave, alive, false)
 		if alive == 0:
 			_on_wave_cleared()
 
@@ -205,6 +203,7 @@ func _get_alive_enemy_count() -> int:
 
 func start_wave(wave_num: int) -> void:
 	wave = wave_num
+	_waiting_next_wave = false
 	_intermission_timer = -1.0
 	_spawn_queue.clear()
 
@@ -324,6 +323,11 @@ func get_crystal_magnet_radius() -> float:
 
 
 func _on_wave_cleared() -> void:
+	_waiting_next_wave = true
+	_intermission_timer = -1.0
+	hud.set_wave_status(wave, 0, true)
+	hud.show_banner("第 %d 波已清空! 按 [B] 打开商店 · 按 [N] 开始第 %d 波" % [wave, wave + 1], Color(0.32, 0.96, 1.0), 4.5)
+
 	if wave == 5 and not _victory_prompt_shown and not _endless_unlocked:
 		_victory_prompt_shown = true
 		var gs: Node = get_node_or_null("/root/GameState")
@@ -337,10 +341,8 @@ func _on_wave_cleared() -> void:
 		hud.show_end_screen(true, wave, score, total_kills, total_crystals_earned)
 		return
 
-	_intermission_timer = 10.0
 	if sound != null:
 		sound.play_victory()
-	hud.show_banner("第 %d 波清空! 按 [B] 打开商店 · 按 [N] 立即开始下一波" % wave, Color(0.32, 0.96, 1.0), 4.0)
 
 
 func _continue_endless() -> void:
@@ -633,6 +635,8 @@ func _close_shop() -> void:
 
 
 func restart_arena() -> void:
+	_waiting_next_wave = false
+	_intermission_timer = -1.0
 	_set_shop_open(false)
 	hud.hide_end_screen()
 	get_tree().paused = false
