@@ -316,7 +316,7 @@ func _on_enemy_died(_enemy: Node3D, world_pos: Vector3, kill_tag: String, crysta
 		var val_i: int = per_val + (remainder if i == 0 else 0)
 		var ang: float = randf_range(0.0, TAU)
 		var init_v: Vector3 = Vector3(cos(ang) * randf_range(2.2, 4.5), randf_range(5.2, 7.6), sin(ang) * randf_range(2.2, 4.5))
-		c.setup(sand, player, sound, self, val_i, tier, init_v)
+		c.setup(sand, player, self, val_i, tier, init_v)
 		crystals_root.add_child(c)
 		c.global_position = world_pos + Vector3(0.0, 0.7, 0.0)
 		c.collected.connect(_on_crystal_collected)

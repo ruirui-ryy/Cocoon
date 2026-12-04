@@ -280,6 +280,7 @@ func set_held(held: bool, holder: Node3D = null) -> void:
 	if _holder != null and is_instance_valid(_holder):
 		remove_collision_exception_with(_holder)
 	_is_held = held
+	apply_held_visibility(_mesh_instance, held)
 	_holder = holder if held else null
 
 	if held:
@@ -297,6 +298,13 @@ func set_held(held: bool, holder: Node3D = null) -> void:
 		angular_damp = 0.30
 		set_highlighted(false)
 	_update_charge_visuals()
+
+
+static func apply_held_visibility(mesh: MeshInstance3D, held: bool) -> void:
+	if not is_instance_valid(mesh):
+		return
+	mesh.transparency = 0.72 if held else 0.0
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if held else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
 func dissolve_to_sand() -> bool:

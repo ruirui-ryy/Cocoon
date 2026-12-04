@@ -86,8 +86,10 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	options.load_from_disk()
 	options.apply_runtime(get_tree().root)
+	get_tree().root.size_changed.connect(_update_render_scale)
 	if options.values.window_custom:
 		options.apply_window(options.values.window_mode, options.values.resolution)
+		_update_render_scale.call_deferred()
 	options.bindings_changed.connect(func() -> void: input_method_changed.emit(using_controller))
 	_build_overlays()
 	_build_metrics()
@@ -97,6 +99,12 @@ func _ready() -> void:
 	add_child(_settings_menu)
 	get_tree().scene_changed.connect(_style_world_labels)
 	_refresh_sculpt_mode_ui()
+
+
+func _update_render_scale() -> void:
+	if _settings_menu != null and _settings_menu.is_previewing_display():
+		return
+	options.apply_render_scale(get_tree().root)
 
 
 func _process(delta: float) -> void:

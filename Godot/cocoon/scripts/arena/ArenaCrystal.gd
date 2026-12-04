@@ -7,7 +7,6 @@ var crystal_value: int = 12
 var crystal_tier: int = 0
 var _sand: SandTerrain
 var _player: Player
-var _sound: SoundManager
 var _stage: Node
 var _vel: Vector3 = Vector3.ZERO
 var _grounded: bool = false
@@ -17,10 +16,9 @@ var _spin_node: Node3D
 var _bob_phase: float = 0.0
 
 
-func setup(sand: SandTerrain, player: Player, sound: SoundManager, stage: Node, value: int, tier: int, init_vel: Vector3) -> void:
+func setup(sand: SandTerrain, player: Player, stage: Node, value: int, tier: int, init_vel: Vector3) -> void:
 	_sand = sand
 	_player = player
-	_sound = sound
 	_stage = stage
 	crystal_value = value
 	crystal_tier = tier
@@ -56,8 +54,6 @@ func _physics_process(delta: float) -> void:
 		var dist: float = to_p.length()
 		if dist <= 1.45:
 			_collected = true
-			if _sound != null:
-				_sound.play_crystal_pickup()
 			collected.emit(crystal_value, global_position)
 			queue_free()
 			return

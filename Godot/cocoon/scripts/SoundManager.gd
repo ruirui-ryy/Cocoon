@@ -1,46 +1,38 @@
 class_name SoundManager
 extends Node
 
-const SAMPLE_RATE: int = 22050
+signal shared_cue_requested(cue: int, pitch: float)
 
-var _magnetize_player: AudioStreamPlayer
-var _avalanche_player: AudioStreamPlayer
-var _slide_player: AudioStreamPlayer
-var _vacuum_player: AudioStreamPlayer
+enum Cue {
+	DEMAGNETIZE, PULVERIZE, JUMP, LAND, CIRCUIT_ON, CIRCUIT_OFF, JACKAL_ALERT,
+	JACKAL_STUN, HIT, VICTORY, SLICE, THROW, ELECTRIC_ZAP, EXPLOSION, CRYSTAL,
+	ARMOR_BREAK, DEPLOY, SHOP_BUY,
+}
+
+const SAMPLE_RATE: int = 22050
+const MAX_ONESHOTS := 2
+const SILENT_DB := -60.0
+const SHARED_CUES: Array[int] = [
+	Cue.DEMAGNETIZE, Cue.PULVERIZE, Cue.CIRCUIT_ON, Cue.CIRCUIT_OFF,
+	Cue.JACKAL_ALERT, Cue.JACKAL_STUN, Cue.VICTORY, Cue.SLICE, Cue.THROW,
+	Cue.ELECTRIC_ZAP, Cue.EXPLOSION, Cue.CRYSTAL, Cue.ARMOR_BREAK, Cue.DEPLOY, Cue.SHOP_BUY,
+]
+
+var preferred_tool_source := 0
+var _loop_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
-var _sfx_cursor: int = 0
+var _cue_clips: Dictionary[int, AudioStreamWAV] = {}
+var _cue_last_requested: Dictionary[int, int] = {}
+var _cue_last_played: Dictionary[int, int] = {}
+var _tools: Dictionary[int, Array] = {}
 
 var _clip_magnetize_loop: AudioStreamWAV
 var _clip_avalanche_loop: AudioStreamWAV
 var _clip_slide_loop: AudioStreamWAV
 var _clip_vacuum_loop: AudioStreamWAV
-var _clip_demagnetize: AudioStreamWAV
-var _clip_pulverize: AudioStreamWAV
-var _clip_jump: AudioStreamWAV
-var _clip_land: AudioStreamWAV
-var _clip_circuit_on: AudioStreamWAV
-var _clip_circuit_off: AudioStreamWAV
-var _clip_jackal_alert: AudioStreamWAV
-var _clip_jackal_stun: AudioStreamWAV
-var _clip_hit: AudioStreamWAV
-var _clip_victory: AudioStreamWAV
-var _clip_slice: AudioStreamWAV
-var _clip_throw: AudioStreamWAV
-var _clip_electric_zap: AudioStreamWAV
-var _clip_explosion: AudioStreamWAV
-var _clip_crystal: AudioStreamWAV
-var _clip_armor_break: AudioStreamWAV
-var _clip_deploy: AudioStreamWAV
-var _clip_shop_buy: AudioStreamWAV
 
-var _mag_target_db: float = -60.0
-var _mag_target_pitch: float = 1.0
-var _aval_target_db: float = -60.0
-var _aval_target_pitch: float = 1.0
-var _slide_target_db: float = -60.0
-var _slide_target_pitch: float = 1.0
-var _vacuum_target_db: float = -60.0
-var _vacuum_target_pitch: float = 1.0
+var _avalanche := Vector2(SILENT_DB, 1.0)
+var _slide := Vector2(SILENT_DB, 1.0)
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -51,200 +43,277 @@ func _ready() -> void:
 	_setup_players()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED and is_instance_valid(_loop_player):
+		reset_mix()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_loop_player):
+		reset_mix()
+
+
 func _process(delta: float) -> void:
-	_update_loop_player(_magnetize_player, _mag_target_db, _mag_target_pitch, delta, 16.0)
-	_update_loop_player(_avalanche_player, _aval_target_db, _aval_target_pitch, delta, 10.0)
-	_update_loop_player(_slide_player, _slide_target_db, _slide_target_pitch, delta, 14.0)
-	_update_loop_player(_vacuum_player, _vacuum_target_db, _vacuum_target_pitch, delta, 16.0)
+	var stream: AudioStreamWAV = null
+	var target := Vector2(SILENT_DB, 1.0)
+	var source := preferred_tool_source
+	if _tools.has(source) or (_slide.x == SILENT_DB and not _tools.is_empty()):
+		if not _tools.has(source):
+			source = _tools.keys()[0]
+		var state: Array = _tools[source]
+		stream = _clip_vacuum_loop if state[0] == 2 else _clip_magnetize_loop
+		target = state[1]
+		if source != preferred_tool_source:
+			target.x -= 10.0
+	elif _slide.x > SILENT_DB:
+		stream = _clip_slide_loop
+		target = _slide
+	elif _avalanche.x > SILENT_DB:
+		stream = _clip_avalanche_loop
+		target = _avalanche
+
+	for voice: AudioStreamPlayer in _sfx_players:
+		if voice.playing:
+			target.x -= 9.0
+			break
+
+	if stream != _loop_player.stream:
+		var next_db := move_toward(_loop_player.volume_db, SILENT_DB, 420.0 * delta)
+		_loop_player.volume_db = next_db
+		if _loop_player.playing and next_db > -43.0:
+			return
+		_loop_player.stop()
+		_loop_player.stream = stream
+		if stream != null:
+			_loop_player.volume_db = -44.0
+			_loop_player.pitch_scale = target.y
+			_loop_player.play()
+	elif stream != null:
+		if not _loop_player.playing:
+			_loop_player.play()
+		_loop_player.volume_db = lerpf(_loop_player.volume_db, target.x, minf(1.0, delta * 18.0))
+		_loop_player.pitch_scale = lerpf(_loop_player.pitch_scale, target.y, minf(1.0, delta * 14.0))
 
 
-func set_magnetize_loop(active: bool, intensity: float = 1.0, height_factor: float = 0.0) -> void:
-	if active and intensity > 0.02:
-		_mag_target_db = lerpf(-22.0, -9.0, clampf(intensity, 0.0, 1.0))
-		_mag_target_pitch = lerpf(0.90, 1.35, clampf(height_factor, 0.0, 1.0))
+func set_magnetize_loop(active: bool, intensity: float = 1.0, height_factor: float = 0.0, source: int = 0) -> void:
+	var gain := lerpf(-31.0, -19.0, clampf(intensity, 0.0, 1.0))
+	_set_tool(source, 1, active and intensity > 0.02, Vector2(gain, lerpf(0.90, 1.30, clampf(height_factor, 0.0, 1.0))))
+
+
+func set_vacuum_loop(active: bool, intensity: float = 1.0, source: int = 0) -> void:
+	var gain := lerpf(-33.0, -19.0, clampf(intensity, 0.0, 1.0))
+	_set_tool(source, 2, active and intensity > 0.02, Vector2(gain, lerpf(0.88, 1.20, clampf(intensity, 0.0, 1.0))))
+
+
+func _set_tool(source: int, kind: int, active: bool, mix: Vector2) -> void:
+	if active:
+		_tools[source] = [kind, mix]
+	elif _tools.has(source) and _tools[source][0] == kind:
+		_tools.erase(source)
+
+
+func tool_mix(source: int) -> Array:
+	return _tools.get(source, [])
+
+
+func apply_tool_mix(source: int, state: Array) -> void:
+	if state.is_empty():
+		_tools.erase(source)
 	else:
-		_mag_target_db = -60.0
+		_tools[source] = state
+
+
+func clear_tool_mix(source: int) -> void:
+	_tools.erase(source)
 
 
 func set_avalanche_loop(intensity: float) -> void:
-	var c: float = clampf(intensity, 0.0, 1.0)
-	if c > 0.02:
-		_aval_target_db = lerpf(-30.0, -5.0, sqrt(c))
-		_aval_target_pitch = lerpf(0.84, 1.22, c)
-	else:
-		_aval_target_db = -60.0
+	var weight := clampf(intensity, 0.0, 1.0)
+	_avalanche = Vector2(lerpf(-37.0, -25.0, sqrt(weight)), lerpf(0.84, 1.15, weight)) if weight > 0.05 else Vector2(SILENT_DB, 1.0)
 
 
 func set_slide_loop(intensity: float, speed_norm: float) -> void:
-	var c: float = clampf(intensity, 0.0, 1.0)
-	if c > 0.02:
-		_slide_target_db = lerpf(-32.0, -10.0, c)
-		_slide_target_pitch = lerpf(0.85, 1.38, clampf(speed_norm, 0.0, 1.0))
-	else:
-		_slide_target_db = -60.0
+	var weight := clampf(intensity, 0.0, 1.0)
+	_slide = Vector2(lerpf(-34.0, -22.0, weight), lerpf(0.85, 1.28, clampf(speed_norm, 0.0, 1.0))) if weight > 0.04 else Vector2(SILENT_DB, 1.0)
 
 
-func set_vacuum_loop(active: bool, intensity: float = 1.0) -> void:
-	var c: float = clampf(intensity, 0.0, 1.0)
-	if active and c > 0.02:
-		_vacuum_target_db = lerpf(-26.0, -9.0, c)
-		_vacuum_target_pitch = lerpf(0.88, 1.24, c)
-	else:
-		_vacuum_target_db = -60.0
+func stop_loops() -> void:
+	_tools.clear()
+	_avalanche = Vector2(SILENT_DB, 1.0)
+	_slide = Vector2(SILENT_DB, 1.0)
+	_loop_player.stop()
+	_loop_player.stream = null
+
+
+func reset_mix() -> void:
+	stop_loops()
+	for voice: AudioStreamPlayer in _sfx_players:
+		voice.stop()
+		voice.stream = null
+	_cue_last_requested.clear()
+	_cue_last_played.clear()
 
 
 func play_demagnetize() -> void:
-	_play_oneshot(_clip_demagnetize, -7.0, _rng.randf_range(0.95, 1.06))
+	_play_cue(Cue.DEMAGNETIZE, _rng.randf_range(0.95, 1.06))
 
 
 func play_pulverize() -> void:
-	_play_oneshot(_clip_pulverize, -4.5, _rng.randf_range(0.94, 1.05))
+	_play_cue(Cue.PULVERIZE, _rng.randf_range(0.94, 1.05))
 
 
 func play_jump() -> void:
-	_play_oneshot(_clip_jump, -10.0, _rng.randf_range(0.96, 1.06))
+	_play_cue(Cue.JUMP, _rng.randf_range(0.96, 1.06))
 
 
 func play_land(impact_speed: float) -> void:
 	var strength: float = clampf((impact_speed - 2.5) / 14.0, 0.05, 1.0)
-	var db: float = lerpf(-22.0, -6.0, strength)
 	var pitch: float = lerpf(1.12, 0.85, strength)
-	_play_oneshot(_clip_land, db, pitch)
+	_play_cue(Cue.LAND, pitch, lerpf(-17.0, -6.0, strength))
 
 
 func play_circuit(is_powered: bool) -> void:
 	if is_powered:
-		_play_oneshot(_clip_circuit_on, -6.0, 1.0)
+		_play_cue(Cue.CIRCUIT_ON, 1.0)
 	else:
-		_play_oneshot(_clip_circuit_off, -7.5, 1.0)
+		_play_cue(Cue.CIRCUIT_OFF, 1.0)
 
 
 func play_jackal_alert() -> void:
-	_play_oneshot(_clip_jackal_alert, -7.0, _rng.randf_range(0.96, 1.05))
+	_play_cue(Cue.JACKAL_ALERT, _rng.randf_range(0.96, 1.05))
 
 
 func play_jackal_stun() -> void:
-	_play_oneshot(_clip_jackal_stun, -6.0, 1.0)
+	_play_cue(Cue.JACKAL_STUN, 1.0)
 
 
 func play_hit() -> void:
-	_play_oneshot(_clip_hit, -4.5, _rng.randf_range(0.95, 1.05))
+	_play_cue(Cue.HIT, _rng.randf_range(0.95, 1.05))
 
 
 func play_victory() -> void:
-	_play_oneshot(_clip_victory, -6.0, 1.0)
+	_play_cue(Cue.VICTORY, 1.0)
 
 
 func play_slice() -> void:
-	_play_oneshot(_clip_slice, -4.5, _rng.randf_range(0.96, 1.04))
+	_play_cue(Cue.SLICE, _rng.randf_range(0.96, 1.04))
 
 
 func play_throw() -> void:
-	_play_oneshot(_clip_throw, -5.0, _rng.randf_range(0.95, 1.05))
+	_play_cue(Cue.THROW, _rng.randf_range(0.95, 1.05))
 
 
 func play_electric_zap() -> void:
-	_play_oneshot(_clip_electric_zap, -4.0, _rng.randf_range(0.94, 1.08))
+	_play_cue(Cue.ELECTRIC_ZAP, _rng.randf_range(0.94, 1.08))
 
 
 func play_explosion() -> void:
-	_play_oneshot(_clip_explosion, -3.5, _rng.randf_range(0.93, 1.04))
+	_play_cue(Cue.EXPLOSION, _rng.randf_range(0.93, 1.04))
 
 
 func play_crystal_pickup(combo_pitch: float = 1.0) -> void:
-	_play_oneshot(_clip_crystal, -6.5, clampf(combo_pitch, 0.9, 1.45))
+	_play_cue(Cue.CRYSTAL, clampf(combo_pitch, 0.9, 1.45))
 
 
 func play_armor_break() -> void:
-	_play_oneshot(_clip_armor_break, -4.2, _rng.randf_range(0.95, 1.05))
+	_play_cue(Cue.ARMOR_BREAK, _rng.randf_range(0.95, 1.05))
 
 
 func play_deploy() -> void:
-	_play_oneshot(_clip_deploy, -5.5, _rng.randf_range(0.97, 1.04))
+	_play_cue(Cue.DEPLOY, _rng.randf_range(0.97, 1.04))
 
 
 func play_shop_buy() -> void:
-	_play_oneshot(_clip_shop_buy, -5.5, 1.0)
+	_play_cue(Cue.SHOP_BUY, 1.0)
 
 
 func _setup_players() -> void:
-	_magnetize_player = AudioStreamPlayer.new()
-	_magnetize_player.stream = _clip_magnetize_loop
-	_magnetize_player.volume_db = -60.0
-	add_child(_magnetize_player)
-
-	_avalanche_player = AudioStreamPlayer.new()
-	_avalanche_player.stream = _clip_avalanche_loop
-	_avalanche_player.volume_db = -60.0
-	add_child(_avalanche_player)
-
-	_slide_player = AudioStreamPlayer.new()
-	_slide_player.stream = _clip_slide_loop
-	_slide_player.volume_db = -60.0
-	add_child(_slide_player)
-
-	_vacuum_player = AudioStreamPlayer.new()
-	_vacuum_player.stream = _clip_vacuum_loop
-	_vacuum_player.volume_db = -60.0
-	_vacuum_player.autoplay = true
-	_vacuum_player.bus = &"Master"
-	add_child(_vacuum_player)
-
-	for _i: int in range(10):
-		var p: AudioStreamPlayer = AudioStreamPlayer.new()
-		add_child(p)
-		_sfx_players.append(p)
+	_loop_player = AudioStreamPlayer.new()
+	_loop_player.volume_db = SILENT_DB
+	add_child(_loop_player)
+	for i: int in range(MAX_ONESHOTS):
+		var voice := AudioStreamPlayer.new()
+		voice.max_polyphony = 1
+		_sfx_players.append(voice)
+		add_child(voice)
 
 
-func _update_loop_player(player: AudioStreamPlayer, target_db: float, target_pitch: float, delta: float, rate: float) -> void:
-	if player == null:
+func _play_cue(cue: int, pitch: float, offset_db: float = 0.0) -> void:
+	var now := Time.get_ticks_msec()
+	if cue in SHARED_CUES and now - _cue_last_requested.get(cue, -1000) >= _cue_interval(cue):
+		_cue_last_requested[cue] = now
+		shared_cue_requested.emit(cue, pitch)
+	_mix_cue(cue, pitch, offset_db, now)
+
+
+func play_shared_cue(cue: int, pitch: float) -> void:
+	if cue in SHARED_CUES:
+		_mix_cue(cue, pitch, 0.0, Time.get_ticks_msec())
+
+
+func _mix_cue(cue: int, pitch: float, offset_db: float, now: int) -> void:
+	if now - _cue_last_played.get(cue, -1000) < _cue_interval(cue):
 		return
-	if target_db > -55.0:
-		if not player.playing:
-			player.volume_db = -50.0
-			player.play()
-		player.volume_db = move_toward(player.volume_db, target_db, rate * 3.0 * delta)
-		player.pitch_scale = lerpf(player.pitch_scale, target_pitch, clampf(rate * delta, 0.0, 1.0))
-	else:
-		if player.playing:
-			player.volume_db = move_toward(player.volume_db, -60.0, rate * 4.0 * delta)
-			if player.volume_db <= -56.0:
-				player.stop()
-
-
-func _play_oneshot(clip: AudioStreamWAV, volume_db: float, pitch: float) -> void:
-	if clip == null or _sfx_players.is_empty():
+	var priority := _cue_priority(cue)
+	var voice: AudioStreamPlayer
+	var active := 0
+	for candidate: AudioStreamPlayer in _sfx_players:
+		if not candidate.playing:
+			voice = candidate
+		else:
+			active += 1
+			if candidate.stream == _cue_clips[cue]:
+				return
+	if voice == null:
+		for candidate: AudioStreamPlayer in _sfx_players:
+			var existing_priority: int = candidate.get_meta("priority", 0)
+			if existing_priority < priority and (voice == null or existing_priority < int(voice.get_meta("priority"))):
+				voice = candidate
+	if voice == null:
 		return
-	var p: AudioStreamPlayer = _sfx_players[_sfx_cursor]
-	_sfx_cursor = (_sfx_cursor + 1) % _sfx_players.size()
-	p.stream = clip
-	p.volume_db = volume_db
-	p.pitch_scale = pitch
-	p.play()
+	_cue_last_played[cue] = now
+	voice.stop()
+	voice.set_meta("priority", priority)
+	voice.stream = _cue_clips[cue]
+	voice.volume_db = -13.0 + offset_db - (4.0 if active > 0 else 0.0)
+	voice.pitch_scale = clampf(pitch, 0.85, 1.50)
+	voice.play()
+
+
+func _cue_interval(cue: int) -> int:
+	return 180 if cue in [Cue.CRYSTAL, Cue.ELECTRIC_ZAP, Cue.EXPLOSION, Cue.JACKAL_ALERT] else 100
+
+
+func _cue_priority(cue: int) -> int:
+	if cue in [Cue.HIT, Cue.EXPLOSION, Cue.VICTORY]:
+		return 3
+	if cue in [Cue.JUMP, Cue.LAND, Cue.CRYSTAL]:
+		return 1
+	return 2
 
 
 func _synthesize_all_clips() -> void:
 	_clip_magnetize_loop = _make_magnetize_loop(1.0)
 	_clip_avalanche_loop = _make_avalanche_loop(1.2)
 	_clip_slide_loop = _make_slide_loop(1.0)
-	_clip_demagnetize = _make_demagnetize_clip(0.32)
-	_clip_pulverize = _make_pulverize_clip(0.55)
-	_clip_jump = _make_jump_clip(0.16)
-	_clip_land = _make_land_clip(0.20)
-	_clip_circuit_on = _make_circuit_clip(true, 0.42)
-	_clip_circuit_off = _make_circuit_clip(false, 0.36)
-	_clip_jackal_alert = _make_jackal_alert_clip(0.34)
-	_clip_jackal_stun = _make_jackal_stun_clip(0.55)
-	_clip_hit = _make_hit_clip(0.24)
-	_clip_victory = _make_victory_clip(0.62)
-	_clip_slice = _make_slice_clip(0.22)
-	_clip_throw = _make_throw_clip(0.24)
-	_clip_electric_zap = _make_electric_zap_clip(0.32)
-	_clip_explosion = _make_explosion_clip(0.55)
-	_clip_crystal = _make_crystal_clip(0.20)
-	_clip_armor_break = _make_armor_break_clip(0.34)
-	_clip_deploy = _make_deploy_clip(0.26)
-	_clip_shop_buy = _make_shop_buy_clip(0.28)
+	_cue_clips[Cue.DEMAGNETIZE] = _make_demagnetize_clip(0.32)
+	_cue_clips[Cue.PULVERIZE] = _make_pulverize_clip(0.55)
+	_cue_clips[Cue.JUMP] = _make_jump_clip(0.16)
+	_cue_clips[Cue.LAND] = _make_land_clip(0.20)
+	_cue_clips[Cue.CIRCUIT_ON] = _make_circuit_clip(true, 0.42)
+	_cue_clips[Cue.CIRCUIT_OFF] = _make_circuit_clip(false, 0.36)
+	_cue_clips[Cue.JACKAL_ALERT] = _make_jackal_alert_clip(0.34)
+	_cue_clips[Cue.JACKAL_STUN] = _make_jackal_stun_clip(0.55)
+	_cue_clips[Cue.HIT] = _make_hit_clip(0.24)
+	_cue_clips[Cue.VICTORY] = _make_victory_clip(0.62)
+	_cue_clips[Cue.SLICE] = _make_slice_clip(0.22)
+	_cue_clips[Cue.THROW] = _make_throw_clip(0.24)
+	_cue_clips[Cue.ELECTRIC_ZAP] = _make_electric_zap_clip(0.32)
+	_cue_clips[Cue.EXPLOSION] = _make_explosion_clip(0.55)
+	_cue_clips[Cue.CRYSTAL] = _make_crystal_clip(0.20)
+	_cue_clips[Cue.ARMOR_BREAK] = _make_armor_break_clip(0.34)
+	_cue_clips[Cue.DEPLOY] = _make_deploy_clip(0.26)
+	_cue_clips[Cue.SHOP_BUY] = _make_shop_buy_clip(0.28)
 	_clip_vacuum_loop = _make_vacuum_loop(1.4)
 
 

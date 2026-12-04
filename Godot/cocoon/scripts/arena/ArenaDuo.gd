@@ -6,7 +6,7 @@ const DUO_WORLD = preload("res://scripts/arena/ArenaDuoWorld.gd")
 const PLAYER_SCENE = preload("res://scenes/Player.tscn")
 const TITLE_SCENE = "res://scenes/Title.tscn"
 const PORT: int = 24637
-const PROTOCOL: int = 2
+const PROTOCOL: int = 3
 const POSE_INTERVAL: float = 1.0 / 25.0
 const TERRAIN_INTERVAL: float = 0.10
 const TERRAIN_ROW_HEADER: int = 2
@@ -72,6 +72,7 @@ var _last_wave_view: Array = []
 var _last_remote_prompt := ""
 var _replicated_preview: Array = []
 var _preview_timer := 0.0
+var _audio_timeout := 0.0
 
 
 func _enter_tree() -> void:
@@ -81,6 +82,7 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	(player as DUO_PLAYER).arena = self
 	_initialize_arena()
+	sound.shared_cue_requested.connect(_send_shared_cue)
 	hud.hide()
 	_build_interface()
 	_build_coop_hud()
@@ -392,6 +394,7 @@ func _local_can_control() -> bool:
 func _update_local_controls() -> void:
 	var can_play := _local_can_control()
 	if not can_play and player.is_physics_processing():
+		sound.set_slide_loop(0.0, 0.0)
 		if multiplayer.is_server() and (_tool_owner == null or _tool_owner == player):
 			player.cancel_tool_action()
 			_tool_owner = null
@@ -426,6 +429,7 @@ func _begin_round(round_id: int) -> void:
 	_joining = false
 	_round_id = round_id
 	_start_round()
+	sound.play_shared_cue(SoundManager.Cue.JACKAL_ALERT, 1.0)
 
 
 func _start_round() -> void:
@@ -457,6 +461,8 @@ func _create_teammate(spawn: Vector3) -> void:
 	_remote.set_physics_process(false)
 	_remote.set_process_unhandled_input(false)
 	_remote.set_sand_terrain(sand)
+	if multiplayer.is_server():
+		_remote.set_sound_manager(sound)
 	_remote.brush_enabled = true
 	_remote.lift_enabled = true
 	_remote.set_checkpoint(spawn)
@@ -492,6 +498,7 @@ func _reset_world() -> void:
 	_remote = null
 	_tool_owner = null
 	_replicas.clear()
+	sound.reset_mix()
 	_reset_arena_world()
 	_reset_round_stats()
 	hud.hide_end_screen()
@@ -500,6 +507,7 @@ func _reset_world() -> void:
 	_last_remote_prompt = ""
 	_replicated_preview.clear()
 	_preview_timer = 0.0
+	_audio_timeout = 0.0
 	_remote_hp = 100.0
 	_remote_invuln = 0.0
 	_local_respawn = 0.0
@@ -584,6 +592,12 @@ func _process(delta: float) -> void:
 	if not _running:
 		return
 	if not multiplayer.is_server():
+		if _audio_timeout > 0.0:
+			_audio_timeout -= delta
+			if _audio_timeout <= 0.0:
+				sound.clear_tool_mix(player.get_instance_id())
+				sound.clear_tool_mix(_remote.get_instance_id())
+				sound.set_avalanche_loop(0.0)
 		_preview_timer = maxf(0.0, _preview_timer - delta)
 		if _preview_timer == 0.0 and not _replicated_preview.is_empty():
 			_show_terrain_preview([])
@@ -843,7 +857,6 @@ func _on_crystal_collected(value: int, world_pos: Vector3) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _guest_crystal_fx(round_id: int, value: int, world_pos: Vector3) -> void:
 	if _running and _round_id == round_id:
-		sound.play_crystal_pickup()
 		ArenaVFX.spawn_floating_label(crystals_root, world_pos + Vector3(0.0, 0.7, 0.0), "+%d ◆" % value, UI.TEAL, 0.9)
 
 
@@ -966,7 +979,6 @@ func _request_next_wave(round_id: int) -> void:
 func _show_victory() -> void:
 	if not multiplayer.is_server():
 		GameState.mark_challenge_completed("res://scenes/tutorial/11_Arena.tscn")
-		sound.play_victory()
 	_set_shop_open(false)
 	hud.show_end_screen(true, wave, score, total_kills, total_crystals_earned)
 	_update_local_controls()
@@ -1023,6 +1035,7 @@ func _send_frame() -> void:
 		total_kills, total_crystals_earned, hud._end_dim.visible, _remote_hp, max_hp, hp, _local_respawn,
 		_remote_life, _local_life, _remote.brush_radius, _remote.network_shape, _remote._current_prompt,
 		_tool_owner.terrain_preview() if is_instance_valid(_tool_owner) else _remote.terrain_preview(),
+		sound.tool_mix(player.get_instance_id()), sound.tool_mix(_remote.get_instance_id()), sand.active_collapse_intensity,
 	]
 	_receive_frame.rpc_id(_guest_id, _round_id, player.global_transform, stage_state)
 	_receive_world.rpc_id(_guest_id, _round_id, _replicas.make_snapshot())
@@ -1066,6 +1079,10 @@ func _receive_frame(round_id: int, pose: Transform3D, state: Array) -> void:
 		_last_remote_prompt = state[16]
 		hud.set_target_prompt(_last_remote_prompt)
 	_show_terrain_preview(state[17])
+	_audio_timeout = 0.6
+	sound.apply_tool_mix(_remote.get_instance_id(), state[18])
+	sound.apply_tool_mix(player.get_instance_id(), state[19] if _local_can_control() else [])
+	sound.set_avalanche_loop(state[20])
 
 
 
@@ -1300,8 +1317,7 @@ func _close_room(message: String) -> void:
 	_running = false
 	_joining = false
 	_guest_id = 0
-	sound.set_magnetize_loop(false)
-	sound.set_avalanche_loop(0.0)
+	sound.reset_mix()
 	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
@@ -1324,3 +1340,14 @@ func send_chunk_mesh(id: int, arrays: Array, hull: PackedVector3Array) -> void:
 func _receive_chunk_mesh(round_id: int, id: int, arrays: Array, hull: PackedVector3Array) -> void:
 	if _running and _round_id == round_id:
 		_replicas.add_chunk(id, arrays, hull)
+
+
+func _send_shared_cue(cue: int, pitch: float) -> void:
+	if _running and multiplayer.is_server() and _guest_id != 0:
+		_receive_shared_cue.rpc_id(_guest_id, _round_id, cue, pitch)
+
+
+@rpc("authority", "call_remote", "reliable", 4)
+func _receive_shared_cue(round_id: int, cue: int, pitch: float) -> void:
+	if _running and not multiplayer.is_server() and round_id == _round_id:
+		sound.play_shared_cue(cue, pitch)

@@ -145,6 +145,16 @@ func set_sand_terrain(terrain: SandTerrain) -> void:
 
 func set_sound_manager(sound_mgr: SoundManager) -> void:
 	_sound_manager = sound_mgr
+	if sound_mgr != null and sound_mgr.preferred_tool_source == 0:
+		sound_mgr.preferred_tool_source = get_instance_id()
+
+
+func _set_magnetize_audio(active: bool, intensity: float = 1.0, height_factor: float = 0.0) -> void:
+	_sound_manager.set_magnetize_loop(active, intensity, height_factor, get_instance_id())
+
+
+func _set_vacuum_audio(active: bool, intensity: float = 1.0) -> void:
+	_sound_manager.set_vacuum_loop(active, intensity, get_instance_id())
 
 
 func _get_mouse_sensitivity() -> float:
@@ -482,6 +492,8 @@ func _tool_enabled() -> bool:
 
 func cancel_tool_action() -> void:
 	_stop_vacuum_fx()
+	if _sound_manager != null:
+		_sound_manager.clear_tool_mix(get_instance_id())
 	_end_magnetic_lift()
 	_release_held_chunk(false)
 	_cancel_vector_drag()
@@ -517,7 +529,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		_sand_terrain.update_slice_preview(false, Vector3.ZERO, 0.0, 1.0)
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 		return
 
 	if custom_item_equipped:
@@ -532,7 +544,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		_sand_terrain.update_slice_preview(false, Vector3.ZERO, 0.0, 1.0)
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 		_set_prompt(_custom_item_prompt)
 		if _primary_lockout <= 0.0 and _tool_action_just_pressed("sculpt_raise"):
 			held_item_primary_pressed.emit()
@@ -555,7 +567,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		elif _tool_action_just_pressed("sculpt_raise"):
 			_release_held_chunk(true, forward)
 			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
+				_set_magnetize_audio(false)
 				_sound_manager.play_throw()
 			_sand_terrain.update_lift_visual(false, Vector3.ZERO, 0.0)
 			_set_prompt("")
@@ -566,7 +578,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_held_chunk = null
 			dissolving.dissolve_to_sand()
 			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
+				_set_magnetize_audio(false)
 				_sound_manager.play_demagnetize()
 			_sand_terrain.update_lift_visual(false, Vector3.ZERO, 0.0)
 			_set_prompt("")
@@ -584,7 +596,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 			_sand_terrain.update_lift_visual(true, _held_chunk.global_position, _held_chunk.global_position.y + 0.8)
 			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(true, 0.65, 0.5)
+				_set_magnetize_audio(true, 0.65, 0.5)
 			var horiz_spd: float = Vector2(velocity.x, velocity.z).length()
 			var is_charged_chunk: bool = _held_chunk.absorbed_energy >= 0.25
 			if is_charged_chunk and horiz_spd >= 11.5:
@@ -599,7 +611,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		else:
 			_release_held_chunk(false)
 			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
+				_set_magnetize_audio(false)
 			_sand_terrain.update_lift_visual(false, Vector3.ZERO, 0.0)
 			_set_prompt("")
 
@@ -671,10 +683,10 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 				if drag_dy > 0.0:
 					sand_lifted.emit(_lift_anchor_world, peak_h)
 				if _sound_manager != null:
-					_sound_manager.set_magnetize_loop(true, clampf(absf(drag_dy) * 12.0, 0.35, 1.0), clampf(peak_h / 6.0, 0.0, 1.0))
+					_set_magnetize_audio(true, clampf(absf(drag_dy) * 12.0, 0.35, 1.0), clampf(peak_h / 6.0, 0.0, 1.0))
 			else:
 				if _sound_manager != null:
-					_sound_manager.set_magnetize_loop(false)
+					_set_magnetize_audio(false)
 
 			_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 			_sand_terrain.update_lift_visual(true, _lift_anchor_world, _lift_last_y)
@@ -683,7 +695,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		else:
 			_end_magnetic_lift()
 			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
+				_set_magnetize_audio(false)
 
 	if _rmb_demag_stroke and not _tool_action_pressed("sculpt_demagnetize"):
 		_rmb_demag_stroke = false
@@ -700,7 +712,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			set_primary_lockout(0.14)
 			_set_prompt("")
 			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
+				_set_magnetize_audio(false)
 			return
 		if _tool_action_pressed(hold_action):
 			if _vec_drag_kind == VEC_DRAG_TRENCH:
@@ -711,7 +723,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_commit_vector_drag()
 		_set_prompt("")
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 		return
 
 	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + forward * ray_length)
@@ -725,7 +737,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_set_prompt("")
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 		return
 
 	var collider: Object = hit.get("collider")
@@ -739,7 +751,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_set_highlighted_block(block)
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 		if _tool_action_just_pressed("interact"):
 			block.pulverize(_sand_terrain)
 			_clear_highlight()
@@ -753,7 +765,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_set_highlighted_chunk(chunk)
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 		if _tool_action_just_pressed("interact"):
 			_grab_chunk(chunk, hit_dist)
 		elif _tool_action_just_pressed("sculpt_demagnetize"):
@@ -770,7 +782,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_set_highlighted_construct(construct)
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 		if _tool_action_just_pressed("sculpt_demagnetize") or (_rmb_demag_stroke and _tool_action_pressed("sculpt_demagnetize")):
 			_secondary_lockout = 0.20
 			_rmb_demag_stroke = true
@@ -839,8 +851,8 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 					if _sound_manager != null:
 						_sound_manager.play_demagnetize()
 			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
-				_sound_manager.set_vacuum_loop(true, 1.0 if bool(vac_res.get("modified", false)) else 0.45)
+				_set_magnetize_audio(false)
+				_set_vacuum_audio(true, 1.0 if bool(vac_res.get("modified", false)) else 0.45)
 		else:
 			_stop_vacuum_fx()
 			if cur_sculpt_mode == 0:
@@ -856,9 +868,9 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 					sand_raised.emit(hit_pos)
 					if _sound_manager != null:
 						var h_norm: float = clampf(_sand_terrain.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
-						_sound_manager.set_magnetize_loop(true, 1.0, h_norm)
+						_set_magnetize_audio(true, 1.0, h_norm)
 				elif _sound_manager != null:
-					_sound_manager.set_magnetize_loop(false)
+					_set_magnetize_audio(false)
 			elif raising:
 				var raised_any: bool = _sand_terrain.apply_brush_raise(hit_pos, brush_radius, delta, 5.4 * raise_speed_multiplier)
 				if raised_any:
@@ -867,22 +879,22 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 					sand_raised.emit(hit_pos)
 					if _sound_manager != null:
 						var h_norm: float = clampf(_sand_terrain.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
-						_sound_manager.set_magnetize_loop(true, 1.0, h_norm)
+						_set_magnetize_audio(true, 1.0, h_norm)
 				else:
 					mode = 3
 					_vm_state = 3
 					if _sound_manager != null:
-						_sound_manager.set_magnetize_loop(true, 0.2, 0.0)
+						_set_magnetize_audio(true, 0.2, 0.0)
 			else:
 				if _sound_manager != null:
-					_sound_manager.set_magnetize_loop(false)
+					_set_magnetize_audio(false)
 
 		_sand_terrain.update_brush_indicator(true, hit_pos, indicator_radius, mode)
 	else:
 		_set_prompt("")
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
+			_set_magnetize_audio(false)
 
 
 func _update_camera_feel(delta: float) -> void:
@@ -1078,7 +1090,7 @@ func _stop_vacuum_fx() -> void:
 	if _sand_terrain != null:
 		_sand_terrain.update_vacuum_visual(false, Vector3.ZERO, Vector3.ZERO, 1.0)
 	if _sound_manager != null:
-		_sound_manager.set_vacuum_loop(false)
+		_set_vacuum_audio(false)
 
 
 func _end_magnetic_lift() -> void:
@@ -1378,7 +1390,7 @@ func _step_sculpt_drag(origin: Vector3, forward: Vector3, delta: float) -> void:
 
 	_vm_state = 1
 	if _sound_manager != null:
-		_sound_manager.set_magnetize_loop(true, 0.55, clampf(_stroke_peak_height / 5.5, 0.0, 1.0))
+		_set_magnetize_audio(true, 0.55, clampf(_stroke_peak_height / 5.5, 0.0, 1.0))
 
 
 func _begin_trench_drag(hit_pos: Vector3) -> void:

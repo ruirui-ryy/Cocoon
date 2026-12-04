@@ -7,7 +7,7 @@ const DEFAULTS := {
 	"mouse": 1.0, "stick": 1.0, "deadzone": 0.22, "invert_y": false,
 	"volume": 0.85, "muted": false, "vsync": true, "fps_cap": 0, "render_scale": 1.0,
 	"window_mode": DisplayServer.WINDOW_MODE_WINDOWED, "resolution": Vector2i(1280, 720),
-	"window_custom": false, "show_fps": false, "show_network": false,
+	"window_custom": false, "render_resolution": Vector2i.ZERO, "show_fps": false, "show_network": false,
 }
 const RESOLUTIONS: Array[Vector2i] = [
 	Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1600, 900),
@@ -62,6 +62,8 @@ func load_from_disk() -> void:
 	values.deadzone = clampf(values.deadzone, 0.08, 0.40)
 	values.volume = clampf(values.volume, 0.0, 1.0)
 	values.render_scale = clampf(values.render_scale, 0.5, 1.0)
+	if not valid_resolution(values.render_resolution):
+		values.render_resolution = Vector2i.ZERO
 	if values.fps_cap not in FPS_CAPS:
 		values.fps_cap = 0
 	if values.window_mode not in [DisplayServer.WINDOW_MODE_WINDOWED, DisplayServer.WINDOW_MODE_FULLSCREEN]:
@@ -102,21 +104,57 @@ func apply_runtime(window: Window) -> void:
 	_apply_volume()
 	if not OS.get_cmdline_args().has("--max-fps"):
 		Engine.max_fps = values.fps_cap
-	window.scaling_3d_scale = values.render_scale
+	apply_render_scale(window)
 	_apply_vsync()
 
 
+static func window_controls_available() -> bool:
+	var backend := DisplayServer.get_name().to_lower()
+	if backend in ["headless", "embedded"]:
+		return false
+	# Windows exposes Godot's native editor preview as a child window with no decorations or maximize button.
+	if OS.get_name() == "Windows" and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED:
+		var undecorated := DisplayServer.window_get_size_with_decorations() == DisplayServer.window_get_size()
+		if undecorated and not DisplayServer.window_is_maximize_allowed():
+			return false
+	return true
+
+
+static func fitting_window_size(requested: Vector2i) -> Vector2i:
+	if not window_controls_available():
+		return requested
+	var area := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	var client := DisplayServer.window_get_size()
+	var outer := DisplayServer.window_get_size_with_decorations()
+	var decorations := (outer - client).max(Vector2i(16, 40))
+	var maximum := (area.size - decorations).max(Vector2i(320, 180))
+	return requested.min(maximum)
+
+
 func apply_window(mode: int, resolution: Vector2i) -> void:
-	if DisplayServer.get_name() == "headless":
+	if not window_controls_available():
 		return
-	var screen := DisplayServer.window_get_current_screen()
-	DisplayServer.window_set_mode(mode)
+	if DisplayServer.window_get_mode() != mode:
+		DisplayServer.window_set_mode(mode as DisplayServer.WindowMode)
 	if mode == DisplayServer.WINDOW_MODE_WINDOWED:
+		var target := fitting_window_size(resolution)
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
-		var rect := DisplayServer.screen_get_usable_rect(screen)
-		var size := resolution.min(rect.size - Vector2i(16, 48)).max(Vector2i(640, 360))
-		DisplayServer.window_set_size(size)
-		DisplayServer.window_set_position(rect.position + (rect.size - size) / 2)
+		DisplayServer.window_set_size(target)
+		var area := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+		DisplayServer.window_set_position(area.position + Vector2i(Vector2(area.size - target) * 0.5))
+
+
+func apply_render_scale(window: Window, preview_size := Vector2i(-1, -1)) -> void:
+	var target: Vector2i = values.render_resolution if preview_size.x < 0 else preview_size
+	var actual := DisplayServer.window_get_size()
+	var mode := DisplayServer.window_get_mode()
+	var use_target := target != Vector2i.ZERO and actual.x > 0 and actual.y > 0
+	use_target = use_target and (not window_controls_available() or mode in [DisplayServer.WINDOW_MODE_FULLSCREEN, DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN])
+	if use_target:
+		var scale := minf(float(target.x) / actual.x, float(target.y) / actual.y)
+		window.scaling_3d_scale = clampf(scale, 0.25, 1.0)
+	else:
+		window.scaling_3d_scale = values.render_scale
 
 
 func apply_option(name: String, window: Window) -> void:
@@ -126,7 +164,7 @@ func apply_option(name: String, window: Window) -> void:
 		"fps_cap":
 			Engine.max_fps = values.fps_cap
 		"render_scale":
-			window.scaling_3d_scale = values.render_scale
+			apply_render_scale(window)
 		"vsync":
 			_apply_vsync()
 

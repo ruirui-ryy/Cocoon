@@ -46,7 +46,7 @@ func make_snapshot() -> Array:
 			if not _chunk_meshes_sent.has(id):
 				_chunk_meshes_sent[id] = true
 				stage.send_chunk_mesh(id, node._mesh_instance.mesh.surface_get_arrays(0), node._hull_points)
-			snapshots.append([id, 7, node.global_transform, node.absorbed_energy, node.is_sonic_launch and node._is_launched])
+			snapshots.append([id, 7, node.global_transform, node.absorbed_energy, node.is_sonic_launch and node._is_launched, node._is_held])
 	for id: int in _chunk_meshes_sent.keys():
 		if not active_chunks.has(id):
 			_chunk_meshes_sent.erase(id)
@@ -84,6 +84,7 @@ func apply_snapshot(snapshots: Array) -> void:
 			var material: ShaderMaterial = visuals["material"]
 			material.set_shader_parameter("chunk_absorbed_charge", state[3])
 			material.set_shader_parameter("chunk_sonic_glow", 1.0 if state[4] else 0.0)
+			MagnetSandChunk.apply_held_visibility(visuals["model"], state[5])
 	for id: int in _views.keys():
 		if not seen.has(id):
 			var entry: Array = _views[id]
@@ -180,7 +181,7 @@ func add_chunk(id: int, arrays: Array, hull: PackedVector3Array) -> void:
 	view.add_child(model)
 	view.hide()
 	add_child(view)
-	_views[id] = [view, Transform3D.IDENTITY, 7, {"material": material}, 30]
+	_views[id] = [view, Transform3D.IDENTITY, 7, {"material": material, "model": model}, 30]
 
 
 func interpolate_views(weight: float, delta: float) -> void:

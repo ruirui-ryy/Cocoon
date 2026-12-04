@@ -19,6 +19,10 @@ var _capture_button: Button
 var _save_timer: Timer
 var _window_mode: OptionButton
 var _resolution: OptionButton
+var _render_resolution: OptionButton
+var _window_hint: Label
+var _display_verification: Timer
+var _display_retried := false
 var _display_controls: Control
 var _display_confirmation: HBoxContainer
 var _keep_display: Button
@@ -44,6 +48,11 @@ func _ready() -> void:
 	_display_timer.wait_time = 12.0
 	add_child(_display_timer)
 	_display_timer.timeout.connect(_revert_video)
+	_display_verification = Timer.new()
+	_display_verification.one_shot = true
+	_display_verification.wait_time = 0.28
+	add_child(_display_verification)
+	_display_verification.timeout.connect(_verify_video)
 
 
 func open() -> void:
@@ -71,7 +80,7 @@ func flush() -> void:
 
 
 func _process(_delta: float) -> void:
-	if visible and not _previous_display.is_empty():
+	if visible and not _display_timer.is_stopped():
 		_notice.text = "保留显示更改？%d 秒后恢复原设置。" % ceili(_display_timer.time_left)
 
 
@@ -264,8 +273,12 @@ func _build_video(page: VBoxContainer) -> void:
 	_window_mode.set_item_metadata(0, DisplayServer.WINDOW_MODE_WINDOWED)
 	_window_mode.add_item("无边框全屏")
 	_window_mode.set_item_metadata(1, DisplayServer.WINDOW_MODE_FULLSCREEN)
-	_window_mode.item_selected.connect(func(index: int) -> void: _resolution.disabled = index != 0)
+	_window_mode.item_selected.connect(func(_index: int) -> void: _update_display_choices())
 	_resolution = _add_choice(_display_controls, "窗口分辨率")
+	_render_resolution = _add_choice(_display_controls, "3D 渲染目标")
+	_window_hint = UI.label("", 14, UI.MUTED)
+	_window_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_display_controls.add_child(_window_hint)
 	var apply := UI.button("应用显示更改", true)
 	apply.pressed.connect(_preview_video)
 	_display_controls.add_child(apply)
@@ -283,7 +296,7 @@ func _build_video(page: VBoxContainer) -> void:
 	_display_confirmation.hide()
 
 	_add_slider(page, "3D 渲染比例", "render_scale", 0.50, 1.0, 0.05, "%d%%", 100.0)
-	var explanation := UI.label("全屏使用显示器分辨率。降低 3D 渲染比例可以提升帧率，界面仍按窗口尺寸绘制。", 14, UI.MUTED)
+	var explanation := UI.label("全屏和编辑器内嵌模式可以单独调低 3D 渲染分辨率，界面仍保持清晰。选择原生目标时使用上面的渲染比例。", 14, UI.MUTED)
 	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	page.add_child(explanation)
 	_add_toggle(page, "垂直同步", "vsync")
@@ -299,9 +312,7 @@ func _build_video(page: VBoxContainer) -> void:
 func _load_window_choices() -> void:
 	var mode: int = options.values.window_mode
 	var selected_size: Vector2i = options.values.resolution
-	var area := Vector2i(3840, 2160)
-	if DisplayServer.get_name() != "headless":
-		area = DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen()).size - Vector2i(16, 48)
+	if Options.window_controls_available():
 		mode = DisplayServer.window_get_mode()
 		if mode == DisplayServer.WINDOW_MODE_WINDOWED:
 			selected_size = DisplayServer.window_get_size()
@@ -312,38 +323,102 @@ func _load_window_choices() -> void:
 	if Options.valid_resolution(selected_size) and selected_size not in choices:
 		choices.append(selected_size)
 	for size: Vector2i in choices:
-		if size.x <= area.x and size.y <= area.y or size == selected_size:
-			_resolution.add_item("%d × %d" % [size.x, size.y])
-			_resolution.set_item_metadata(_resolution.item_count - 1, size)
-			if size == selected_size:
-				_resolution.select(_resolution.item_count - 1)
+		if Options.fitting_window_size(size) == size or size == selected_size:
+			_append_resolution(_resolution, size, size == selected_size)
 	if _resolution.item_count == 0:
-		_resolution.add_item("当前桌面可用大小")
-		_resolution.set_item_metadata(0, Options.DEFAULTS.resolution)
-	_resolution.disabled = fullscreen
+		_append_resolution(_resolution, Options.fitting_window_size(Options.DEFAULTS.resolution), true)
+
+	_render_resolution.clear()
+	_render_resolution.add_item("原生（按渲染比例）")
+	_render_resolution.set_item_metadata(0, Vector2i.ZERO)
+	var target: Vector2i = options.values.render_resolution
+	var display := DisplayServer.screen_get_size() if Options.window_controls_available() else DisplayServer.window_get_size()
+	for size: Vector2i in [Vector2i(640, 360), Vector2i(854, 480)] + Options.RESOLUTIONS:
+		if size.x <= display.x and size.y <= display.y or size == target:
+			_append_resolution(_render_resolution, size, size == target)
+	_update_display_choices()
+
+
+func _append_resolution(choice: OptionButton, size: Vector2i, selected: bool) -> void:
+	choice.add_item("%d × %d" % [size.x, size.y])
+	var index := choice.item_count - 1
+	choice.set_item_metadata(index, size)
+	if selected:
+		choice.select(index)
+
+
+func _update_display_choices() -> void:
+	var native_window := Options.window_controls_available()
+	_window_mode.disabled = not native_window
+	_resolution.disabled = not native_window or _window_mode.selected != 0
+	_render_resolution.disabled = native_window and _window_mode.selected == 0
+	_window_hint.text = "" if native_window else "内嵌预览由编辑器管理窗口。可在这里调整 3D 渲染目标，窗口尺寸和全屏请在独立游戏窗口调整。"
+	_window_hint.visible = not native_window
+
+
+func is_previewing_display() -> bool:
+	return not _previous_display.is_empty()
 
 
 func _preview_video() -> void:
 	var mode: int = _window_mode.get_item_metadata(_window_mode.selected)
 	var resolution: Vector2i = _resolution.get_item_metadata(_resolution.selected)
-	if mode == DisplayServer.WINDOW_MODE_FULLSCREEN:
+	var render_target: Vector2i = _render_resolution.get_item_metadata(_render_resolution.selected)
+	if mode == DisplayServer.WINDOW_MODE_FULLSCREEN or not Options.window_controls_available():
 		resolution = options.values.resolution
-	var actual_mode := DisplayServer.window_get_mode()
-	var window_size := DisplayServer.window_get_size()
-	var window_position := DisplayServer.window_get_position()
-	_previous_display = [actual_mode, window_size, window_position, DisplayServer.window_get_flag(DisplayServer.WINDOW_FLAG_BORDERLESS)]
-	_preview_display = [mode, resolution]
+	else:
+		resolution = Options.fitting_window_size(resolution)
+	_previous_display = [
+		DisplayServer.window_get_mode(), DisplayServer.window_get_size(), DisplayServer.window_get_position(),
+		DisplayServer.window_get_flag(DisplayServer.WINDOW_FLAG_BORDERLESS), get_tree().root.scaling_3d_scale,
+	]
+	_preview_display = [mode, resolution, render_target]
+	_display_retried = false
 	options.apply_window(mode, resolution)
+	options.apply_render_scale(get_tree().root, render_target)
 	_display_controls.hide()
 	_display_confirmation.show()
+	_keep_display.disabled = true
+	_revert_display.grab_focus()
+	_notice.text = "正在应用显示设置…"
+	_display_verification.start()
+
+
+func _verify_video() -> void:
+	if not is_previewing_display():
+		return
+	var mode: int = _preview_display[0]
+	var requested: Vector2i = _preview_display[1]
+	var matches := true
+	if Options.window_controls_available():
+		matches = DisplayServer.window_get_mode() == mode
+		if mode == DisplayServer.WINDOW_MODE_WINDOWED:
+			var difference := (DisplayServer.window_get_size() - requested).abs()
+			matches = matches and difference.x <= 2 and difference.y <= 2
+	if not matches:
+		if not _display_retried:
+			_display_retried = true
+			options.apply_window(mode, requested)
+			_display_verification.start()
+		else:
+			_revert_video()
+			_notice.text = "系统没有应用所选的窗口尺寸或模式，已恢复原设置。"
+		return
+	options.apply_render_scale(get_tree().root, _preview_display[2])
+	_keep_display.disabled = false
 	_keep_display.grab_focus()
 	_display_timer.start()
 
 
 func _confirm_video() -> void:
-	options.values.window_mode = _preview_display[0]
-	options.values.resolution = _preview_display[1]
-	options.values.window_custom = true
+	if _display_timer.is_stopped():
+		return
+	if Options.window_controls_available():
+		options.values.window_mode = _preview_display[0]
+		if _preview_display[0] == DisplayServer.WINDOW_MODE_WINDOWED:
+			options.values.resolution = DisplayServer.window_get_size()
+		options.values.window_custom = true
+	options.values.render_resolution = _preview_display[2]
 	_finish_video()
 	_save()
 
@@ -351,12 +426,13 @@ func _confirm_video() -> void:
 func _revert_video() -> void:
 	if _previous_display.is_empty():
 		return
-	if DisplayServer.get_name() != "headless":
+	if Options.window_controls_available():
 		DisplayServer.window_set_mode(_previous_display[0])
 		if _previous_display[0] == DisplayServer.WINDOW_MODE_WINDOWED:
 			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, _previous_display[3])
 			DisplayServer.window_set_size(_previous_display[1])
 			DisplayServer.window_set_position(_previous_display[2])
+	get_tree().root.scaling_3d_scale = _previous_display[4]
 	_finish_video()
 	_notice.text = "已恢复原显示设置。"
 
@@ -364,11 +440,15 @@ func _revert_video() -> void:
 func _finish_video() -> void:
 	_previous_display.clear()
 	_preview_display.clear()
+	_display_verification.stop()
 	_display_timer.stop()
 	_display_confirmation.hide()
 	_display_controls.show()
 	_load_window_choices()
-	_window_mode.grab_focus()
+	if Options.window_controls_available():
+		_window_mode.grab_focus()
+	else:
+		_render_resolution.grab_focus()
 	_notice.text = ""
 
 
