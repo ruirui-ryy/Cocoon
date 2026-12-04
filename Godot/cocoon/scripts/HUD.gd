@@ -75,7 +75,7 @@ func set_target_prompt(prompt_text: String) -> void:
 	if _prompt_label == null:
 		return
 	_prompt_text = prompt_text
-	_prompt_label.text = UI.controls_for_gamepad(prompt_text) if GameState.using_controller else prompt_text
+	_prompt_label.text = UI.controls_for_input(prompt_text, GameState.using_controller)
 	_prompt_card.visible = not prompt_text.is_empty()
 
 
@@ -156,6 +156,6 @@ func _build_ui() -> void:
 
 
 func _refresh_input_text(gamepad: bool) -> void:
-	_keys_label.text = UI.controls_for_gamepad(CONTROLS) if gamepad else CONTROLS
-	_help.text = UI.controls_for_gamepad(FOOTER) if gamepad else FOOTER
-	_prompt_label.text = UI.controls_for_gamepad(_prompt_text) if gamepad else _prompt_text
+	_keys_label.text = UI.controls_for_input(CONTROLS, gamepad)
+	_help.text = UI.controls_for_input(FOOTER, gamepad)
+	_prompt_label.text = UI.controls_for_input(_prompt_text, gamepad)

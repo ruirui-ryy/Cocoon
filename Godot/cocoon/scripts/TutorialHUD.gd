@@ -102,6 +102,6 @@ func set_readout(speed: float, sliding: bool, radius: float) -> void:
 
 
 func _refresh_input_text(gamepad: bool) -> void:
-	_controls.text = UI.controls_for_gamepad(_keyboard_controls) if gamepad else _keyboard_controls
-	_objective.text = UI.controls_for_gamepad(_keyboard_objective) if gamepad else _keyboard_objective
-	_help.text = UI.controls_for_gamepad(_keyboard_help) if gamepad else _keyboard_help
+	_controls.text = UI.controls_for_input(_keyboard_controls, gamepad)
+	_objective.text = UI.controls_for_input(_keyboard_objective, gamepad)
+	_help.text = UI.controls_for_input(_keyboard_help, gamepad)

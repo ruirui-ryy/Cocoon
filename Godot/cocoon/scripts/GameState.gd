@@ -1,5 +1,7 @@
 extends Node
 
+const Options = preload("res://scripts/GameOptions.gd")
+const SettingsMenu = preload("res://scripts/SettingsMenu.gd")
 const UI = preload("res://scripts/CocoonUI.gd")
 const TITLE_SCENE: String = "res://scenes/Title.tscn"
 const EXPLORE_SCENE: String = "res://scenes/tutorial/05_Explore.tscn"
@@ -47,11 +49,10 @@ signal sculpt_mode_changed(new_mode: int)
 signal sculpt_shape_changed(new_shape: int)
 signal input_method_changed(gamepad: bool)
 
-var mouse_sensitivity_scale: float = 1.0
-var mouse_sensitivity: float = BASE_MOUSE_SENSITIVITY
-var controller_sensitivity: float = 1.0
+var options := Options.new()
+var mouse_sensitivity: float:
+	get: return BASE_MOUSE_SENSITIVITY * options.values.mouse
 var using_controller: bool = false
-var master_volume: float = 0.85
 var sculpt_mode: int = SculptMode.PREVIEW_SCULPT
 var sculpt_shape: int = SculptShape.WALL
 var completed_challenges: Dictionary = {}
@@ -72,17 +73,28 @@ var _pause_header: Label
 var _resume_button: Button
 var _leave_room_button: Button
 var _solo_settings: VBoxContainer
-var _sens_label: Label
-var _sens_slider: HSlider
-var _vol_label: Label
-var _vol_slider: HSlider
+var _settings_menu: SettingsMenu
+var _settings_focus: Control
+var _settings_hidden: Control
+var _metrics_panel: PanelContainer
+var _metrics_label: Label
+var _metrics_timer: float = 0.0
 var _sculpt_mode_buttons: Array[Button] = []
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_apply_master_volume()
+	options.load_from_disk()
+	options.apply_runtime(get_tree().root)
+	if options.values.window_custom:
+		options.apply_window(options.values.window_mode, options.values.resolution)
+	options.bindings_changed.connect(func() -> void: input_method_changed.emit(using_controller))
 	_build_overlays()
+	_build_metrics()
+	_settings_menu = SettingsMenu.new()
+	_settings_menu.options = options
+	_settings_menu.dismissed.connect(_restore_settings_menu)
+	add_child(_settings_menu)
 	get_tree().scene_changed.connect(_style_world_labels)
 	_refresh_sculpt_mode_ui()
 
@@ -92,6 +104,7 @@ func _process(delta: float) -> void:
 		_hit_flash_alpha = maxf(_hit_flash_alpha - delta / 0.28, 0.0)
 		_hit_flash_rect.color = Color(0.92, 0.14, 0.10, _hit_flash_alpha * 0.45)
 		_hit_flash_rect.visible = _hit_flash_alpha > 0.005
+	_update_metrics(delta)
 
 
 func _input(event: InputEvent) -> void:
@@ -108,6 +121,11 @@ func _input(event: InputEvent) -> void:
 		using_controller = false
 	if was_controller != using_controller:
 		input_method_changed.emit(using_controller)
+
+	if _settings_menu.visible:
+		if _settings_menu.handle_input(event):
+			get_viewport().set_input_as_handled()
+		return
 
 	var cancel := event.is_action_pressed("ui_cancel")
 	if cancel or event.is_action_pressed("pause_menu"):
@@ -126,14 +144,11 @@ func _input(event: InputEvent) -> void:
 		set_paused(not is_paused)
 		return
 
-	if not is_paused and not active_modal_close_callback.is_valid():
-		if event is InputEventKey and event.pressed and not event.echo:
-			var ke: InputEventKey = event as InputEventKey
-			if ke.physical_keycode == KEY_V:
-				var cur: Node = get_tree().current_scene
-				if cur != null and cur.scene_file_path != TITLE_SCENE:
-					toggle_vector_ab_mode()
-					get_viewport().set_input_as_handled()
+	if not is_paused and not active_modal_close_callback.is_valid() and event.is_action_pressed("sculpt_mode"):
+		var scene := get_tree().current_scene
+		if scene != null and scene.scene_file_path != TITLE_SCENE:
+			toggle_vector_ab_mode()
+			get_viewport().set_input_as_handled()
 
 
 func set_paused(paused: bool) -> void:
@@ -160,25 +175,79 @@ func set_paused(paused: bool) -> void:
 		DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_VISIBLE if paused else _menu_previous_mouse_mode)
 
 
-func set_mouse_sensitivity_scale(scale_val: float) -> void:
-	mouse_sensitivity_scale = clampf(scale_val, 0.35, 2.30)
-	mouse_sensitivity = BASE_MOUSE_SENSITIVITY * mouse_sensitivity_scale
-	if _sens_label != null:
-		_sens_label.text = "%.2fx" % mouse_sensitivity_scale
+func open_settings(source: Control, hide_controls: Control = null) -> void:
+	if _is_transitioning or _settings_menu.visible:
+		return
+	_settings_focus = source
+	_settings_hidden = hide_controls
+	if is_paused:
+		_pause_layer.hide()
+	elif is_instance_valid(_settings_hidden):
+		_settings_hidden.hide()
+	_settings_menu.open()
 
 
-func set_master_volume(vol: float) -> void:
-	master_volume = clampf(vol, 0.0, 1.0)
-	_apply_master_volume()
-	if _vol_label != null:
-		_vol_label.text = "%d%%" % int(round(master_volume * 100.0))
+func _restore_settings_menu() -> void:
+	if is_paused:
+		_pause_layer.show()
+	if is_instance_valid(_settings_hidden):
+		_settings_hidden.show()
+	if is_instance_valid(_settings_focus):
+		_settings_focus.grab_focus()
+	_settings_hidden = null
+	_settings_focus = null
 
 
-func _apply_master_volume() -> void:
-	var bus_idx: int = 0
-	AudioServer.set_bus_mute(bus_idx, master_volume < 0.01)
-	if master_volume >= 0.01:
-		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(master_volume))
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and _settings_menu != null:
+		_settings_menu.flush()
+
+
+func _build_metrics() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 89
+	add_child(layer)
+	var canvas := UI.root(layer)
+	_metrics_panel = UI.panel(UI.EDGE, 10.0)
+	_metrics_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	canvas.add_child(_metrics_panel)
+	UI.anchor(_metrics_panel, 1.0, 1.0, 1.0, 1.0, Vector4(-282, -62, -24, -22))
+	_metrics_label = UI.label("", 14)
+	_metrics_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_metrics_panel.add_child(_metrics_label)
+	_metrics_panel.hide()
+
+
+func _update_metrics(delta: float) -> void:
+	if not options.values.show_fps and not options.values.show_network:
+		_metrics_panel.hide()
+		_metrics_timer = 0.0
+		return
+	_metrics_timer -= delta
+	if _metrics_timer > 0.0:
+		return
+	_metrics_timer = 0.4
+	var lines := PackedStringArray()
+	if options.values.show_fps:
+		var fps := Engine.get_frames_per_second()
+		lines.append("%d FPS  ·  %.1f ms/帧" % [fps, 1000.0 / maxf(fps, 1.0)])
+	if options.values.show_network:
+		var api := get_tree().get_multiplayer()
+		var enet := api.multiplayer_peer as ENetMultiplayerPeer
+		if enet != null:
+			var peers := api.get_peers()
+			if enet.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and not peers.is_empty():
+				var remote := enet.get_peer(peers[0])
+				if remote != null and remote.get_state() == ENetPacketPeer.STATE_CONNECTED:
+					var rtt := remote.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)
+					var jitter := remote.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME_VARIANCE)
+					var loss := remote.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS)
+					lines.append("延迟 %.0f ms  ·  抖动 %.0f ms" % [rtt, jitter])
+					lines.append("可靠包丢失率 %.1f%%" % (100.0 * loss / ENetPacketPeer.PACKET_LOSS_SCALE))
+			else:
+				lines.append("联机  ·  等待连接")
+	_metrics_label.text = "\n".join(lines)
+	_metrics_panel.visible = not lines.is_empty()
 
 
 func mark_challenge_completed(scene_path: String) -> void:
@@ -278,6 +347,8 @@ func transition_to_scene(scene_path: String, bright_clear: bool = false) -> void
 	if scene_path.is_empty() or _is_transitioning:
 		return
 	active_modal_close_callback = Callable()
+	if _settings_menu.visible:
+		_settings_menu.close()
 	_is_transitioning = true
 	set_paused(false)
 	get_tree().paused = false
@@ -367,88 +438,9 @@ func _build_overlays() -> void:
 	)
 	vbox.add_child(_leave_room_button)
 
-	# Sensitivity slider row
-	vbox.add_child(UI.label("操作与音量", 15, UI.TEAL))
-	var sens_row: HBoxContainer = HBoxContainer.new()
-	sens_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(sens_row)
-
-	var sens_title: Label = Label.new()
-	sens_title.text = "鼠标灵敏度"
-	sens_title.custom_minimum_size = Vector2(105.0, 0.0)
-	sens_title.add_theme_font_size_override("font_size", 15)
-	sens_row.add_child(sens_title)
-
-	_sens_slider = HSlider.new()
-	_sens_slider.focus_mode = Control.FOCUS_ALL
-	_sens_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_sens_slider.min_value = 0.35
-	_sens_slider.max_value = 2.30
-	_sens_slider.step = 0.05
-	_sens_slider.value = mouse_sensitivity_scale
-	_sens_slider.value_changed.connect(set_mouse_sensitivity_scale)
-	sens_row.add_child(_sens_slider)
-
-	_sens_label = Label.new()
-	_sens_label.custom_minimum_size = Vector2(56.0, 0.0)
-	_sens_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_sens_label.text = "%.2fx" % mouse_sensitivity_scale
-	sens_row.add_child(_sens_label)
-
-	var controller_row := HBoxContainer.new()
-	controller_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(controller_row)
-
-	var controller_title := Label.new()
-	controller_title.text = "右摇杆速度"
-	controller_title.custom_minimum_size.x = 105.0
-	controller_row.add_child(controller_title)
-
-	var controller_slider := HSlider.new()
-	controller_slider.focus_mode = Control.FOCUS_ALL
-	controller_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	controller_slider.min_value = 0.35
-	controller_slider.max_value = 2.3
-	controller_slider.step = 0.05
-	controller_slider.value = controller_sensitivity
-	controller_row.add_child(controller_slider)
-
-	var controller_value := Label.new()
-	controller_value.custom_minimum_size.x = 56.0
-	controller_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	controller_value.text = "%.2fx" % controller_sensitivity
-	controller_row.add_child(controller_value)
-	controller_slider.value_changed.connect(func(value: float) -> void:
-		controller_sensitivity = value
-		controller_value.text = "%.2fx" % value
-	)
-
-	# Volume slider row
-	var vol_row: HBoxContainer = HBoxContainer.new()
-	vol_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(vol_row)
-
-	var vol_title: Label = Label.new()
-	vol_title.text = "主音量"
-	vol_title.custom_minimum_size = Vector2(105.0, 0.0)
-	vol_title.add_theme_font_size_override("font_size", 15)
-	vol_row.add_child(vol_title)
-
-	_vol_slider = HSlider.new()
-	_vol_slider.focus_mode = Control.FOCUS_ALL
-	_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_vol_slider.min_value = 0.0
-	_vol_slider.max_value = 1.0
-	_vol_slider.step = 0.05
-	_vol_slider.value = master_volume
-	_vol_slider.value_changed.connect(set_master_volume)
-	vol_row.add_child(_vol_slider)
-
-	_vol_label = Label.new()
-	_vol_label.custom_minimum_size = Vector2(56.0, 0.0)
-	_vol_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_vol_label.text = "%d%%" % int(round(master_volume * 100.0))
-	vol_row.add_child(_vol_label)
+	var settings_button := _make_button("设置", false)
+	settings_button.pressed.connect(func() -> void: open_settings(settings_button))
+	vbox.add_child(settings_button)
 
 	_solo_settings = VBoxContainer.new()
 	_solo_settings.add_theme_constant_override("separation", 10)

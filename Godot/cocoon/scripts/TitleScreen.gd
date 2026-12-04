@@ -13,6 +13,7 @@ var _controller_menu: bool = false
 @onready var start_btn: Button = $TitleUI/Root/MenuPanel/VBox/StartButton
 @onready var explore_btn: Button = $TitleUI/Root/MenuPanel/VBox/ExploreButton
 @onready var footer_hint: Label = $TitleUI/Root/FooterHint
+@onready var settings_btn: Button = $TitleUI/Root/MenuPanel/VBox/SettingsButton
 @onready var quit_btn: Button = $TitleUI/Root/MenuPanel/VBox/QuitButton
 
 
@@ -25,6 +26,7 @@ func _ready() -> void:
 	start_btn.pressed.connect(func(): _go_to(TUTORIAL_START))
 	explore_btn.pressed.connect(func(): _go_to(EXPLORE_SCENE))
 	$TitleUI/Root/MenuPanel/VBox/DuoButton.pressed.connect(func(): _go_to(DUO_ARENA))
+	settings_btn.pressed.connect(func(): GameState.open_settings(settings_btn, settings_btn.get_parent()))
 	quit_btn.pressed.connect(func(): get_tree().quit())
 	start_btn.grab_focus()
 	_update_menu_hint()

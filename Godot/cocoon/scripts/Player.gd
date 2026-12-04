@@ -193,7 +193,8 @@ func _adjust_brush(decreasing: bool) -> void:
 
 func _apply_look(offset: Vector2) -> void:
 	rotate_y(-offset.x)
-	_pitch = clampf(_pitch - offset.y, deg_to_rad(-85.0), deg_to_rad(85.0))
+	var vertical := -offset.y if GameState.options.values.invert_y else offset.y
+	_pitch = clampf(_pitch - vertical, deg_to_rad(-85.0), deg_to_rad(85.0))
 	head.rotation.x = _pitch
 
 
@@ -211,9 +212,9 @@ func _physics_process(delta: float) -> void:
 	if _primary_lockout > 0.0:
 		_primary_lockout = maxf(_primary_lockout - delta, 0.0)
 
-	var look := Input.get_vector("look_left", "look_right", "look_up", "look_down")
+	var look := Input.get_vector("look_left", "look_right", "look_up", "look_down", GameState.options.values.deadzone)
 	if look != Vector2.ZERO:
-		var speed := Vector2(3.2, 2.4) * GameState.controller_sensitivity
+		var speed := Vector2(3.2, 2.4) * float(GameState.options.values.stick)
 		_apply_look(look * look.length() * speed * delta)
 
 	_handle_sand_contact(delta)
@@ -285,7 +286,7 @@ func _handle_movement(delta: float) -> void:
 	_jump_buffer_remaining = jump_buffer_time if jump_pressed else maxf(_jump_buffer_remaining - delta, 0.0)
 	var input_dir: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	var crouch_held: bool = Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_SHIFT) or Input.is_action_pressed("slide")
+	var crouch_held: bool = Input.is_action_pressed("slide")
 	var current_speed: float = move_speed
 	_is_crouching = crouch_held
 

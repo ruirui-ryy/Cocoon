@@ -136,14 +136,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("arena_next_wave"):
 		_start_waiting_wave()
 		return
-	if event is InputEventKey and event.pressed and not event.echo:
-		match event.physical_keycode:
-			KEY_B:
-				_set_shop_open(true)
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
-				select_slot(int(event.physical_keycode) - KEY_1 + 1)
-			KEY_N:
-				_start_waiting_wave()
+	for slot: int in range(1, 6):
+		if event.is_action_pressed("arena_slot_%d" % slot):
+			select_slot(slot)
+			return
 
 
 func _cycle_equipment(step: int) -> void:

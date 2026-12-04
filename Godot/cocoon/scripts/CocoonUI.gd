@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Options = preload("res://scripts/GameOptions.gd")
+
 const INK := Color("#10191f")
 const TEXT := Color("#edf4f3")
 const MUTED := Color("#abbfc7")
@@ -147,13 +149,49 @@ static func world_text(value: Label3D) -> void:
 	value.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-static func controls_for_gamepad(value: String) -> String:
-	var names := {
-		"Shift / C / Ctrl": "左摇杆按下", "WASD": "左摇杆", "空格": "A",
-		"鼠标": "右摇杆", "滚动滚轮": "按 LB / RB", "滚轮": "LB / RB",
-		"左键": "RT", "右键 / 1": "LT", "右键": "LT", "[E]": "[Y]",
-		" E ": " Y ", " Q ": " X ", "Enter": "十字键↑", "Esc": "Menu", "R 重": "View 重",
+static func controls_for_input(value: String, pad: bool) -> String:
+	var bindings := {
+		"Shift / C / Ctrl": Options.binding_hint("slide", pad),
+		"WASD": _movement_hint(pad),
+		"空格": Options.binding_hint("jump", pad),
+		"鼠标": _aim_hint() if pad else "鼠标",
+		"滚动滚轮": Options.binding_hint("brush_decrease", pad) + " / " + Options.binding_hint("brush_increase", pad),
+		"滚轮": Options.binding_hint("brush_decrease", pad) + " / " + Options.binding_hint("brush_increase", pad),
+		"左键": Options.binding_hint("sculpt_raise", pad),
+		"右键 / 1": Options.binding_hint("sculpt_demagnetize", pad) if pad else Options.binding_hint("sculpt_demagnetize", false) + " / " + Options.binding_hint("arena_slot_1", false),
+		"右键": Options.binding_hint("sculpt_demagnetize", pad),
+		"[E]": "[%s]" % Options.binding_hint("interact", pad),
+		" E ": " %s " % Options.binding_hint("interact", pad),
+		" Q ": " %s " % Options.binding_hint("slice_sand", pad),
+		"Enter": Options.binding_hint("continue_tutorial", pad),
+		"Esc": "Menu" if pad else "Esc",
+		"R 重": Options.binding_hint("reset_terrain", pad) + " 重",
 	}
-	for key: String in names:
-		value = value.replace(key, names[key])
+	var replacements := PackedStringArray()
+	for token: String in bindings:
+		var placeholder := "%s%d%s" % [char(0xE000), replacements.size(), char(0xE001)]
+		value = value.replace(token, placeholder)
+		replacements.append(bindings[token])
+	for i: int in range(replacements.size()):
+		value = value.replace("%s%d%s" % [char(0xE000), i, char(0xE001)], replacements[i])
 	return value
+
+
+static func _movement_hint(pad: bool) -> String:
+	var names := PackedStringArray()
+	for action: String in ["move_forward", "move_left", "move_back", "move_right"]:
+		names.append(Options.binding_hint(action, pad))
+	if names == PackedStringArray(["W", "A", "S", "D"]):
+		return "WASD"
+	if names == PackedStringArray(["左摇杆↑", "左摇杆←", "左摇杆↓", "左摇杆→"]):
+		return "左摇杆"
+	return " / ".join(names)
+
+
+static func _aim_hint() -> String:
+	var names := PackedStringArray()
+	for action: String in ["look_up", "look_left", "look_down", "look_right"]:
+		names.append(Options.binding_hint(action, true))
+	if names == PackedStringArray(["右摇杆↑", "右摇杆←", "右摇杆↓", "右摇杆→"]):
+		return "右摇杆"
+	return " / ".join(names)

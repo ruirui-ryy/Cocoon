@@ -1,6 +1,7 @@
 class_name ArenaHUD
 extends CanvasLayer
 
+const Options = preload("res://scripts/GameOptions.gd")
 const UI = preload("res://scripts/CocoonUI.gd")
 const SLOT_NAMES: Array[String] = ["磁力枪", "便携电塔", "磁暴炸弹", "磁砂罐", "护盾修复"]
 const SLOT_KEYS: Array[String] = ["pylon", "bomb", "canister", "shield"]
@@ -319,23 +320,29 @@ func set_wave_status(wave_num: int, remaining: int, waiting_next: bool = false) 
 func _refresh_wave_text(gamepad: bool) -> void:
 	if _waiting_next:
 		_wave_label.text = "第 %d 波已清空" % _wave_number
-		_shop_hint.text = "按 %s 开始第 %d 波" % ["右摇杆按下" if gamepad else "N", _wave_number + 1]
+		_shop_hint.text = "按 %s 开始第 %d 波" % [Options.binding_hint("arena_next_wave", gamepad), _wave_number + 1]
 	else:
 		_wave_label.text = "第 %d 波 · 剩余 %d" % [_wave_number, _wave_remaining]
-		_shop_hint.text = "十字键↓ 军械库" if gamepad else "B 军械库"
+		_shop_hint.text = "%s 军械库" % Options.binding_hint("arena_shop", gamepad)
 
 
 func _refresh_input_text(gamepad: bool) -> void:
 	_refresh_wave_text(gamepad)
 	_refresh_slot_labels(gamepad)
-	_help.text = "十字键← / → 切换装备  ·  RT 使用  ·  LT 切回磁力枪  ·  Y 抓举  ·  X 磁切" if gamepad else "1–5 切换装备  ·  左键使用  ·  右键切回磁力枪  ·  E 抓举  ·  Q 磁切"
-	_prompt_label.text = UI.controls_for_gamepad(_prompt_text) if gamepad else _prompt_text
+	var switch_equipment := "%s / %s" % [Options.binding_hint("arena_previous_slot", gamepad), Options.binding_hint("arena_next_slot", gamepad)]
+	if not gamepad:
+		var slots := PackedStringArray()
+		for slot: int in range(1, 6):
+			slots.append(Options.binding_hint("arena_slot_%d" % slot, false))
+		switch_equipment = "1–5" if slots == PackedStringArray(["1", "2", "3", "4", "5"]) else " / ".join(slots)
+	_help.text = "%s 切换装备  ·  %s" % [switch_equipment, UI.controls_for_input("左键使用  ·  右键切回磁力枪  ·  E 抓举  ·  Q 磁切", gamepad)]
+	_prompt_label.text = UI.controls_for_input(_prompt_text, gamepad)
 	_refresh_shop_buttons()
 
 
 func _refresh_slot_labels(gamepad: bool) -> void:
 	for i: int in range(_slot_labels.size()):
-		var slot_name := SLOT_NAMES[i] if gamepad else "%d  %s" % [i + 1, SLOT_NAMES[i]]
+		var slot_name := SLOT_NAMES[i] if gamepad else "%s  %s" % [Options.binding_hint("arena_slot_%d" % (i + 1), false), SLOT_NAMES[i]]
 		var count := "常驻装备" if i == 0 else "×%d" % int(_cached_inventory.get(SLOT_KEYS[i - 1], 0))
 		_slot_labels[i].text = "%s\n%s" % [slot_name, count]
 
@@ -405,7 +412,7 @@ func set_readout(speed: float, sliding: bool, brush_radius: float) -> void:
 
 func set_target_prompt(prompt: String) -> void:
 	_prompt_text = prompt
-	_prompt_label.text = UI.controls_for_gamepad(prompt) if GameState.using_controller else prompt
+	_prompt_label.text = UI.controls_for_input(prompt, GameState.using_controller)
 	_prompt_card.visible = not prompt.is_empty()
 
 
@@ -463,7 +470,7 @@ func _refresh_shop_buttons() -> void:
 		if btn == null:
 			continue
 		var cost: int = int(item["cost"])
-		var description: String = UI.controls_for_gamepad(item["desc"]) if GameState.using_controller else item["desc"]
+		var description: String = UI.controls_for_input(item["desc"], GameState.using_controller)
 		btn.text = "%s   [◆ %d]\n%s" % [item["name"], cost, description]
 		btn.disabled = _cached_crystals < cost
 
@@ -485,6 +492,6 @@ func _refresh_shop_buttons() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _shop_dim.visible and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_B:
+	if _shop_dim.visible and not GameState.is_paused and not (event is InputEventJoypadButton or event is InputEventJoypadMotion) and event.is_action_pressed("arena_shop"):
 		get_viewport().set_input_as_handled()
 		shop_close_requested.emit()

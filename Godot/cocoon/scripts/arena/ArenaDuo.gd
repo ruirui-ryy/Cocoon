@@ -84,6 +84,7 @@ func _ready() -> void:
 	hud.hide()
 	ArenaModels.build_arena_architecture(arch_root)
 	_build_interface()
+	GameState.input_method_changed.connect(func(_gamepad: bool) -> void: _last_shield = -1)
 	player.set_sand_terrain(sand)
 	player.set_sound_manager(sound)
 	player.reset_requested.connect(_request_rematch)
@@ -473,7 +474,7 @@ func _reset_world() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F10:
+	if not _local_menu_open and event.is_action_pressed("leave_duo"):
 		leave_room()
 
 
@@ -521,7 +522,7 @@ func _update_round_status() -> void:
 	_kills_text.text = "磁豺  %d / %d" % [total_kills, ENEMY_COUNT]
 	_brush_text.text = "笔刷半径  %.2f m" % radius
 	_objective_text.text = _result if not _result.is_empty() else "用砂墙拦截冲锋，或把磁化铁砂连到电塔。"
-	_controls_text.text = "RT 抬砂  ·  LT 消磁  ·  LB / RB 调笔刷  ·  View 重开  ·  Menu 菜单" if controller else "左键抬砂  ·  右键消磁  ·  滚轮调笔刷  ·  R 重开  ·  Esc 菜单"
+	_controls_text.text = UI.controls_for_input("左键抬砂  ·  右键消磁  ·  滚轮调笔刷  ·  R 重开  ·  Esc 菜单", controller)
 
 
 func _process(delta: float) -> void:
