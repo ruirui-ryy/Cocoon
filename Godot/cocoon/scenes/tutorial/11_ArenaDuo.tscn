@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/tutorial/11_Arena.tscn" id="1_arena"]
+[ext_resource type="Script" path="res://scripts/arena/ArenaDuo.gd" id="2_duo"]
+
+[node name="ArenaDuo" instance=ExtResource("1_arena")]
+script = ExtResource("2_duo")
