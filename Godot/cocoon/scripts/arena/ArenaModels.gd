@@ -1,6 +1,8 @@
 class_name ArenaModels
 extends RefCounted
 
+const UI = preload("res://scripts/CocoonUI.gd")
+
 
 static func _make_pbr_mat(col: Color, metallic: float = 0.72, roughness: float = 0.36) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
@@ -85,7 +87,7 @@ static func _attach_overhead_bars(parent: Node3D, y_offset: float, width: float,
 
 	var bg_mat: StandardMaterial3D = StandardMaterial3D.new()
 	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bg_mat.albedo_color = Color(0.05, 0.07, 0.09, 0.88)
+	bg_mat.albedo_color = UI.INK
 	bg_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	bg_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 
@@ -99,7 +101,7 @@ static func _attach_overhead_bars(parent: Node3D, y_offset: float, width: float,
 
 	var hp_mat: StandardMaterial3D = StandardMaterial3D.new()
 	hp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	hp_mat.albedo_color = Color(0.95, 0.30, 0.24)
+	hp_mat.albedo_color = UI.DANGER
 	hp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 
 	var hp_fill: MeshInstance3D = MeshInstance3D.new()
@@ -125,7 +127,7 @@ static func _attach_overhead_bars(parent: Node3D, y_offset: float, width: float,
 
 		var armor_mat: StandardMaterial3D = StandardMaterial3D.new()
 		armor_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		armor_mat.albedo_color = Color(1.0, 0.72, 0.22)
+		armor_mat.albedo_color = UI.AMBER
 		armor_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 
 		armor_fill = MeshInstance3D.new()

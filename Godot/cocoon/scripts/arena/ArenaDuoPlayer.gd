@@ -13,3 +13,7 @@ func _ready() -> void:
 func _handle_interaction_and_sculpting(_delta: float) -> void:
 	# The arena host applies both players' brushes to the shared terrain.
 	pass
+
+
+func _adjust_brush(decreasing: bool) -> void:
+	_adjust_brush_radius(-brush_radius_step if decreasing else brush_radius_step)

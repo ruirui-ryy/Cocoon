@@ -4127,16 +4127,17 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 	return max_moved
 
 
-func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immediate_collision: bool) -> void:
+func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immediate_collision: bool, update_geometry: bool = true) -> void:
 	var gs: int = grid_size
 
-	for z: int in range(min_z, max_z + 1):
-		var row: int = z * gs
-		for x: int in range(min_x, max_x + 1):
-			var idx: int = row + x
-			var h: float = heights[idx]
-			_vertices[idx].y = h
-			_collision_heights[idx] = h / CELL_SIZE
+	if update_geometry:
+		for z: int in range(min_z, max_z + 1):
+			var row: int = z * gs
+			for x: int in range(min_x, max_x + 1):
+				var idx: int = row + x
+				var h: float = heights[idx]
+				_vertices[idx].y = h
+				_collision_heights[idx] = h / CELL_SIZE
 
 	var n_min_x: int = maxi(min_x - 1, 0)
 	var n_max_x: int = mini(max_x + 1, gs - 1)
@@ -4153,13 +4154,14 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 			var xp: int = mini(x + 1, gs - 1)
 			var idx: int = row + x
 
-			var h_l: float = heights[row + xm]
-			var h_r: float = heights[row + xp]
-			var h_d: float = heights[row_m + x]
-			var h_u: float = heights[row_p + x]
-
-			var normal: Vector3 = Vector3(h_l - h_r, two_cell, h_d - h_u).normalized()
-			_normals[idx] = normal
+			var normal: Vector3 = _normals[idx]
+			if update_geometry:
+				var h_l: float = heights[row + xm]
+				var h_r: float = heights[row + xp]
+				var h_d: float = heights[row_m + x]
+				var h_u: float = heights[row_p + x]
+				normal = Vector3(h_l - h_r, two_cell, h_d - h_u).normalized()
+				_normals[idx] = normal
 
 			var mag: float = magnetized[idx]
 			var mag_edge: float = 0.0
@@ -4189,5 +4191,5 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 	if immediate_collision:
 		_heightmap_shape.map_data = _collision_heights
 		_collision_dirty = false
-	else:
+	elif update_geometry:
 		_collision_dirty = true

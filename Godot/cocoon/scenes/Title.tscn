@@ -26,14 +26,12 @@ fog_enabled = true
 fog_light_color = Color(0.50, 0.35, 0.30, 1)
 fog_density = 0.0045
 
-[sub_resource type="StyleBoxFlat" id="TitlePanelStyle"]
-bg_color = Color(0.026, 0.047, 0.06, 0.86)
-border_width_top = 2
-border_color = Color(0.33, 0.74, 0.78, 0.9)
-content_margin_left = 28.0
-content_margin_right = 28.0
-content_margin_top = 22.0
-content_margin_bottom = 22.0
+[sub_resource type="Gradient" id="TitleShade"]
+offsets = PackedFloat32Array(0, 0.4, 0.72, 1)
+colors = PackedColorArray(0.025, 0.045, 0.055, 0.96, 0.025, 0.045, 0.055, 0.88, 0.025, 0.045, 0.055, 0.18, 0.025, 0.045, 0.055, 0)
+
+[sub_resource type="GradientTexture2D" id="TitleTexture"]
+gradient = SubResource("TitleShade")
 
 [node name="Title" type="Node3D"]
 script = ExtResource("1_title")
@@ -77,92 +75,80 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
+[node name="Shade" type="TextureRect" parent="TitleUI/Root"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+texture = SubResource("TitleTexture")
+expand_mode = 1
+
 [node name="TitleBlock" type="VBoxContainer" parent="TitleUI/Root"]
 layout_mode = 1
-anchors_preset = 5
-anchor_left = 0.5
-anchor_right = 0.5
-offset_left = -280.0
-offset_top = 74.0
-offset_right = 280.0
-offset_bottom = 205.0
-grow_horizontal = 2
-theme_override_constants/separation = 8
+anchor_left = 0.07
+anchor_top = 0.15
+anchor_right = 0.07
+anchor_bottom = 0.15
+offset_right = 440.0
+theme_override_constants/separation = 4
 
 [node name="MainTitle" type="Label" parent="TitleUI/Root/TitleBlock"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.84, 0.98, 1, 1)
-theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
-theme_override_constants/outline_size = 10
-theme_override_font_sizes/font_size = 64
-text = "C O C O O N"
-horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.93, 0.96, 0.95, 1)
+theme_override_font_sizes/font_size = 76
+text = "COCOON"
 
 [node name="Subtitle" type="Label" parent="TitleUI/Root/TitleBlock"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.75, 0.88, 0.92, 0.95)
-theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
-theme_override_constants/outline_size = 6
-theme_override_font_sizes/font_size = 18
-text = "星骸与光  ·  实时铁砂物理原型"
-horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.48, 0.89, 0.87, 1)
+theme_override_font_sizes/font_size = 22
+text = "星骸与光"
 
-[node name="MenuPanel" type="PanelContainer" parent="TitleUI/Root"]
+[node name="MenuPanel" type="MarginContainer" parent="TitleUI/Root"]
 layout_mode = 1
-anchors_preset = 7
-anchor_left = 0.5
-anchor_top = 1.0
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -180.0
-offset_top = -314.0
-offset_right = 180.0
-offset_bottom = -82.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_override_styles/panel = SubResource("TitlePanelStyle")
+anchor_left = 0.07
+anchor_top = 0.37
+anchor_right = 0.07
+anchor_bottom = 0.37
+offset_right = 340.0
 
 [node name="VBox" type="VBoxContainer" parent="TitleUI/Root/MenuPanel"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="StartButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
-custom_minimum_size = Vector2(0, 42)
+custom_minimum_size = Vector2(0, 52)
 layout_mode = 2
-theme_override_font_sizes/font_size = 17
-text = "开始体验（基础教学）"
+focus_neighbor_bottom = NodePath("../ExploreButton")
+text = "基础教学"
 
 [node name="ExploreButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
-custom_minimum_size = Vector2(0, 42)
+custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
-theme_override_font_sizes/font_size = 17
-text = "直接进入自由探索"
+focus_neighbor_top = NodePath("../StartButton")
+focus_neighbor_bottom = NodePath("../DuoButton")
+text = "自由探索"
 
 [node name="DuoButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
-text = "磁砂竞技场 · 双人联机测试"
+focus_neighbor_top = NodePath("../ExploreButton")
+focus_neighbor_bottom = NodePath("../QuitButton")
+text = "双人联机竞技场"
 
 [node name="QuitButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
-custom_minimum_size = Vector2(0, 36)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
-theme_override_font_sizes/font_size = 15
+focus_neighbor_top = NodePath("../DuoButton")
 text = "退出游戏"
 
 [node name="FooterHint" type="Label" parent="TitleUI/Root"]
 layout_mode = 1
-anchors_preset = 12
+anchor_left = 0.07
 anchor_top = 1.0
-anchor_right = 1.0
 anchor_bottom = 1.0
-offset_top = -42.0
-offset_bottom = -14.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_override_colors/font_color = Color(0.78, 0.85, 0.88, 0.9)
-theme_override_colors/font_outline_color = Color(0.03, 0.06, 0.08, 1)
-theme_override_constants/outline_size = 5
+offset_top = -62.0
+offset_bottom = -30.0
+theme_override_colors/font_color = Color(0.67, 0.75, 0.79, 1)
 theme_override_font_sizes/font_size = 14
-text = "WASD 移动   ·   左键 磁化   ·   右键 消磁   ·   E 塑形/粉化   ·   Esc 暂停与设置"
-horizontal_alignment = 1

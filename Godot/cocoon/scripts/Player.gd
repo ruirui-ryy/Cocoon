@@ -169,25 +169,32 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
 		var sens: float = _get_mouse_sensitivity()
-		rotate_y(-motion.relative.x * sens)
-		_pitch = clampf(_pitch - motion.relative.y * sens, deg_to_rad(-85.0), deg_to_rad(85.0))
-		head.rotation.x = _pitch
+		_apply_look(motion.relative * sens)
 		return
 
 	if event.is_action_pressed("brush_increase") or event.is_action_pressed("brush_decrease"):
-		var decreasing: bool = event.is_action_pressed("brush_decrease")
-		if _held_chunk != null:
-			_hold_distance = clampf(_hold_distance + (-0.6 if decreasing else 0.6), 2.8, 10.5)
-		elif brush_enabled and _get_sculpt_mode() == 0:
-			var gs: Node = get_node_or_null("/root/GameState")
-			if gs != null:
-				gs.cycle_sculpt_shape(1 if decreasing else -1)
-			if _vec_drag_kind == VEC_DRAG_SCULPT:
-				_step_sculpt_drag(camera.global_position, -camera.global_transform.basis.z, 0.016)
-		elif brush_enabled:
-			_adjust_brush_radius(-brush_radius_step if decreasing else brush_radius_step)
+		_adjust_brush(event.is_action_pressed("brush_decrease"))
 	elif event.is_action_pressed("reset_terrain"):
 		reset_requested.emit()
+
+
+func _adjust_brush(decreasing: bool) -> void:
+	if _held_chunk != null:
+		_hold_distance = clampf(_hold_distance + (-0.6 if decreasing else 0.6), 2.8, 10.5)
+	elif brush_enabled and _get_sculpt_mode() == 0:
+		var gs: Node = get_node_or_null("/root/GameState")
+		if gs != null:
+			gs.cycle_sculpt_shape(1 if decreasing else -1)
+		if _vec_drag_kind == VEC_DRAG_SCULPT:
+			_step_sculpt_drag(camera.global_position, -camera.global_transform.basis.z, 0.016)
+	elif brush_enabled:
+		_adjust_brush_radius(-brush_radius_step if decreasing else brush_radius_step)
+
+
+func _apply_look(offset: Vector2) -> void:
+	rotate_y(-offset.x)
+	_pitch = clampf(_pitch - offset.y, deg_to_rad(-85.0), deg_to_rad(85.0))
+	head.rotation.x = _pitch
 
 
 func _notification(what: int) -> void:
@@ -203,6 +210,11 @@ func _physics_process(delta: float) -> void:
 		_vm_demag_timer = maxf(_vm_demag_timer - delta, 0.0)
 	if _primary_lockout > 0.0:
 		_primary_lockout = maxf(_primary_lockout - delta, 0.0)
+
+	var look := Input.get_vector("look_left", "look_right", "look_up", "look_down")
+	if look != Vector2.ZERO:
+		var speed := Vector2(3.2, 2.4) * GameState.controller_sensitivity
+		_apply_look(look * look.length() * speed * delta)
 
 	_handle_sand_contact(delta)
 	_handle_movement(delta)
@@ -273,7 +285,7 @@ func _handle_movement(delta: float) -> void:
 	_jump_buffer_remaining = jump_buffer_time if jump_pressed else maxf(_jump_buffer_remaining - delta, 0.0)
 	var input_dir: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	var crouch_held: bool = Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_SHIFT)
+	var crouch_held: bool = Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_SHIFT) or Input.is_action_pressed("slide")
 	var current_speed: float = move_speed
 	_is_crouching = crouch_held
 
@@ -293,7 +305,9 @@ func _handle_movement(delta: float) -> void:
 	var full_speed: float = velocity.length() if on_floor_now else horiz_speed
 	_is_sliding = on_floor_now and crouch_held and (full_speed > 2.2 or slope_angle_deg > critical_slide_deg)
 
+	var input_strength := input_dir.length()
 	if not on_floor_now:
+		current_speed *= input_strength
 		_was_sliding = false
 		velocity.y -= gravity * delta
 		if move_dir != Vector3.ZERO:
@@ -374,7 +388,7 @@ func _handle_movement(delta: float) -> void:
 					horiz_vel += g_xz * 0.45 * delta
 
 			if move_dir != Vector3.ZERO:
-				var target_vel: Vector3 = move_dir * run_speed_cap
+				var target_vel: Vector3 = move_dir * run_speed_cap * input_strength
 				if horiz_speed <= run_speed_cap:
 					horiz_vel = horiz_vel.move_toward(target_vel, ground_accel * delta)
 				else:
@@ -466,7 +480,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_rmb_demag_stroke = false
 		_last_seen_sculpt_mode = cur_sculpt_mode
 
-	if DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
+	if not GameState.using_controller and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
 		_stop_vacuum_fx()
 		_end_magnetic_lift()
 		_release_held_chunk(false)

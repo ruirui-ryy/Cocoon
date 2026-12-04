@@ -1,6 +1,7 @@
 class_name ArenaStage
 extends Node3D
 
+const EQUIPMENT_KEYS: Array[String] = ["pylon", "bomb", "canister", "shield"]
 const EXPLORE_SCENE: String = "res://scenes/tutorial/05_Explore.tscn"
 const SPAWN_BAYS: Array[Vector3] = [
 	Vector3(0.0, 0.25, -21.5),
@@ -122,31 +123,42 @@ func _unhandled_input(event: InputEvent) -> void:
 		_return_to_explore()
 		return
 
+	if _shop_open or _game_over or hud._end_dim.visible:
+		return
+	if event.is_action_pressed("arena_shop"):
+		get_viewport().set_input_as_handled()
+		_set_shop_open(true)
+		return
+	if event.is_action_pressed("arena_previous_slot") or event.is_action_pressed("arena_next_slot"):
+		var step := 1 if event.is_action_pressed("arena_next_slot") else -1
+		_cycle_equipment(step)
+		return
+	if event.is_action_pressed("arena_next_wave"):
+		_start_waiting_wave()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		var ke: InputEventKey = event as InputEventKey
-		if ke.physical_keycode == KEY_B:
-			get_viewport().set_input_as_handled()
-			if not _game_over and not hud._end_dim.visible:
-				_set_shop_open(not _shop_open)
-			return
-		if _shop_open or _game_over or hud._end_dim.visible:
-			return
-		match ke.physical_keycode:
-			KEY_1:
-				select_slot(1)
-			KEY_2:
-				select_slot(2)
-			KEY_3:
-				select_slot(3)
-			KEY_4:
-				select_slot(4)
-			KEY_5:
-				select_slot(5)
+		match event.physical_keycode:
+			KEY_B:
+				_set_shop_open(true)
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
+				select_slot(int(event.physical_keycode) - KEY_1 + 1)
 			KEY_N:
-				if _waiting_next_wave:
-					_waiting_next_wave = false
-					_intermission_timer = -1.0
-					start_wave(wave + 1)
+				_start_waiting_wave()
+
+
+func _cycle_equipment(step: int) -> void:
+	for offset: int in range(1, 6):
+		var slot := posmod(selected_slot - 1 + offset * step, 5) + 1
+		if slot == 1 or int(inventory.get(EQUIPMENT_KEYS[slot - 2], 0)) > 0:
+			select_slot(slot)
+			return
+
+
+func _start_waiting_wave() -> void:
+	if _waiting_next_wave:
+		_waiting_next_wave = false
+		_intermission_timer = -1.0
+		start_wave(wave + 1)
 
 
 func _physics_process(delta: float) -> void:
@@ -326,7 +338,7 @@ func _on_wave_cleared() -> void:
 	_waiting_next_wave = true
 	_intermission_timer = -1.0
 	hud.set_wave_status(wave, 0, true)
-	hud.show_banner("第 %d 波已清空! 按 [B] 打开商店 · 按 [N] 开始第 %d 波" % [wave, wave + 1], Color(0.32, 0.96, 1.0), 4.5)
+	hud.show_banner("第 %d 波已清空" % wave, Color(0.32, 0.96, 1.0), 4.5)
 
 	if wave == 5 and not _victory_prompt_shown and not _endless_unlocked:
 		_victory_prompt_shown = true
@@ -421,7 +433,7 @@ func select_slot(slot: int) -> bool:
 
 	var key: String = key_map[slot]
 	if int(inventory.get(key, 0)) <= 0:
-		hud.show_banner("%s 数量为 0 — 按 [B] 打开商店购买" % label_map[slot], Color(1.0, 0.45, 0.3), 1.6)
+		hud.show_banner("%s 已用完，可在军械库补充" % label_map[slot], Color(1.0, 0.45, 0.3), 1.6)
 		return false
 
 	selected_slot = slot

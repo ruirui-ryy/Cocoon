@@ -1,6 +1,8 @@
 class_name ArenaPylon
 extends StaticBody3D
 
+const UI = preload("res://scripts/CocoonUI.gd")
+
 signal expired(pylon: ArenaPylon)
 
 var is_portable: bool = true
@@ -41,11 +43,10 @@ func setup(id_str: String, portable: bool, sand: SandTerrain, sound: SoundManage
 
 	_charge_label = Label3D.new()
 	_charge_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_charge_label.no_depth_test = false
 	_charge_label.position = Vector3(0.0, 2.75 if is_portable else 6.4, 0.0)
-	_charge_label.pixel_size = 0.0085
-	_charge_label.outline_size = 12
-	_charge_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_charge_label.pixel_size = 0.009
+	_charge_label.font_size = 28
+	UI.world_text(_charge_label)
 	add_child(_charge_label)
 	_update_charge_visuals()
 
@@ -82,15 +83,8 @@ func _physics_process(delta: float) -> void:
 
 func _update_charge_visuals() -> void:
 	if _charge_label != null and is_instance_valid(_charge_label):
-		if uses_left <= 1:
-			_charge_label.text = "⚡ 1/%d 即将报废" % max_uses
-			_charge_label.modulate = Color(1.0, 0.34, 0.24)
-		elif uses_left == 2:
-			_charge_label.text = "⚡ %d/%d" % [uses_left, max_uses]
-			_charge_label.modulate = Color(1.0, 0.78, 0.25)
-		else:
-			_charge_label.text = "⚡ %d/%d" % [uses_left, max_uses]
-			_charge_label.modulate = Color(0.32, 0.96, 1.0)
+		_charge_label.text = "电荷 %d / %d" % [uses_left, max_uses]
+		_charge_label.modulate = UI.DANGER if uses_left <= 1 else UI.AMBER if uses_left == 2 else UI.TEAL
 
 	var e_mat: StandardMaterial3D = _visuals.get("energy_mat") as StandardMaterial3D
 	if e_mat != null:

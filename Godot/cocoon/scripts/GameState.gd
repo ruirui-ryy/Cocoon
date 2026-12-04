@@ -1,5 +1,6 @@
 extends Node
 
+const UI = preload("res://scripts/CocoonUI.gd")
 const TITLE_SCENE: String = "res://scenes/Title.tscn"
 const EXPLORE_SCENE: String = "res://scenes/tutorial/05_Explore.tscn"
 const BASE_MOUSE_SENSITIVITY: float = 0.0022
@@ -44,9 +45,12 @@ const SCULPT_SHAPES: Array[Dictionary] = [
 
 signal sculpt_mode_changed(new_mode: int)
 signal sculpt_shape_changed(new_shape: int)
+signal input_method_changed(gamepad: bool)
 
 var mouse_sensitivity_scale: float = 1.0
 var mouse_sensitivity: float = BASE_MOUSE_SENSITIVITY
+var controller_sensitivity: float = 1.0
+var using_controller: bool = false
 var master_volume: float = 0.85
 var sculpt_mode: int = SculptMode.PREVIEW_SCULPT
 var sculpt_shape: int = SculptShape.WALL
@@ -62,14 +66,12 @@ var _menu_previous_mouse_mode := DisplayServer.MOUSE_MODE_CAPTURED
 var _fx_layer: CanvasLayer
 var _hit_flash_rect: ColorRect
 var _fade_rect: ColorRect
-var _mode_badge_panel: PanelContainer
-var _mode_badge_style: StyleBoxFlat
-var _mode_badge_label: Label
-var _mode_badge_pulse: float = 0.0
-
 var _pause_layer: CanvasLayer
 var _pause_root: Control
 var _pause_header: Label
+var _resume_button: Button
+var _leave_room_button: Button
+var _solo_settings: VBoxContainer
 var _sens_label: Label
 var _sens_slider: HSlider
 var _vol_label: Label
@@ -81,6 +83,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_apply_master_volume()
 	_build_overlays()
+	get_tree().scene_changed.connect(_style_world_labels)
 	_refresh_sculpt_mode_ui()
 
 
@@ -90,33 +93,36 @@ func _process(delta: float) -> void:
 		_hit_flash_rect.color = Color(0.92, 0.14, 0.10, _hit_flash_alpha * 0.45)
 		_hit_flash_rect.visible = _hit_flash_alpha > 0.005
 
-	if _mode_badge_panel != null:
-		var cur: Node = get_tree().current_scene
-		var show_badge: bool = cur != null and cur.scene_file_path != TITLE_SCENE
-		if _mode_badge_panel.visible != show_badge:
-			_mode_badge_panel.visible = show_badge
-
-	if _mode_badge_pulse > 0.0 and _mode_badge_style != null:
-		_mode_badge_pulse = maxf(_mode_badge_pulse - delta, 0.0)
-		var pulse_t: float = clampf(_mode_badge_pulse / 1.6, 0.0, 1.0)
-		var base_bg: Color = Color(0.03, 0.055, 0.075, 0.86)
-		var accent: Color = _get_sculpt_mode_accent(sculpt_mode)
-		_mode_badge_style.bg_color = base_bg.lerp(Color(accent.r * 0.28, accent.g * 0.28, accent.b * 0.28, 0.96), pulse_t * 0.65)
-		_mode_badge_style.border_color = accent.lerp(Color(1.0, 1.0, 1.0, 1.0), pulse_t * 0.35)
-
 
 func _input(event: InputEvent) -> void:
 	if _is_transitioning:
 		return
-	if event.is_action_pressed("ui_cancel"):
+	var was_controller := using_controller
+	if event is InputEventJoypadButton and event.pressed:
+		using_controller = true
+	elif event is InputEventJoypadMotion and absf(event.axis_value) > 0.27:
+		using_controller = true
+	elif (event is InputEventKey and event.pressed) or (event is InputEventMouseButton and event.pressed):
+		using_controller = false
+	elif event is InputEventMouseMotion and event.relative.length_squared() > 4.0:
+		using_controller = false
+	if was_controller != using_controller:
+		input_method_changed.emit(using_controller)
+
+	var cancel := event.is_action_pressed("ui_cancel")
+	if cancel or event.is_action_pressed("pause_menu"):
 		if active_modal_close_callback.is_valid():
-			get_viewport().set_input_as_handled()
-			active_modal_close_callback.call()
+			if cancel:
+				get_viewport().set_input_as_handled()
+				active_modal_close_callback.call()
 			return
 		var cur: Node = get_tree().current_scene
 		if cur != null and cur.scene_file_path == TITLE_SCENE:
 			return
 		get_viewport().set_input_as_handled()
+		if cancel and not is_paused and cur != null and cur.has_method("handle_menu_back"):
+			if cur.handle_menu_back(event):
+				return
 		set_paused(not is_paused)
 		return
 
@@ -142,7 +148,11 @@ func set_paused(paused: bool) -> void:
 	if _pause_layer != null:
 		_pause_layer.visible = paused
 	if _pause_header != null:
-		_pause_header.text = "联机菜单  ·  COCOON" if live_session else "暂停  ·  COCOON"
+		_pause_header.text = "联机菜单" if live_session else "游戏暂停"
+		_leave_room_button.visible = live_session
+		_solo_settings.visible = not live_session
+		if paused:
+			_resume_button.grab_focus()
 	if live_session:
 		scene.set_local_menu_open(paused)
 	else:
@@ -195,10 +205,10 @@ func get_total_challenges() -> int:
 
 func set_sculpt_mode(mode: int) -> void:
 	var clamped: int = SculptMode.PREVIEW_SCULPT if mode == 0 else SculptMode.CLASSIC_BRUSH
-	if clamped == sculpt_mode and _mode_badge_label != null and not _mode_badge_label.text.is_empty():
+	if clamped == sculpt_mode:
+		_refresh_sculpt_mode_ui()
 		return
 	sculpt_mode = clamped
-	_mode_badge_pulse = 1.6
 	_refresh_sculpt_mode_ui()
 	sculpt_mode_changed.emit(sculpt_mode)
 
@@ -216,11 +226,9 @@ func get_sculpt_shape_info(shape_id: int = -1) -> Dictionary:
 
 func set_sculpt_shape(new_shape: int, notify: bool = true) -> void:
 	var wrapped: int = posmod(new_shape, SCULPT_SHAPES.size())
-	if wrapped == sculpt_shape and _mode_badge_label != null and not _mode_badge_label.text.is_empty():
+	if wrapped == sculpt_shape:
 		return
 	sculpt_shape = wrapped
-	_mode_badge_pulse = 0.8
-	_refresh_sculpt_mode_ui()
 	if notify:
 		sculpt_shape_changed.emit(sculpt_shape)
 
@@ -254,39 +262,9 @@ func _get_sculpt_mode_accent(mode: int) -> Color:
 
 
 func _refresh_sculpt_mode_ui() -> void:
-	var accent: Color = _get_sculpt_mode_accent(sculpt_mode)
-	if _mode_badge_label != null:
-		_mode_badge_label.text = get_sculpt_mode_label(sculpt_mode)
-		_mode_badge_label.add_theme_color_override("font_color", accent)
-	if _mode_badge_style != null:
-		_mode_badge_style.border_color = accent
-		if _mode_badge_pulse <= 0.0:
-			_mode_badge_style.bg_color = Color(0.03, 0.055, 0.075, 0.86)
-
 	for i: int in range(_sculpt_mode_buttons.size()):
-		var btn: Button = _sculpt_mode_buttons[i]
-		if btn == null:
-			continue
-		var is_active: bool = (i == sculpt_mode)
-		var btn_accent: Color = _get_sculpt_mode_accent(i)
-		var normal: StyleBoxFlat = StyleBoxFlat.new()
-		normal.bg_color = Color(btn_accent.r * 0.24, btn_accent.g * 0.24, btn_accent.b * 0.24, 0.96) if is_active else Color(0.06, 0.11, 0.15, 0.9)
-		normal.border_width_top = 2 if is_active else 1
-		normal.border_width_bottom = 2 if is_active else 1
-		normal.border_width_left = 2 if is_active else 1
-		normal.border_width_right = 2 if is_active else 1
-		normal.border_color = btn_accent if is_active else Color(0.24, 0.45, 0.52, 0.65)
-		normal.corner_radius_top_left = 4
-		normal.corner_radius_top_right = 4
-		normal.corner_radius_bottom_left = 4
-		normal.corner_radius_bottom_right = 4
-		var hover: StyleBoxFlat = normal.duplicate()
-		hover.bg_color = Color(0.16, 0.42, 0.50, 0.98)
-		hover.border_color = Color(0.75, 0.98, 1.0, 1.0)
-		btn.add_theme_stylebox_override("normal", normal)
-		btn.add_theme_stylebox_override("hover", hover)
-		btn.add_theme_stylebox_override("pressed", hover)
-		btn.add_theme_color_override("font_color", btn_accent if is_active else Color(0.84, 0.92, 0.95))
+		var choice := _sculpt_mode_buttons[i]
+		choice.set_pressed_no_signal(i == sculpt_mode)
 
 
 func flash_hit() -> void:
@@ -348,41 +326,6 @@ func _build_overlays() -> void:
 	_fade_rect.visible = false
 	_fx_layer.add_child(_fade_rect)
 
-	var badge_center: CenterContainer = CenterContainer.new()
-	badge_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	badge_center.set_anchor_and_offset(SIDE_LEFT, 0.0, 0.0)
-	badge_center.set_anchor_and_offset(SIDE_RIGHT, 1.0, 0.0)
-	badge_center.set_anchor_and_offset(SIDE_TOP, 0.0, 14.0)
-	badge_center.set_anchor_and_offset(SIDE_BOTTOM, 0.0, 52.0)
-	_fx_layer.add_child(badge_center)
-
-	_mode_badge_panel = PanelContainer.new()
-	_mode_badge_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mode_badge_style = StyleBoxFlat.new()
-	_mode_badge_style.bg_color = Color(0.03, 0.055, 0.075, 0.86)
-	_mode_badge_style.border_width_top = 2
-	_mode_badge_style.border_width_bottom = 1
-	_mode_badge_style.border_width_left = 1
-	_mode_badge_style.border_width_right = 1
-	_mode_badge_style.border_color = Color(0.28, 0.94, 1.0, 0.96)
-	_mode_badge_style.corner_radius_top_left = 6
-	_mode_badge_style.corner_radius_top_right = 6
-	_mode_badge_style.corner_radius_bottom_left = 6
-	_mode_badge_style.corner_radius_bottom_right = 6
-	_mode_badge_style.content_margin_left = 14.0
-	_mode_badge_style.content_margin_right = 14.0
-	_mode_badge_style.content_margin_top = 5.0
-	_mode_badge_style.content_margin_bottom = 5.0
-	_mode_badge_panel.add_theme_stylebox_override("panel", _mode_badge_style)
-	badge_center.add_child(_mode_badge_panel)
-
-	_mode_badge_label = Label.new()
-	_mode_badge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_mode_badge_label.add_theme_font_size_override("font_size", 14)
-	_mode_badge_label.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.06))
-	_mode_badge_label.add_theme_constant_override("outline_size", 5)
-	_mode_badge_panel.add_child(_mode_badge_label)
-
 	# Esc Pause Menu
 	_pause_layer = CanvasLayer.new()
 	_pause_layer.name = "PauseOverlay"
@@ -393,49 +336,39 @@ func _build_overlays() -> void:
 
 	var dim: ColorRect = ColorRect.new()
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dim.color = Color(0.02, 0.035, 0.05, 0.72)
+	dim.color = UI.SCRIM
 	_pause_layer.add_child(dim)
 
-	_pause_root = Control.new()
-	_pause_root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause_layer.add_child(_pause_root)
-
-	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_root = UI.root(_pause_layer)
+	var center := CenterContainer.new()
 	_pause_root.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460.0, 0.0)
-	var style: StyleBoxFlat = StyleBoxFlat.new()
-	style.bg_color = Color(0.03, 0.052, 0.068, 0.96)
-	style.border_width_top = 2
-	style.border_width_bottom = 1
-	style.border_width_left = 1
-	style.border_width_right = 1
-	style.border_color = Color(0.33, 0.74, 0.78, 0.9)
-	style.content_margin_left = 24.0
-	style.content_margin_right = 24.0
-	style.content_margin_top = 20.0
-	style.content_margin_bottom = 20.0
-	panel.add_theme_stylebox_override("panel", style)
+	var panel := UI.panel(UI.TEAL, 22.0)
+	panel.custom_minimum_size.x = 650.0
 	center.add_child(panel)
-
-	var vbox: VBoxContainer = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
 	panel.add_child(vbox)
 
-	_pause_header = Label.new()
-	_pause_header.text = "暂停  ·  COCOON"
-	_pause_header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pause_header.add_theme_font_size_override("font_size", 24)
-	_pause_header.add_theme_color_override("font_color", Color(0.76, 0.97, 1.0))
+	_pause_header = UI.label("游戏暂停", 32)
 	vbox.add_child(_pause_header)
 
-	var resume_btn: Button = _make_button("继续游戏", true)
-	resume_btn.pressed.connect(func(): set_paused(false))
-	vbox.add_child(resume_btn)
+	_resume_button = _make_button("继续游戏", true)
+	_resume_button.pressed.connect(func(): set_paused(false))
+	vbox.add_child(_resume_button)
+
+	_leave_room_button = _make_button("离开联机房间", false)
+	_leave_room_button.pressed.connect(func() -> void:
+		var scene := get_tree().current_scene
+		set_paused(false)
+		if scene != null and scene.has_method("leave_room"):
+			scene.leave_room()
+	)
+	vbox.add_child(_leave_room_button)
 
 	# Sensitivity slider row
+	vbox.add_child(UI.label("操作与音量", 15, UI.TEAL))
 	var sens_row: HBoxContainer = HBoxContainer.new()
 	sens_row.add_theme_constant_override("separation", 10)
 	vbox.add_child(sens_row)
@@ -447,6 +380,7 @@ func _build_overlays() -> void:
 	sens_row.add_child(sens_title)
 
 	_sens_slider = HSlider.new()
+	_sens_slider.focus_mode = Control.FOCUS_ALL
 	_sens_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sens_slider.min_value = 0.35
 	_sens_slider.max_value = 2.30
@@ -461,6 +395,34 @@ func _build_overlays() -> void:
 	_sens_label.text = "%.2fx" % mouse_sensitivity_scale
 	sens_row.add_child(_sens_label)
 
+	var controller_row := HBoxContainer.new()
+	controller_row.add_theme_constant_override("separation", 10)
+	vbox.add_child(controller_row)
+
+	var controller_title := Label.new()
+	controller_title.text = "右摇杆速度"
+	controller_title.custom_minimum_size.x = 105.0
+	controller_row.add_child(controller_title)
+
+	var controller_slider := HSlider.new()
+	controller_slider.focus_mode = Control.FOCUS_ALL
+	controller_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	controller_slider.min_value = 0.35
+	controller_slider.max_value = 2.3
+	controller_slider.step = 0.05
+	controller_slider.value = controller_sensitivity
+	controller_row.add_child(controller_slider)
+
+	var controller_value := Label.new()
+	controller_value.custom_minimum_size.x = 56.0
+	controller_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	controller_value.text = "%.2fx" % controller_sensitivity
+	controller_row.add_child(controller_value)
+	controller_slider.value_changed.connect(func(value: float) -> void:
+		controller_sensitivity = value
+		controller_value.text = "%.2fx" % value
+	)
+
 	# Volume slider row
 	var vol_row: HBoxContainer = HBoxContainer.new()
 	vol_row.add_theme_constant_override("separation", 10)
@@ -473,6 +435,7 @@ func _build_overlays() -> void:
 	vol_row.add_child(vol_title)
 
 	_vol_slider = HSlider.new()
+	_vol_slider.focus_mode = Control.FOCUS_ALL
 	_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_vol_slider.min_value = 0.0
 	_vol_slider.max_value = 1.0
@@ -487,20 +450,25 @@ func _build_overlays() -> void:
 	_vol_label.text = "%d%%" % int(round(master_volume * 100.0))
 	vol_row.add_child(_vol_label)
 
+	_solo_settings = VBoxContainer.new()
+	_solo_settings.add_theme_constant_override("separation", 10)
+	vbox.add_child(_solo_settings)
+
 	var mode_header: Label = Label.new()
-	mode_header.text = "塑形模式（游戏内按 V 切换）"
+	mode_header.text = "塑形模式"
 	mode_header.add_theme_font_size_override("font_size", 14)
 	mode_header.add_theme_color_override("font_color", Color(0.65, 0.85, 0.9))
-	vbox.add_child(mode_header)
+	_solo_settings.add_child(mode_header)
 
 	var mode_row: HBoxContainer = HBoxContainer.new()
 	mode_row.add_theme_constant_override("separation", 8)
-	vbox.add_child(mode_row)
+	_solo_settings.add_child(mode_row)
 
 	_sculpt_mode_buttons.clear()
-	var mode_titles: Array[String] = ["预览塑形（推荐）", "经典原版笔刷"]
+	var mode_titles: Array[String] = ["预览塑形", "经典笔刷"]
 	for i: int in range(mode_titles.size()):
 		var m_btn: Button = _make_button(mode_titles[i], false)
+		m_btn.toggle_mode = true
 		m_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var mode_val: int = i
 		m_btn.pressed.connect(func(): set_sculpt_mode(mode_val))
@@ -508,20 +476,21 @@ func _build_overlays() -> void:
 		_sculpt_mode_buttons.append(m_btn)
 
 	var jump_header: Label = Label.new()
-	jump_header.text = "快捷跳转关卡"
+	jump_header.text = "关卡导航"
 	jump_header.add_theme_font_size_override("font_size", 14)
 	jump_header.add_theme_color_override("font_color", Color(0.65, 0.85, 0.9))
-	vbox.add_child(jump_header)
+	_solo_settings.add_child(jump_header)
 
 	var grid: GridContainer = GridContainer.new()
-	grid.columns = 2
+	grid.columns = 3
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 6)
-	vbox.add_child(grid)
+	_solo_settings.add_child(grid)
 
 	for item: Dictionary in QUICK_JUMP_ITEMS:
 		var btn: Button = _make_button(item["label"], false)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.add_theme_font_size_override("font_size", 14)
 		var target: String = item["path"]
 		btn.pressed.connect(func(): transition_to_scene(target, false))
 		grid.add_child(btn)
@@ -542,21 +511,12 @@ func _build_overlays() -> void:
 
 
 func _make_button(label_text: String, accent: bool) -> Button:
-	var btn: Button = Button.new()
-	btn.text = label_text
-	btn.custom_minimum_size = Vector2(0.0, 36.0)
-	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	normal.bg_color = Color(0.11, 0.28, 0.34, 0.92) if accent else Color(0.06, 0.11, 0.15, 0.9)
-	normal.border_width_top = 1
-	normal.border_width_bottom = 1
-	normal.border_width_left = 1
-	normal.border_width_right = 1
-	normal.border_color = Color(0.35, 0.85, 0.92, 0.85) if accent else Color(0.24, 0.45, 0.52, 0.65)
-	var hover: StyleBoxFlat = normal.duplicate()
-	hover.bg_color = Color(0.16, 0.42, 0.50, 0.98)
-	hover.border_color = Color(0.55, 0.96, 1.0, 1.0)
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", hover)
-	btn.add_theme_font_size_override("font_size", 15)
-	return btn
+	return UI.button(label_text, accent)
+
+
+func _style_world_labels() -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	for node: Node in scene.find_children("*", "Label3D", true, false):
+		UI.world_text(node as Label3D)

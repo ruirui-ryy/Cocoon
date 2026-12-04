@@ -1,6 +1,7 @@
 class_name LevelPortal
 extends Area3D
 
+const UI = preload("res://scripts/CocoonUI.gd")
 const GOLD_ACCENT: Color = Color(1.0, 0.84, 0.28)
 
 @export_file("*.tscn") var target_scene: String = ""
@@ -123,17 +124,22 @@ func _build_visuals_and_trigger() -> void:
 		_crown_mesh.rotation_degrees = Vector3(45.0, 0.0, 45.0)
 		add_child(_crown_mesh)
 
-	var label: Label3D = Label3D.new()
-	label.position = Vector3(0.0, 4.65 if is_completed else 4.35, 0.0)
-	label.pixel_size = 0.014
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.modulate = Color(1.0, 0.94, 0.72) if is_completed else Color(0.92, 0.99, 1.0)
-	label.outline_modulate = Color(0.03, 0.06, 0.08)
-	label.outline_size = 14
-	label.font_size = 44
-	var title_text: String = "%s  ✓" % portal_title if is_completed else portal_title
-	label.text = title_text if portal_subtitle.is_empty() else "%s\n%s" % [title_text, portal_subtitle]
-	add_child(label)
+	var status := "已完成" if is_completed else portal_subtitle
+	_add_sign(portal_title, 4.62 if not status.is_empty() else 4.24, 43, UI.TEXT)
+	if not status.is_empty():
+		_add_sign(status, 4.15 if not is_completed else 5.18, 26, UI.AMBER if is_completed else UI.MUTED)
+
+
+func _add_sign(value: String, height: float, font_size: int, tint: Color) -> void:
+	var sign := Label3D.new()
+	sign.position.y = height
+	sign.pixel_size = 0.012
+	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign.text = value
+	sign.font_size = font_size
+	sign.modulate = tint
+	UI.world_text(sign)
+	add_child(sign)
 
 
 func _on_body_entered(body: Node3D) -> void:

@@ -36,7 +36,7 @@ const CONTROLS: Array[String] = [
 	LOOK_CONTROLS + BRUSH_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS,
 	LOOK_CONTROLS + LIFT_CONTROLS,
-	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS + "\n按住/轻按 Q  磁切截断砂构体   ·   残体按 E 抓举 / 左键发射 / 右键还砂",
+	LOOK_CONTROLS + BRUSH_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
 	LOOK_CONTROLS + MOVE_CONTROLS + BRUSH_CONTROLS + LIFT_CONTROLS,
@@ -98,9 +98,9 @@ func _ready() -> void:
 			var total: int = gs.get_total_challenges()
 			if done >= total:
 				title_text = "自由探索   ·   全部挑战完成 ✓"
-			elif done > 0:
-				title_text = "自由探索   ·   挑战 %d/%d" % [done, total]
-		hud.set_help("走进传送门选择挑战     ·     R 重置沙地     ·     Esc 暂停")
+			else:
+				title_text = "自由探索 · %d / %d" % [done, total]
+		hud.set_help("R 重置沙地  ·  Esc 暂停")
 	hud.set_lesson(lesson + 1, TITLES.size(), title_text, player.brush_enabled)
 	hud.set_controls(CONTROLS[lesson])
 	_on_speed_changed(0.0, false)
@@ -250,8 +250,14 @@ func _show_step() -> void:
 			else:
 				hud.set_controls(CONTROLS[lesson] + "\nEnter  进入自由探索")
 				hud.set_objective("砂墙已成形。试试按住 E 向下压扁摊宽。\n" + WALL_HINT)
-		Lesson.EXPLORE, Lesson.ARROWS, Lesson.HALFPIPE, Lesson.SPHERE:
-			hud.set_objective("")
+		Lesson.EXPLORE:
+			hud.set_objective("走进任意传送门开始挑战。")
+		Lesson.ARROWS:
+			hud.set_objective("用磁墙挡住飞箭，穿过长廊。")
+		Lesson.HALFPIPE:
+			hud.set_objective("沿弧坡滑铲加速，从前方坡沿起跳，落在对面的平台。")
+		Lesson.SPHERE:
+			hud.set_objective("改变铁球下方的砂地，把铁球引向压板，再穿过出口。")
 
 
 func _advance() -> void:

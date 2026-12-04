@@ -1,6 +1,8 @@
 class_name ArenaVFX
 extends RefCounted
 
+const UI = preload("res://scripts/CocoonUI.gd")
+
 
 enum DamageType { PHYSICAL = 0, ELECTRIC = 1, EXPLOSIVE = 2 }
 
@@ -140,11 +142,11 @@ static func _spawn_spark_burst(parent: Node, pos: Vector3, color: Color, amount:
 static func get_damage_color(dmg_type: int) -> Color:
 	match dmg_type:
 		DamageType.ELECTRIC:
-			return Color(0.24, 0.94, 1.0)
+			return UI.TEAL
 		DamageType.EXPLOSIVE:
-			return Color(1.0, 0.34, 0.12)
+			return UI.DANGER
 		_:
-			return Color(1.0, 0.94, 0.72)
+			return UI.AMBER
 
 
 static func spawn_damage_number(parent: Node, pos: Vector3, amount: float, dmg_type: int = DamageType.PHYSICAL, big_hit: bool = false) -> Label3D:
@@ -156,12 +158,10 @@ static func spawn_damage_number(parent: Node, pos: Vector3, amount: float, dmg_t
 	lbl.no_depth_test = true
 	lbl.text = "%d" % maxi(int(round(amount)), 1)
 	lbl.font_size = 64
-	lbl.outline_size = 18
-	lbl.outline_modulate = Color(0.03, 0.04, 0.06, 0.96)
 	var is_big: bool = big_hit or amount >= 95.0
 	lbl.pixel_size = 0.0195 if is_big else 0.0155
 	lbl.modulate = get_damage_color(dmg_type)
-	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	UI.world_text(lbl)
 
 	var jitter: Vector3 = Vector3(randf_range(-0.35, 0.35), 0.0, randf_range(-0.35, 0.35))
 	parent.add_child(lbl)
@@ -185,9 +185,8 @@ static func spawn_floating_label(parent: Node, pos: Vector3, text: String, color
 	lbl.no_depth_test = true
 	lbl.text = text
 	lbl.modulate = color
-	lbl.outline_size = 12
 	lbl.pixel_size = 0.0085 * scale_mult
-	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	UI.world_text(lbl)
 	parent.add_child(lbl)
 	lbl.global_position = pos
 

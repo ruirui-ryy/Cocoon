@@ -1,20 +1,25 @@
 extends Node3D
 
+const UI = preload("res://scripts/CocoonUI.gd")
 const TUTORIAL_START: String = "res://scenes/tutorial/01_Movement.tscn"
 const EXPLORE_SCENE: String = "res://scenes/tutorial/05_Explore.tscn"
 const DUO_ARENA: String = "res://scenes/tutorial/11_ArenaDuo.tscn"
 
 var _orbit_angle: float = 0.45
+var _controller_menu: bool = false
 
 @onready var sand: SandTerrain = $SandTerrain
 @onready var orbit_cam: Camera3D = $OrbitCamera
 @onready var start_btn: Button = $TitleUI/Root/MenuPanel/VBox/StartButton
 @onready var explore_btn: Button = $TitleUI/Root/MenuPanel/VBox/ExploreButton
+@onready var footer_hint: Label = $TitleUI/Root/FooterHint
 @onready var quit_btn: Button = $TitleUI/Root/MenuPanel/VBox/QuitButton
 
 
 func _ready() -> void:
 	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_VISIBLE)
+	$TitleUI/Root.theme = UI.theme()
+	UI.emphasize(start_btn)
 	_sculpt_showcase_terrain()
 
 	start_btn.pressed.connect(func(): _go_to(TUTORIAL_START))
@@ -22,14 +27,22 @@ func _ready() -> void:
 	$TitleUI/Root/MenuPanel/VBox/DuoButton.pressed.connect(func(): _go_to(DUO_ARENA))
 	quit_btn.pressed.connect(func(): get_tree().quit())
 	start_btn.grab_focus()
+	_update_menu_hint()
 
 
 func _process(delta: float) -> void:
+	if _controller_menu != GameState.using_controller:
+		_update_menu_hint()
 	_orbit_angle += 0.13 * delta
 	if orbit_cam != null:
 		var r: float = 16.5
 		orbit_cam.global_position = Vector3(cos(_orbit_angle) * r, 7.2 + sin(_orbit_angle * 0.6) * 0.8, sin(_orbit_angle) * r)
 		orbit_cam.look_at(Vector3(0.0, 1.6, 0.0), Vector3.UP)
+
+
+func _update_menu_hint() -> void:
+	_controller_menu = GameState.using_controller
+	footer_hint.text = "方向键 / 左摇杆 选择   ·   A 确认" if _controller_menu else "鼠标 / 方向键 选择   ·   Enter 确认"
 
 
 func _sculpt_showcase_terrain() -> void:
