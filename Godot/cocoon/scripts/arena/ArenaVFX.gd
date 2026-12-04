@@ -10,6 +10,7 @@ enum DamageType { PHYSICAL = 0, ELECTRIC = 1, EXPLOSIVE = 2 }
 static func spawn_lightning_arc(parent: Node, from_pos: Vector3, to_pos: Vector3, color: Color = Color(0.32, 0.94, 1.0), duration: float = 0.28) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
+	_replicate_effect(parent, 1, from_pos, to_pos, 0.0, color, duration)
 	var tree: SceneTree = parent.get_tree()
 	if tree == null:
 		return
@@ -58,15 +59,15 @@ static func spawn_lightning_arc(parent: Node, from_pos: Vector3, to_pos: Vector3
 	mesh.surface_end()
 
 	_spawn_spark_burst(parent, to_pos, color, 16, 5.5, 0.35)
-	tree.create_timer(duration).timeout.connect(func() -> void:
-		if is_instance_valid(mi):
-			mi.queue_free()
-	)
+	var cleanup := mi.create_tween()
+	cleanup.tween_interval(duration)
+	cleanup.tween_callback(mi.queue_free)
 
 
 static func spawn_shockwave_ring(parent: Node, pos: Vector3, max_radius: float, color: Color, duration: float = 0.36) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
+	_replicate_effect(parent, 0, pos, Vector3.ZERO, max_radius, color, duration)
 	var tree: SceneTree = parent.get_tree()
 	if tree == null:
 		return
@@ -133,10 +134,10 @@ static func _spawn_spark_burst(parent: Node, pos: Vector3, color: Color, amount:
 
 	parent.add_child(p)
 	p.global_position = pos
-	tree.create_timer(lifetime + 0.2).timeout.connect(func() -> void:
-		if is_instance_valid(p):
-			p.queue_free()
-	)
+	var cleanup := p.create_tween()
+	cleanup.tween_interval(lifetime + 0.2)
+	cleanup.tween_callback(p.queue_free)
+
 
 
 static func get_damage_color(dmg_type: int) -> Color:
@@ -152,6 +153,10 @@ static func get_damage_color(dmg_type: int) -> Color:
 static func spawn_damage_number(parent: Node, pos: Vector3, amount: float, dmg_type: int = DamageType.PHYSICAL, big_hit: bool = false) -> Label3D:
 	if parent == null or not is_instance_valid(parent):
 		return null
+
+	var scene := parent.get_tree().current_scene if parent.is_inside_tree() else null
+	if scene != null and scene.has_method("replicate_damage_number"):
+		scene.replicate_damage_number(pos, amount, dmg_type, big_hit)
 
 	var lbl: Label3D = Label3D.new()
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -195,3 +200,9 @@ static func spawn_floating_label(parent: Node, pos: Vector3, text: String, color
 	tw.tween_property(lbl, "global_position:y", pos.y + 1.35, 0.95).set_ease(Tween.EASE_OUT)
 	tw.tween_property(lbl, "modulate:a", 0.0, 0.95).set_delay(0.25)
 	tw.chain().tween_callback(lbl.queue_free)
+
+
+static func _replicate_effect(parent: Node, kind: int, start: Vector3, target: Vector3, radius: float, color: Color, duration: float) -> void:
+	var scene := parent.get_tree().current_scene if parent.is_inside_tree() else null
+	if scene != null and scene.has_method("replicate_combat_effect"):
+		scene.replicate_combat_effect(kind, start, target, radius, color, duration)

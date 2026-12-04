@@ -53,6 +53,11 @@ var _crystal_pitch_timer: float = 0.0
 
 
 func _ready() -> void:
+	_initialize_arena()
+	start_wave(1)
+
+
+func _initialize_arena() -> void:
 	sand.use_primary_power_source = false
 	sand.power_network_enabled = true
 	sand.set_height_profile(_initial_arena_height)
@@ -89,7 +94,6 @@ func _ready() -> void:
 	_apply_upgrades()
 	select_slot(1)
 	_refresh_all_hud()
-	start_wave(1)
 
 
 func _exit_tree() -> void:
@@ -178,12 +182,7 @@ func _physics_process(delta: float) -> void:
 			_pylon_preview.visible = false
 		return
 
-	if _pylon_preview != null:
-		if selected_slot == 2 and not _shop_open and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
-			_pylon_preview.visible = true
-			_pylon_preview.global_position = _compute_pylon_deploy_pos()
-		else:
-			_pylon_preview.visible = false
+	_update_pylon_preview(DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED)
 
 	if not _spawn_queue.is_empty():
 		_spawn_cooldown -= delta
@@ -201,10 +200,18 @@ func _physics_process(delta: float) -> void:
 			_on_wave_cleared()
 
 
+func _update_pylon_preview(can_play: bool) -> void:
+	if _pylon_preview == null:
+		return
+	_pylon_preview.visible = can_play and selected_slot == 2 and not _shop_open
+	if _pylon_preview.visible:
+		_pylon_preview.global_position = _compute_pylon_deploy_pos()
+
+
 func _get_alive_enemy_count() -> int:
 	var count: int = 0
 	for child: Node in enemies_root.get_children():
-		if is_instance_valid(child) and not child.is_queued_for_deletion():
+		if child.is_in_group("arena_enemies") and not child.is_queued_for_deletion():
 			count += 1
 	return count
 
@@ -281,7 +288,7 @@ func _spawn_enemy_at_bay(enemy_type: String) -> void:
 		enemies_root.add_child(enemy)
 		enemy.global_position = spawn_pos
 		enemy.connect("died", _on_enemy_died)
-		enemy.connect("player_hit", _on_player_damaged)
+		enemy.connect("player_hit", _on_enemy_hit)
 
 
 func _on_enemy_died(_enemy: Node3D, world_pos: Vector3, kill_tag: String, crystal_val: int, sand_vol: float) -> void:
@@ -344,13 +351,17 @@ func _on_wave_cleared() -> void:
 			gs.active_modal_close_callback = Callable()
 		if sound != null:
 			sound.play_victory()
-		get_tree().paused = true
-		DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_VISIBLE)
-		hud.show_end_screen(true, wave, score, total_kills, total_crystals_earned)
+		_show_victory()
 		return
 
 	if sound != null:
 		sound.play_victory()
+
+
+func _show_victory() -> void:
+	get_tree().paused = true
+	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_VISIBLE)
+	hud.show_end_screen(true, wave, score, total_kills, total_crystals_earned)
 
 
 func _continue_endless() -> void:
@@ -359,6 +370,11 @@ func _continue_endless() -> void:
 	get_tree().paused = false
 	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_CAPTURED)
 	start_wave(wave + 1)
+
+
+func _on_enemy_hit(actor: Player, damage: float, knockback: Vector3) -> void:
+	if actor == player:
+		_on_player_damaged(damage, knockback)
 
 
 func _on_player_damaged(dmg: float, knockback: Vector3) -> void:
@@ -386,19 +402,21 @@ func _trigger_defeat() -> void:
 	hud.show_end_screen(false, wave, score, total_kills, total_crystals_earned)
 
 
-func _compute_pylon_deploy_pos() -> Vector3:
-	if player == null:
+func _compute_pylon_deploy_pos(actor: Player = null) -> Vector3:
+	if actor == null:
+		actor = player
+	if actor == null:
 		return Vector3.ZERO
-	var aim: Dictionary = player.get_aim_ray(15.0)
+	var aim: Dictionary = actor.get_aim_ray(15.0)
 	var deploy_pos: Vector3
 	var hit: Dictionary = aim.get("hit", {})
 	if not hit.is_empty():
-		deploy_pos = hit.get("position", player.global_position)
+		deploy_pos = hit.get("position", actor.global_position)
 	else:
-		var fwd: Vector3 = aim.get("forward", -player.transform.basis.z)
+		var fwd: Vector3 = aim.get("forward", -actor.transform.basis.z)
 		var flat_f: Vector3 = Vector3(fwd.x, 0.0, fwd.z)
 		var dir: Vector3 = flat_f.normalized() if flat_f.length_squared() > 0.001 else Vector3.FORWARD
-		deploy_pos = player.global_position + dir * 4.2
+		deploy_pos = actor.global_position + dir * 4.2
 	deploy_pos.x = clampf(deploy_pos.x, -21.5, 21.5)
 	deploy_pos.z = clampf(deploy_pos.z, -21.5, 21.5)
 	deploy_pos.y = sand.get_height_at_world_pos(deploy_pos)
@@ -406,107 +424,79 @@ func _compute_pylon_deploy_pos() -> Vector3:
 
 
 func select_slot(slot: int) -> bool:
-	if _game_over or player == null:
+	if _game_over or player == null or not _equip_slot(player, slot):
 		return false
-	if slot == 1:
-		selected_slot = 1
-		player.set_custom_held_item(false)
-		if _pylon_preview != null:
-			_pylon_preview.visible = false
-		hud.set_selected_slot(1)
-		return true
-
-	var key_map: Dictionary = {2: "pylon", 3: "bomb", 4: "canister", 5: "shield"}
-	var label_map: Dictionary = {2: "便携电塔", 3: "磁暴炸弹", 4: "磁砂罐", 5: "护盾修复"}
-	var prompt_map: Dictionary = {
-		2: "[左键] 放置便携电塔 (4次充能后报废) · [右键 / 1] 切回磁力枪",
-		3: "[左键] 投掷磁暴炸弹 · [右键 / 1] 切回磁力枪",
-		4: "[左键] 投掷磁砂补给罐 · [右键 / 1] 切回磁力枪",
-		5: "[左键] 激活护盾修复 (+45) · [右键 / 1] 切回磁力枪",
-	}
-	if not key_map.has(slot):
-		return false
-
-	var key: String = key_map[slot]
-	if int(inventory.get(key, 0)) <= 0:
-		hud.show_banner("%s 已用完，可在军械库补充" % label_map[slot], Color(1.0, 0.45, 0.3), 1.6)
-		return false
-
 	selected_slot = slot
-	var prop: Node3D = ArenaModels.build_held_item_viewmodel(key)
-	player.set_custom_held_item(true, prop, prompt_map[slot])
-	player.set_primary_lockout(0.08)
 	hud.set_selected_slot(slot)
-	hud.flash_slot(slot - 1)
+	if slot != 1:
+		hud.flash_slot(slot - 1)
+	return true
+
+
+func _equip_slot(actor: Player, slot: int) -> bool:
+	if slot == 1:
+		actor.set_custom_held_item(false)
+		if actor == player and _pylon_preview != null:
+			_pylon_preview.hide()
+		return true
+	if slot < 2 or slot > 5:
+		return false
+	var key := EQUIPMENT_KEYS[slot - 2]
+	if int(inventory[key]) <= 0:
+		if actor == player:
+			hud.show_banner("此装备已用完，可在军械库补充", Color(1.0, 0.45, 0.3), 1.6)
+		return false
+	var actions := ["放置便携电塔", "投掷磁暴炸弹", "投掷磁砂补给罐", "激活护盾修复 (+45)"]
+	var prompt := "[左键] %s  ·  [右键] 切回磁力枪" % actions[slot - 2]
+	var prop := ArenaModels.build_held_item_viewmodel(key) if actor == player else null
+	actor.set_custom_held_item(true, prop, prompt)
+	actor.set_primary_lockout(0.08)
 	return true
 
 
 func use_selected_item() -> bool:
-	if _game_over or _shop_open or player == null or selected_slot <= 1:
+	if _game_over or _shop_open or player == null:
 		return false
+	var used := _use_slot(player, selected_slot)
+	if selected_slot > 1 and int(inventory[EQUIPMENT_KEYS[selected_slot - 2]]) <= 0:
+		select_slot(1)
+	return used
 
-	match selected_slot:
+
+func _use_slot(actor: Player, slot: int) -> bool:
+	if slot <= 1 or slot > 5:
+		return false
+	var key := EQUIPMENT_KEYS[slot - 2]
+	if int(inventory[key]) <= 0:
+		return false
+	match slot:
 		2:
-			if int(inventory["pylon"]) <= 0:
-				select_slot(1)
-				return false
-			var deploy_pos: Vector3 = _compute_pylon_deploy_pos()
-			inventory["pylon"] = int(inventory["pylon"]) - 1
-			_deploy_portable_pylon(deploy_pos)
-			player.play_held_item_use_anim()
-			hud.flash_slot(1)
-			hud.set_inventory(inventory, upgrades)
-			if int(inventory["pylon"]) <= 0:
-				select_slot(1)
-			return true
-
+			_deploy_portable_pylon(_compute_pylon_deploy_pos(actor))
 		3:
-			if int(inventory["bomb"]) <= 0:
-				select_slot(1)
-				return false
-			inventory["bomb"] = int(inventory["bomb"]) - 1
-			_throw_gadget(ArenaGadget.Type.MAG_BOMB, 19.0, 4.2)
-			player.play_held_item_use_anim()
-			hud.flash_slot(2)
-			hud.set_inventory(inventory, upgrades)
-			if int(inventory["bomb"]) <= 0:
-				select_slot(1)
-			return true
-
+			_throw_gadget(ArenaGadget.Type.MAG_BOMB, 19.0, 4.2, actor)
 		4:
-			if int(inventory["canister"]) <= 0:
-				select_slot(1)
-				return false
-			inventory["canister"] = int(inventory["canister"]) - 1
-			_throw_gadget(ArenaGadget.Type.SAND_CANISTER, 21.5, 2.5)
-			player.play_held_item_use_anim()
-			hud.flash_slot(3)
-			hud.set_inventory(inventory, upgrades)
-			if int(inventory["canister"]) <= 0:
-				select_slot(1)
-			return true
-
+			_throw_gadget(ArenaGadget.Type.SAND_CANISTER, 21.5, 2.5, actor)
 		5:
-			if int(inventory["shield"]) <= 0:
-				select_slot(1)
+			if not _repair_shield(actor):
 				return false
-			if hp >= max_hp - 0.1:
-				hud.show_banner("护盾已满无需修复", Color(0.75, 0.92, 1.0), 1.4)
-				return false
-			inventory["shield"] = int(inventory["shield"]) - 1
-			hp = minf(hp + 45.0, max_hp)
-			hud.set_hp(hp, max_hp)
-			player.play_held_item_use_anim()
-			hud.flash_slot(4)
-			hud.set_inventory(inventory, upgrades)
-			if sound != null:
-				sound.play_circuit(true)
-			hud.show_banner("护盾恢复 +45", Color(0.32, 0.95, 1.0), 1.5)
-			if int(inventory["shield"]) <= 0:
-				select_slot(1)
-			return true
+	inventory[key] = int(inventory[key]) - 1
+	actor.play_held_item_use_anim()
+	if actor == player:
+		hud.flash_slot(slot - 1)
+	hud.set_inventory(inventory, upgrades)
+	return true
 
-	return false
+
+func _repair_shield(_actor: Player) -> bool:
+	if hp >= max_hp - 0.1:
+		hud.show_banner("护盾已满无需修复", Color(0.75, 0.92, 1.0), 1.4)
+		return false
+	hp = minf(hp + 45.0, max_hp)
+	hud.set_hp(hp, max_hp)
+	if sound != null:
+		sound.play_circuit(true)
+	hud.show_banner("护盾恢复 +45", Color(0.32, 0.95, 1.0), 1.5)
+	return true
 
 
 func _deploy_portable_pylon(world_pos: Vector3) -> ArenaPylon:
@@ -529,12 +519,12 @@ func _deploy_portable_pylon(world_pos: Vector3) -> ArenaPylon:
 	return p
 
 
-func _throw_gadget(g_type: ArenaGadget.Type, fwd_speed: float, up_boost: float) -> ArenaGadget:
+func _throw_gadget(g_type: ArenaGadget.Type, fwd_speed: float, up_boost: float, actor: Player) -> ArenaGadget:
 	var g: ArenaGadget = ArenaGadget.new()
 	g.setup(g_type, sand, sound)
 	gadgets_root.add_child(g)
-	var origin: Vector3 = player.camera.global_position
-	var fwd: Vector3 = -player.camera.global_transform.basis.z
+	var origin: Vector3 = actor.camera.global_position
+	var fwd: Vector3 = -actor.camera.global_transform.basis.z
 	g.global_position = origin + fwd * 1.15
 	g.linear_velocity = fwd.normalized() * fwd_speed + Vector3(0.0, up_boost, 0.0)
 	if sound != null:
@@ -585,7 +575,7 @@ func try_buy_item(item_id: String) -> bool:
 			if lv < 3 and crystals >= costs[lv]:
 				crystals -= costs[lv]
 				upgrades["hp"] = lv + 1
-				hp = minf(hp + 30.0, 100.0 + float(lv + 1) * 30.0)
+				_raise_current_shields(30.0)
 				purchased = true
 		"upg_magnet":
 			var lv: int = int(upgrades["magnet"])
@@ -603,17 +593,25 @@ func try_buy_item(item_id: String) -> bool:
 	return purchased
 
 
+func _raise_current_shields(amount: float) -> void:
+	hp += amount
+
+
 func _apply_upgrades() -> void:
-	var throw_lv: int = int(upgrades["throw"])
-	var brush_lv: int = int(upgrades["brush"])
 	var hp_lv: int = int(upgrades["hp"])
 	max_hp = 100.0 + float(hp_lv) * 30.0
 	hp = minf(hp, max_hp)
 	if player != null:
-		player.throw_speed_multiplier = 1.0 + float(throw_lv) * 0.25
-		player.chunk_damage_multiplier = 1.0 + float(throw_lv) * 0.25
-		player.raise_speed_multiplier = 1.0 + float(brush_lv) * 0.28
-		player.max_brush_radius = 6.0 + float(brush_lv) * 1.0
+		_apply_weapon_upgrades(player)
+
+
+func _apply_weapon_upgrades(actor: Player) -> void:
+	var throw_lv: int = int(upgrades["throw"])
+	var brush_lv: int = int(upgrades["brush"])
+	actor.throw_speed_multiplier = 1.0 + float(throw_lv) * 0.25
+	actor.chunk_damage_multiplier = 1.0 + float(throw_lv) * 0.25
+	actor.raise_speed_multiplier = 1.0 + float(brush_lv) * 0.28
+	actor.max_brush_radius = 6.0 + float(brush_lv) * 1.0
 
 
 func _refresh_all_hud() -> void:
@@ -650,21 +648,26 @@ func restart_arena() -> void:
 	get_tree().paused = false
 	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_CAPTURED)
 
-	for child: Node in enemies_root.get_children():
-		child.queue_free()
-	for child: Node in crystals_root.get_children():
-		child.queue_free()
-	for child: Node in gadgets_root.get_children():
-		child.queue_free()
-	for p: ArenaPylon in _portable_pylons:
-		if is_instance_valid(p):
-			p.queue_free()
-	_portable_pylons.clear()
+	_reset_arena_world()
+	player.respawn()
+	_reset_round_stats()
+	start_wave(1)
 
+
+func _reset_arena_world() -> void:
+	for root: Node3D in [enemies_root, crystals_root, gadgets_root, pylons_root]:
+		for child: Node in root.get_children():
+			root.remove_child(child)
+			child.queue_free()
+	_portable_pylons.clear()
 	sand.reset_terrain()
 	sand.set_height_profile(_initial_arena_height)
 
-	player.respawn()
+
+func _reset_round_stats() -> void:
+	_spawn_queue.clear()
+	_waiting_next_wave = false
+	_intermission_timer = -1.0
 	wave = 0
 	score = 0
 	combo = 0
@@ -684,7 +687,6 @@ func restart_arena() -> void:
 	select_slot(1)
 	hud.clear_kill_feed()
 	_refresh_all_hud()
-	start_wave(1)
 
 
 func _on_speed_changed(speed: float, sliding: bool) -> void:

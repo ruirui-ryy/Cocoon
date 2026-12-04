@@ -2,7 +2,7 @@ class_name ArenaRoller
 extends RigidBody3D
 
 signal died(enemy: Node3D, world_pos: Vector3, kill_tag: String, crystal_value: int, sand_vol: float)
-signal player_hit(damage: float, knockback: Vector3)
+signal player_hit(target: Player, damage: float, knockback: Vector3)
 
 enum State {
 	ROLLING,
@@ -36,6 +36,10 @@ var _peak_recent_y: float = 0.0
 var _peak_decay_timer: float = 0.0
 var _overload_cooldown: float = 0.0
 var _dead: bool = false
+
+
+func set_target(target: Player) -> void:
+	_player = target
 
 
 func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: float = 1.0) -> void:
@@ -346,7 +350,7 @@ func _check_player_contact() -> void:
 	if dist <= sphere_radius + 0.72:
 		_hit_player_cooldown = 1.15
 		var away: Vector3 = Vector3(_player.global_position.x - global_position.x, 0.0, _player.global_position.z - global_position.z).normalized()
-		player_hit.emit(22.0, away * 10.5 + Vector3(0.0, 3.2, 0.0))
+		player_hit.emit(_player, 22.0, away * 10.5 + Vector3(0.0, 3.2, 0.0))
 
 
 func on_chunk_impact(_chunk: Node3D, impact_vel: Vector3, is_powered: bool, dmg_mult: float = 1.0) -> void:

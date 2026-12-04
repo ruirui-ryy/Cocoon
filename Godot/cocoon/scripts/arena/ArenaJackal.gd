@@ -2,7 +2,7 @@ class_name ArenaJackal
 extends CharacterBody3D
 
 signal died(enemy: Node3D, world_pos: Vector3, kill_tag: String, crystal_value: int, sand_vol: float)
-signal player_hit(damage: float, knockback: Vector3)
+signal player_hit(target: Player, damage: float, knockback: Vector3)
 
 enum State {
 	APPROACH,
@@ -55,6 +55,10 @@ var _elec_dot_accum: float = 0.0
 var _elec_dot_timer: float = 0.0
 var _dead: bool = false
 var _hp_scale: float = 1.0
+
+
+func set_target(target: Player) -> void:
+	_player = target
 
 
 func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: float = 1.0) -> void:
@@ -549,7 +553,7 @@ func _check_player_contact() -> void:
 		if away.length_squared() < 0.01:
 			away = _charge_dir
 		var dmg: float = 22.0 if current_state == State.CHARGE else 14.0
-		player_hit.emit(dmg, away * 9.0 + Vector3(0.0, 2.8, 0.0))
+		player_hit.emit(_player, dmg, away * 9.0 + Vector3(0.0, 2.8, 0.0))
 
 
 func on_chunk_impact(_chunk: Node3D, impact_vel: Vector3, is_powered: bool, dmg_mult: float = 1.0) -> void:

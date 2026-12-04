@@ -468,6 +468,29 @@ func _handle_sand_contact(delta: float) -> void:
 		velocity.z += surf_vel.z * 3.5 * delta
 
 
+func _tool_action_pressed(action: StringName) -> bool:
+	return Input.is_action_pressed(action)
+
+
+func _tool_action_just_pressed(action: StringName) -> bool:
+	return Input.is_action_just_pressed(action)
+
+
+func _tool_enabled() -> bool:
+	return GameState.using_controller or DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
+
+
+func cancel_tool_action() -> void:
+	_stop_vacuum_fx()
+	_end_magnetic_lift()
+	_release_held_chunk(false)
+	_cancel_vector_drag()
+	_clear_highlight()
+	_rmb_demag_stroke = false
+	_is_slicing = false
+	_slice_valid = false
+
+
 func _handle_interaction_and_sculpting(delta: float) -> void:
 	_vm_state = 2 if _vm_demag_timer > 0.0 else 0
 	if _sand_terrain == null:
@@ -481,7 +504,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_rmb_demag_stroke = false
 		_last_seen_sculpt_mode = cur_sculpt_mode
 
-	if not GameState.using_controller and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
+	if not _tool_enabled():
 		_stop_vacuum_fx()
 		_end_magnetic_lift()
 		_release_held_chunk(false)
@@ -511,9 +534,9 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		if _sound_manager != null:
 			_sound_manager.set_magnetize_loop(false)
 		_set_prompt(_custom_item_prompt)
-		if _primary_lockout <= 0.0 and Input.is_action_just_pressed("sculpt_raise"):
+		if _primary_lockout <= 0.0 and _tool_action_just_pressed("sculpt_raise"):
 			held_item_primary_pressed.emit()
-		elif Input.is_action_just_pressed("sculpt_demagnetize"):
+		elif _tool_action_just_pressed("sculpt_demagnetize"):
 			_secondary_lockout = 0.20
 			held_item_secondary_pressed.emit()
 		return
@@ -529,7 +552,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		if not is_instance_valid(_held_chunk):
 			_held_chunk = null
 			_set_prompt("")
-		elif Input.is_action_just_pressed("sculpt_raise"):
+		elif _tool_action_just_pressed("sculpt_raise"):
 			_release_held_chunk(true, forward)
 			if _sound_manager != null:
 				_sound_manager.set_magnetize_loop(false)
@@ -537,7 +560,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_sand_terrain.update_lift_visual(false, Vector3.ZERO, 0.0)
 			_set_prompt("")
 			return
-		elif Input.is_action_just_pressed("sculpt_demagnetize"):
+		elif _tool_action_just_pressed("sculpt_demagnetize"):
 			_secondary_lockout = 0.20
 			var dissolving: MagnetSandChunk = _held_chunk
 			_held_chunk = null
@@ -548,7 +571,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_sand_terrain.update_lift_visual(false, Vector3.ZERO, 0.0)
 			_set_prompt("")
 			return
-		elif Input.is_action_pressed("interact"):
+		elif _tool_action_pressed("interact"):
 			var target_pos: Vector3 = origin + forward * _hold_distance
 			if _sand_terrain.is_within_bounds(target_pos):
 				var floor_y: float = _sand_terrain.get_height_at_world_pos(target_pos)
@@ -582,7 +605,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 
 	# Priority 2: Q Slice Preview / Execute
 	if lift_enabled:
-		if Input.is_action_just_pressed("slice_sand"):
+		if _tool_action_just_pressed("slice_sand"):
 			_cancel_vector_drag()
 			_rmb_demag_stroke = false
 			_is_slicing = true
@@ -590,14 +613,14 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_slice_valid = false
 		if _is_slicing:
 			_stop_vacuum_fx()
-			if Input.is_action_just_pressed("sculpt_demagnetize"):
+			if _tool_action_just_pressed("sculpt_demagnetize"):
 				_secondary_lockout = 0.20
 				_slice_cancelled = true
 				_is_slicing = false
 				_slice_valid = false
 				_sand_terrain.update_slice_preview(false, Vector3.ZERO, 0.0, 1.0)
 				_set_prompt("")
-			elif Input.is_action_pressed("slice_sand"):
+			elif _tool_action_pressed("slice_sand"):
 				var q_query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + forward * ray_length)
 				q_query.exclude = [get_rid()]
 				q_query.collision_mask = 1
@@ -635,7 +658,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_stop_vacuum_fx()
 		_cancel_vector_drag()
 		_rmb_demag_stroke = false
-		if Input.is_action_pressed("interact"):
+		if _tool_action_pressed("interact"):
 			var d_pitch: float = _pitch - _lift_last_pitch
 			_lift_last_pitch = _pitch
 			var drag_dy: float = d_pitch * lift_drag_sensitivity
@@ -662,7 +685,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			if _sound_manager != null:
 				_sound_manager.set_magnetize_loop(false)
 
-	if _rmb_demag_stroke and not Input.is_action_pressed("sculpt_demagnetize"):
+	if _rmb_demag_stroke and not _tool_action_pressed("sculpt_demagnetize"):
 		_rmb_demag_stroke = false
 
 	# Priority 3: Active LMB Sculpt Preview or RMB Trench Drag
@@ -670,7 +693,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_stop_vacuum_fx()
 		var hold_action: StringName = &"sculpt_demagnetize" if _vec_drag_kind == VEC_DRAG_TRENCH else &"sculpt_raise"
 		var cancel_action: StringName = &"sculpt_raise" if _vec_drag_kind == VEC_DRAG_TRENCH else &"sculpt_demagnetize"
-		if Input.is_action_just_pressed(cancel_action):
+		if _tool_action_just_pressed(cancel_action):
 			if cancel_action == &"sculpt_demagnetize":
 				_secondary_lockout = 0.20
 			_cancel_vector_drag()
@@ -679,7 +702,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			if _sound_manager != null:
 				_sound_manager.set_magnetize_loop(false)
 			return
-		if Input.is_action_pressed(hold_action):
+		if _tool_action_pressed(hold_action):
 			if _vec_drag_kind == VEC_DRAG_TRENCH:
 				_step_trench_drag(origin, forward)
 			else:
@@ -717,7 +740,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
 			_sound_manager.set_magnetize_loop(false)
-		if Input.is_action_just_pressed("interact"):
+		if _tool_action_just_pressed("interact"):
 			block.pulverize(_sand_terrain)
 			_clear_highlight()
 			_set_prompt("")
@@ -731,9 +754,9 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
 			_sound_manager.set_magnetize_loop(false)
-		if Input.is_action_just_pressed("interact"):
+		if _tool_action_just_pressed("interact"):
 			_grab_chunk(chunk, hit_dist)
-		elif Input.is_action_just_pressed("sculpt_demagnetize"):
+		elif _tool_action_just_pressed("sculpt_demagnetize"):
 			_secondary_lockout = 0.20
 			_clear_highlight()
 			chunk.dissolve_to_sand()
@@ -748,7 +771,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
 			_sound_manager.set_magnetize_loop(false)
-		if Input.is_action_just_pressed("sculpt_demagnetize") or (_rmb_demag_stroke and Input.is_action_pressed("sculpt_demagnetize")):
+		if _tool_action_just_pressed("sculpt_demagnetize") or (_rmb_demag_stroke and _tool_action_pressed("sculpt_demagnetize")):
 			_secondary_lockout = 0.20
 			_rmb_demag_stroke = true
 			_clear_highlight()
@@ -759,7 +782,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 				_demag_sfx_cooldown = 0.14
 				_sound_manager.play_demagnetize()
 			return
-		elif cur_sculpt_mode == 0 and shape != 2 and brush_enabled and _primary_lockout <= 0.0 and Input.is_action_just_pressed("sculpt_raise"):
+		elif cur_sculpt_mode == 0 and shape != 2 and brush_enabled and _primary_lockout <= 0.0 and _tool_action_just_pressed("sculpt_raise"):
 			_clear_highlight()
 			var ground_a: Vector3 = hit_pos
 			ground_a.y = _sand_terrain.get_height_at_world_pos(hit_pos)
@@ -774,7 +797,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		var mound_h: float = _sand_terrain.get_height_at_world_pos(hit_pos)
 		if lift_enabled and mound_h > 0.12 and _sand_terrain.is_magnetized_at_world_pos(hit_pos):
 			_set_prompt("[按住 E 上下拖动] 磁力塑形 · [按 Q 磁切] · [按住右键] 吸砂/消磁")
-			if Input.is_action_just_pressed("interact"):
+			if _tool_action_just_pressed("interact"):
 				var res: Dictionary = _sand_terrain.begin_magnetic_lift(hit_pos)
 				if res.get("ok", false):
 					_stop_vacuum_fx()
@@ -794,8 +817,8 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 			return
 
-		var raising: bool = Input.is_action_pressed("sculpt_raise")
-		var demagnetizing: bool = Input.is_action_pressed("sculpt_demagnetize")
+		var raising: bool = _tool_action_pressed("sculpt_raise")
+		var demagnetizing: bool = _tool_action_pressed("sculpt_demagnetize")
 		var mode: int = 0
 		var indicator_radius: float = brush_radius
 
@@ -822,7 +845,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_stop_vacuum_fx()
 			if cur_sculpt_mode == 0:
 				indicator_radius = fine_brush_radius if shape == 2 else 1.2
-				if shape != 2 and _primary_lockout <= 0.0 and Input.is_action_just_pressed("sculpt_raise"):
+				if shape != 2 and _primary_lockout <= 0.0 and _tool_action_just_pressed("sculpt_raise"):
 					_begin_sculpt_drag(hit_pos, forward)
 					_step_sculpt_drag(origin, forward, delta)
 					return
@@ -1203,6 +1226,7 @@ func _get_sculpt_shape() -> int:
 
 
 func _cancel_vector_drag() -> void:
+	var was_dragging := _vec_drag_kind != VEC_DRAG_NONE
 	_vec_drag_kind = VEC_DRAG_NONE
 	_vec_points.clear()
 	_vec_ground_b = Vector3.ZERO
@@ -1211,7 +1235,7 @@ func _cancel_vector_drag() -> void:
 	_vec_last_is_pillar = false
 	_stroke_total_time = 0.0
 	_stroke_peak_height = 0.0
-	if _sand_terrain != null and is_instance_valid(_sand_terrain):
+	if was_dragging and _sand_terrain != null and is_instance_valid(_sand_terrain):
 		_sand_terrain.clear_vector_preview()
 		_sand_terrain.clear_sculpt_preview()
 

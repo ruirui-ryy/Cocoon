@@ -4,6 +4,7 @@ extends Node3D
 signal collected(value: int, world_pos: Vector3)
 
 var crystal_value: int = 12
+var crystal_tier: int = 0
 var _sand: SandTerrain
 var _player: Player
 var _sound: SoundManager
@@ -22,6 +23,7 @@ func setup(sand: SandTerrain, player: Player, sound: SoundManager, stage: Node, 
 	_sound = sound
 	_stage = stage
 	crystal_value = value
+	crystal_tier = tier
 	_vel = init_vel
 	_bob_phase = randf_range(0.0, TAU)
 	var visuals: Dictionary = ArenaModels.build_crystal(self, tier)
@@ -46,6 +48,8 @@ func _physics_process(delta: float) -> void:
 	if _stage != null and _stage.has_method("get_crystal_magnet_radius"):
 		magnet_r = float(_stage.call("get_crystal_magnet_radius"))
 
+	if _stage != null and _stage.has_method("get_crystal_target"):
+		_player = _stage.get_crystal_target(global_position)
 	if _player != null and is_instance_valid(_player):
 		var target: Vector3 = _player.global_position + Vector3(0.0, 0.9, 0.0)
 		var to_p: Vector3 = target - global_position

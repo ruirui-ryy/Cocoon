@@ -2,7 +2,7 @@ class_name ArenaDrone
 extends CharacterBody3D
 
 signal died(enemy: Node3D, world_pos: Vector3, kill_tag: String, crystal_value: int, sand_vol: float)
-signal player_hit(damage: float, knockback: Vector3)
+signal player_hit(target: Player, damage: float, knockback: Vector3)
 
 enum State { ORBIT, LOCK_ON, FIRE }
 
@@ -34,6 +34,10 @@ var _laser_instance: MeshInstance3D
 var _darts: Array[Dictionary] = []
 var _dart_mesh_res: BoxMesh
 var _dead: bool = false
+
+
+func set_target(target: Player) -> void:
+	_player = target
 
 
 func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: float = 1.0) -> void:
@@ -242,7 +246,7 @@ func _step_darts(delta: float) -> void:
 				if n != null and is_instance_valid(n):
 					n.queue_free()
 				_darts.remove_at(i)
-				player_hit.emit(12.0, Vector3(dir_v.x, 0.0, dir_v.z).normalized() * 5.0 + Vector3(0.0, 1.5, 0.0))
+				player_hit.emit(hit_collider as Player, 12.0, Vector3(dir_v.x, 0.0, dir_v.z).normalized() * 5.0 + Vector3(0.0, 1.5, 0.0))
 				i -= 1
 				continue
 			hit_detected = true
