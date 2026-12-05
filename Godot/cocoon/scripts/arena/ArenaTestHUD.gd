@@ -13,6 +13,7 @@ signal return_title_requested
 signal open_formal_arena_requested
 signal panel_visibility_changed(is_open: bool)
 
+const ArenaHitmarkerScript = preload("res://scripts/arena/ArenaHitmarker.gd")
 const UI = preload("res://scripts/CocoonUI.gd")
 const GROUPS = {
 	"推吸原语": {
@@ -23,6 +24,8 @@ const GROUPS = {
 		"cannon_cooldown": [0.25, 1.50, 0.05], "charge_time_max": [0.30, 1.50, 0.05],
 		"charge_time_min": [0.05, 0.60, 0.05], "shrapnel_speed": [18.0, 60.0, 1.0],
 		"shrapnel_spread_deg": [4.0, 24.0, 0.5], "shrapnel_pellet_damage": [4.0, 35.0, 1.0],
+		"shrapnel_muzzle_ignore_dist": [0.0, 3.0, 0.1], "shrapnel_homing_cone_deg": [5.0, 35.0, 1.0],
+		"shrapnel_homing_turn_deg_per_sec": [30.0, 260.0, 5.0], "shrapnel_homing_max_angle_deg": [5.0, 45.0, 1.0],
 		"shrapnel_trail_fade_time": [0.05, 0.60, 0.02], "shrapnel_trail_max_length": [2.0, 16.0, 0.5]},
 	"动能沙浪": {
 		"sand_wave_speed": [8.0, 28.0, 0.5], "sand_wave_distance": [6.0, 24.0, 0.5],
@@ -38,6 +41,7 @@ const GROUPS = {
 		"leveling_flow_speed": [0.04, 1.50, 0.02], "leveling_slope_threshold_deg": [0.0, 10.0, 0.1]}
 }
 
+var _hitmarker: Control
 var _time := UI.label("")
 var _roster := UI.label("")
 var _collision := UI.label("", 14)
@@ -51,6 +55,7 @@ var _banner_time := 0.0
 var _gauge: KineticGauge
 var _tuning_dim := ColorRect.new()
 var _leveling: CheckBox
+var _vfx_homing: CheckBox
 var _vfx_persistent: CheckBox
 var _vfx_dark_smoke: CheckBox
 var _vfx_detonation_beam: CheckBox
@@ -64,6 +69,8 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var root := UI.root(self)
 	UI.reticle(root)
+	_hitmarker = ArenaHitmarkerScript.new()
+	root.add_child(_hitmarker)
 	var info := _card(root, 0, 0, Vector4(16, 16, 480, 16))
 	info.add_child(UI.label("高密度物理测试场 (36m × 36m)", 18, UI.TEAL))
 	for line in [_time, _roster, _collision, _sand]:
@@ -124,7 +131,7 @@ func _build_tuning(root: Control) -> void:
 	_leveling = _check(modes, "启用松砂重力流平", _toggle_leveling)
 	_hazard = _check(modes, "磁体危险规则 (撞击红热 · E 拉回)", magnet_hazard_toggled.emit)
 	_hazard.set_pressed_no_signal(true)
-	box.add_child(UI.label("霰弹视觉对比 (A/B 调试开关)", 17, UI.AMBER))
+	box.add_child(UI.label("霰弹视觉与索敌开关 (A/B 调试)", 17, UI.AMBER))
 	var vfx_row := HFlowContainer.new()
 	box.add_child(vfx_row)
 	_vfx_persistent = _check(vfx_row, "1. 滞留弹道拖尾 (Ribbon)", func(enabled: bool):
@@ -137,6 +144,10 @@ func _build_tuning(root: Control) -> void:
 	)
 	_vfx_detonation_beam = _check(vfx_row, "3. 左肩炮动能引爆束", func(enabled: bool):
 		ArenaPhysicsConfig.shrapnel_detonation_beam = enabled
+		tuning_changed.emit()
+	)
+	_vfx_homing = _check(vfx_row, "4. 轻度电磁微弯索敌", func(enabled: bool):
+		ArenaPhysicsConfig.shrapnel_homing_enabled = enabled
 		tuning_changed.emit()
 	)
 	for group: String in GROUPS:
@@ -195,6 +206,7 @@ func refresh_tuning_controls() -> void:
 		var actual: float = _config_script.get(key)
 		_sliders[key].set_value_no_signal(actual)
 		_values[key].text = String.num(actual, 3)
+	_vfx_homing.set_pressed_no_signal(ArenaPhysicsConfig.shrapnel_homing_enabled)
 	_vfx_persistent.set_pressed_no_signal(ArenaPhysicsConfig.shrapnel_persistent_trails)
 	_vfx_dark_smoke.set_pressed_no_signal(ArenaPhysicsConfig.shrapnel_dark_smoke_layer)
 	_vfx_detonation_beam.set_pressed_no_signal(ArenaPhysicsConfig.shrapnel_detonation_beam)
@@ -285,3 +297,8 @@ func _process(delta: float) -> void:
 		_banner_time -= delta
 		if _banner_time <= 0.0:
 			_banner.get_parent().get_parent().hide()
+
+
+func trigger_hitmarker(strength: float = 1.0, armored: bool = false, killed: bool = false) -> void:
+	if _hitmarker != null:
+		_hitmarker.trigger(strength, armored, killed)

@@ -31,6 +31,12 @@ func _ready() -> void:
 
 	_check_wave_conservation(sand)
 	var hud := arena.get_node("ArenaTestHUD") as ArenaTestHUD
+	_expect(hud._hitmarker != null and hud._vfx_homing != null, "hitmarker and homing controls exist")
+	player.notify_hitmarker(1.2, false, true)
+	player.notify_hitmarker(1.0, true, false)
+	_expect(hud._hitmarker._killed, "later pellets preserve kill marker")
+	sound.play_hit_confirm(1, false, false)
+	sound.play_hit_confirm(3, false, true)
 	for mask: int in range(7, -1, -1):
 		ArenaPhysicsConfig.shrapnel_persistent_trails = bool(mask & 1)
 		ArenaPhysicsConfig.shrapnel_dark_smoke_layer = bool(mask & 2)
@@ -53,8 +59,14 @@ func _ready() -> void:
 	ArenaPhysicsConfig.shrapnel_trail_max_length = 12.0
 	hud.refresh_tuning_controls()
 	_expect(is_equal_approx(hud._sliders["shrapnel_trail_max_length"].value, 12.0), "trail length slider refreshed")
+	ArenaPhysicsConfig.shrapnel_homing_enabled = false
+	ArenaPhysicsConfig.shrapnel_muzzle_ignore_dist = 0.0
+	hud.refresh_tuning_controls()
+	_expect(not hud._vfx_homing.button_pressed, "disabled homing synced")
 	ArenaPhysicsConfig.reset_defaults()
 	hud.refresh_tuning_controls()
+	_expect(hud._vfx_homing.button_pressed and ArenaPhysicsConfig.shrapnel_homing_enabled and is_equal_approx(ArenaPhysicsConfig.shrapnel_muzzle_ignore_dist, 1.35), "homing and muzzle defaults restored")
+	await _check_homing(arena, sand, player)
 	_expect(ArenaPhysicsConfig.shrapnel_persistent_trails and ArenaPhysicsConfig.shrapnel_dark_smoke_layer
 		and ArenaPhysicsConfig.shrapnel_detonation_beam, "VFX defaults restored")
 	_expect(ArenaShrapnelBurst.burst(arena, sand, origin, forward, aim, 2.4, 1.5, 0.0, false, 1.0, player) != null, "shrapnel burst spawned")
@@ -77,6 +89,37 @@ func _ready() -> void:
 
 	await get_tree().create_timer(1.6).timeout
 	_finish()
+
+
+func _check_homing(arena: Node3D, sand: SandTerrain, player: Player) -> void:
+	var origin := sand.to_global(Vector3(0.0, 0.0, 4.0))
+	origin.y = sand.get_height_at_world_pos(origin) - 0.1
+	var fodder := ArenaFodder.new()
+	arena.add_child(fodder)
+	fodder.global_position = origin + Vector3(1.65, 0.27, 8.0)
+	fodder.hp = 1000.0
+	fodder.set_physics_process(false)
+	await get_tree().physics_frame
+	ArenaPhysicsConfig.shrapnel_speed = 30.0
+	ArenaPhysicsConfig.shrapnel_assist_ratio = 0.0
+	ArenaPhysicsConfig.shrapnel_spread_deg = 0.0
+	var shot := ArenaShrapnelBurst.burst(arena, sand, origin, Vector3.BACK, origin + Vector3.BACK * 8.0, 1.0, 1.0, 0.0, false, 0.0, player)
+	_expect(is_equal_approx(shot.global_position.y, sand.get_height_at_world_pos(origin) + ArenaPhysicsConfig.shrapnel_origin_min_clearance), "burst clears terrain")
+	var saw_flash := false
+	var meshes := fodder.find_children("*", "MeshInstance3D", true, false)
+	for frame in 40:
+		await get_tree().physics_frame
+		if not saw_flash:
+			for mesh in meshes:
+				if mesh.material_overlay != null:
+					saw_flash = true
+					break
+	_expect(saw_flash, "enemy body flashed on impact")
+	_expect(fodder.hp < 1000.0 and fodder.has_meta("_hit_flash_seq"), "straight pellets curve into off-axis fodder")
+	var cleared := meshes.all(func(mesh: MeshInstance3D) -> bool: return mesh.material_overlay == null)
+	_expect(cleared, "hit flash cleared after timeout")
+	fodder.queue_free()
+	ArenaPhysicsConfig.reset_defaults()
 
 
 func _check_wave_conservation(sand: SandTerrain) -> void:

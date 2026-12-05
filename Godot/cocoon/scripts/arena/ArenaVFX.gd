@@ -110,6 +110,45 @@ static func spawn_armor_shatter(parent: Node, pos: Vector3, away_dir: Vector3) -
 	_spawn_spark_burst(parent, pos, Color(0.95, 0.55, 0.22), 20, 7.5, 0.65, away_dir)
 
 
+static var _hit_flash_materials: Dictionary = {}
+
+
+static func flash_hit_node(target: Node, color: Color = Color(1.0, 0.96, 0.90), duration: float = 0.08) -> void:
+	if not is_instance_valid(target) or not target.is_inside_tree():
+		return
+	var mat: StandardMaterial3D = _hit_flash_materials.get(color)
+	if mat == null:
+		mat = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = color
+		mat.emission_enabled = true
+		mat.emission = color
+		mat.emission_energy_multiplier = 2.8
+		_hit_flash_materials[color] = mat
+	var seq := int(target.get_meta("_hit_flash_seq", 0)) + 1
+	target.set_meta("_hit_flash_seq", seq)
+	var meshes: Array[MeshInstance3D] = []
+	var candidates := target.find_children("*", "MeshInstance3D", true, false)
+	if target is MeshInstance3D:
+		candidates.append(target)
+	for child in candidates:
+		var mi := child as MeshInstance3D
+		var material := mi.material_override as BaseMaterial3D
+		if material != null and (material.no_depth_test or material.billboard_mode != BaseMaterial3D.BILLBOARD_DISABLED):
+			continue
+		mi.material_overlay = mat
+		meshes.append(mi)
+	await target.get_tree().create_timer(duration).timeout
+	if is_instance_valid(target) and target.get_meta("_hit_flash_seq") == seq:
+		for mi in meshes:
+			if is_instance_valid(mi):
+				mi.material_overlay = null
+
+
+static func spawn_enemy_hit_sparks(parent: Node, pos: Vector3, away_dir: Vector3, color: Color = Color(1.0, 0.85, 0.45), count: int = 7) -> void:
+	_spawn_spark_burst(parent, pos, color, count, 8.5, 0.28, away_dir)
+
+
 static func _spawn_spark_burst(parent: Node, pos: Vector3, color: Color, amount: int, speed: float, lifetime: float, bias_dir: Vector3 = Vector3.UP) -> void:
 	var tree: SceneTree = parent.get_tree()
 	if tree == null:

@@ -2,6 +2,7 @@ class_name ArenaHUD
 extends CanvasLayer
 
 const Options = preload("res://scripts/GameOptions.gd")
+const ArenaHitmarkerScript = preload("res://scripts/arena/ArenaHitmarker.gd")
 const UI = preload("res://scripts/CocoonUI.gd")
 const SLOT_NAMES: Array[String] = ["磁力枪", "便携电塔", "磁暴炸弹", "磁砂罐", "护盾修复"]
 const SLOT_KEYS: Array[String] = ["pylon", "bomb", "canister", "shield"]
@@ -26,6 +27,7 @@ const SHOP_UPGRADE_CATALOG: Array[Dictionary] = [
 	{"id": "upg_magnet", "key": "magnet", "name": "结晶磁吸力场", "desc": "结晶吸附半径 +3.5m 且掉落收益 +20%", "costs": [50, 85, 130]},
 ]
 
+var _hitmarker: Control
 var _root: Control
 var _wave_label: Label
 var _score_label: Label
@@ -98,6 +100,8 @@ func _process(delta: float) -> void:
 func _build_ui() -> void:
 	_root = UI.root(self)
 	UI.reticle(_root)
+	_hitmarker = ArenaHitmarkerScript.new()
+	_root.add_child(_hitmarker)
 
 	var wave_card := UI.panel()
 	_root.add_child(wave_card)
@@ -525,3 +529,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _shop_dim.visible and not GameState.is_paused and not (event is InputEventJoypadButton or event is InputEventJoypadMotion) and event.is_action_pressed("arena_shop"):
 		get_viewport().set_input_as_handled()
 		shop_close_requested.emit()
+
+
+func trigger_hitmarker(strength: float = 1.0, armored: bool = false, killed: bool = false) -> void:
+	if _hitmarker != null:
+		_hitmarker.trigger(strength, armored, killed)

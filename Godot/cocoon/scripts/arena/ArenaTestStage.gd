@@ -53,6 +53,7 @@ func _ready() -> void:
 	player.push_pull_enabled = true
 	player.reset_requested.connect(full_reset)
 	player.target_prompt_changed.connect(hud.set_target_prompt)
+	player.hitmarker_triggered.connect(hud.trigger_hitmarker)
 	player.speed_changed.connect(_on_speed_changed)
 	player.kinetic_state_changed.connect(hud.set_kinetic_state)
 	player.brush_radius_changed.connect(_refresh_readout)

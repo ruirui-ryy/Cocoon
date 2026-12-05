@@ -20,6 +20,10 @@ const SHARED_CUES: Array[int] = [
 ]
 
 var preferred_tool_source := 0
+var _hitmarker_player: AudioStreamPlayer
+var _clip_hit_tick: AudioStreamWAV
+var _clip_kill_confirm: AudioStreamWAV
+var _last_hit_tick_ms: int = 0
 var _loop_player: AudioStreamPlayer
 # The cannon charge whine needs its own voice: it has to play at the same time
 # as the sliding wind loop, and _loop_player is a single mixed channel.
@@ -280,6 +284,11 @@ func _update_charge_voice(delta: float) -> void:
 
 
 func _setup_players() -> void:
+	_hitmarker_player = AudioStreamPlayer.new()
+	_hitmarker_player.max_polyphony = 3
+	_hitmarker_player.volume_db = -4.5
+	add_child(_hitmarker_player)
+
 	_loop_player = AudioStreamPlayer.new()
 	_loop_player.volume_db = SILENT_DB
 	add_child(_loop_player)
@@ -348,6 +357,8 @@ func _cue_priority(cue: int) -> int:
 
 
 func _synthesize_all_clips() -> void:
+	_clip_hit_tick = _make_hit_tick_clip(0.048)
+	_clip_kill_confirm = _make_kill_confirm_clip(0.115)
 	_clip_magnetize_loop = _make_magnetize_loop(1.0)
 	_clip_avalanche_loop = _make_avalanche_loop(1.2)
 	_clip_slide_loop = _make_slide_loop(1.0)
@@ -849,4 +860,43 @@ func _make_sand_wave_clip(duration: float) -> AudioStreamWAV:
 		grain_lp = lerpf(grain_lp, grain, 0.20)
 		var env: float = minf(p * 22.0, 1.0) * pow(1.0 - p, 1.15)
 		samples[i] = clampf((body + surf + grain_lp * 0.55) * env * 0.78, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+
+func play_hit_confirm(combo_count: int = 1, armored: bool = false, killed: bool = false) -> void:
+	if not is_instance_valid(_hitmarker_player):
+		return
+	var now := Time.get_ticks_msec()
+	if not killed and now - _last_hit_tick_ms < 24:
+		return
+	_last_hit_tick_ms = now
+	var pitch := clampf(0.96 + float(maxi(combo_count - 1, 0)) * 0.055, 0.96, 1.30)
+	if armored and not killed:
+		pitch = clampf(pitch + 0.10, 0.96, 1.38)
+	_hitmarker_player.stream = _clip_kill_confirm if killed else _clip_hit_tick
+	_hitmarker_player.volume_db = -2.0 if killed else -4.5
+	_hitmarker_player.pitch_scale = pitch
+	_hitmarker_player.play()
+
+
+func _make_hit_tick_clip(duration: float) -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	samples.resize(roundi(duration * SAMPLE_RATE))
+	var previous := 0.0
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var noise := randf_range(-1.0, 1.0)
+		var snap := (noise - previous) * 0.13 * exp(-320.0 * t)
+		previous = noise
+		samples[i] = (0.38 * sin(TAU * 2600 * t) + 0.23 * sin(TAU * 4100 * t)) * exp(-145 * t) + 0.16 * sin(TAU * 580 * t) * exp(-300 * t) + snap
+	return _build_wav(samples, false)
+
+
+func _make_kill_confirm_clip(duration: float) -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	samples.resize(roundi(duration * SAMPLE_RATE))
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var ding := 0.40 * sin(TAU * 1760 * t) + 0.24 * sin(TAU * 2637 * t) + 0.08 * sin(TAU * 3520 * t)
+		samples[i] = ding * exp(-52 * t) + 0.22 * sin(TAU * 145 * t) * exp(-145 * t)
 	return _build_wav(samples, false)

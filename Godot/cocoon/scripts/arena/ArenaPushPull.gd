@@ -359,7 +359,7 @@ func _shatter_unstable_wall(player: Player, sand: SandTerrain, sound: SoundManag
 	var chunk_radius := maxf(chunk.base_radius, 0.4)
 	var absorbed := chunk.absorbed_energy
 	var powered := chunk.is_powered_chunk
-	var origin := chunk.global_position
+	var origin := chunk.global_position + Vector3.UP * 0.35 + forward * 0.25
 	chunk.queue_free()
 	ArenaShrapnelBurst.burst(
 		player.get_parent(), sand, origin, forward, origin + forward * 16.0,

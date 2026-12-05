@@ -76,6 +76,7 @@ func _initialize_arena(use_push_pull: bool = false) -> void:
 	player.set_sound_manager(sound)
 	player.brush_enabled = true
 	player.lift_enabled = true
+	player.hitmarker_triggered.connect(hud.trigger_hitmarker)
 	player.speed_changed.connect(_on_speed_changed)
 	player.brush_radius_changed.connect(_on_brush_changed)
 	player.target_prompt_changed.connect(hud.set_target_prompt)

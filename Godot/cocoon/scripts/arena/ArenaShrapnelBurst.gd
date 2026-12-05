@@ -24,6 +24,8 @@ var _smoke_im := ImmediateMesh.new()
 var _core_mesh: MeshInstance3D
 var _smoke_mesh: MeshInstance3D
 var _fading_trails: Array[Dictionary] = []
+var _enemy_hit_accum: Dictionary = {}
+var _total_enemy_hits := 0
 var _flash_light: OmniLight3D
 var _light_life: float = 0.18
 var _volume_per_pellet: float = 0.05
@@ -53,6 +55,8 @@ static func burst(
 	shot.sand = terrain
 	shot._player = player
 	parent.add_child(shot)
+	if is_instance_valid(terrain) and terrain.is_within_bounds(origin):
+		origin.y = maxf(origin.y, terrain.get_height_at_world_pos(origin) + ArenaPhysicsConfig.shrapnel_origin_min_clearance)
 	shot.global_position = origin
 	shot._setup(forward, aim_point, volume, radius, absorbed, powered, charge, bonus_pellets)
 	return shot
@@ -99,7 +103,7 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 	for i: int in range(count):
 		var dir: Vector3 = _spread_direction(forward, spread)
 		if assist_target != null and randf() < ArenaPhysicsConfig.shrapnel_assist_ratio:
-			var to_target: Vector3 = assist_target.global_position + Vector3.UP * 0.25 - global_position
+			var to_target: Vector3 = assist_target.global_position + _enemy_aim_offset(assist_target) - global_position
 			if to_target.length_squared() > 0.5:
 				dir = forward.lerp(to_target.normalized(), 0.82).normalized()
 				dir = _spread_direction(dir, spread * 0.35)
@@ -109,15 +113,16 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(shard)
 		shard.global_position = global_position
+		var points: Array[Vector3] = [global_position]
 		var pellet := {
 			"pos": global_position,
 			"vel": dir * speed * randf_range(0.86, 1.14),
 			"node": shard,
-			"origin": global_position,
-			"tail_end": global_position,
+			"traveled": 0.0,
+			"init_dir": dir,
+			"points": points,
 			"roll": randf() * TAU,
 			"life": ArenaPhysicsConfig.shrapnel_pellet_lifetime * randf_range(0.85, 1.15),
-			"number": i % 3 == 0,
 		}
 		_pellets.append(pellet)
 		_place_tracer(pellet)
@@ -163,7 +168,7 @@ func _find_assist_target(forward: Vector3, _aim_point: Vector3) -> Node3D:
 		var enemy := node as Node3D
 		if enemy == null or not is_instance_valid(enemy) or enemy.get("_dead") == true:
 			continue
-		var offset: Vector3 = enemy.global_position + Vector3.UP * 0.4 - global_position
+		var offset: Vector3 = enemy.global_position + _enemy_aim_offset(enemy) - global_position
 		var dist: float = offset.length()
 		if dist < 0.6 or dist > 26.0:
 			continue
@@ -175,6 +180,43 @@ func _find_assist_target(forward: Vector3, _aim_point: Vector3) -> Node3D:
 			best_score = score
 			best = enemy
 	return best
+
+
+func _enemy_aim_offset(enemy: Node3D) -> Vector3:
+	if enemy is ArenaDrone:
+		return Vector3.ZERO
+	return Vector3.UP * (0.38 if enemy is ArenaFodder else 0.72)
+
+
+func _find_homing_target(pos: Vector3, vel_dir: Vector3, init_dir: Vector3) -> Node3D:
+	var cone := cos(deg_to_rad(ArenaPhysicsConfig.shrapnel_homing_cone_deg))
+	var limit := cos(deg_to_rad(ArenaPhysicsConfig.shrapnel_homing_max_angle_deg))
+	var best: Node3D
+	var best_score := -INF
+	for candidate in get_tree().get_nodes_in_group("arena_enemies"):
+		var enemy := candidate as Node3D
+		if not is_instance_valid(enemy) or enemy.get("_dead") == true:
+			continue
+		var offset := enemy.global_position + _enemy_aim_offset(enemy) - pos
+		var dist := offset.length()
+		if dist < 0.4 or dist > ArenaPhysicsConfig.shrapnel_homing_range:
+			continue
+		var to_enemy := offset / dist
+		var alignment := vel_dir.dot(to_enemy)
+		if alignment < cone or init_dir.dot(to_enemy) < limit:
+			continue
+		var score := alignment * 1.8 - dist * 0.025
+		if score > best_score:
+			best_score = score
+			best = enemy
+	return best
+
+
+func _turn_toward(dir: Vector3, target_dir: Vector3, limit: float) -> Vector3:
+	var angle := dir.angle_to(target_dir)
+	if angle <= limit:
+		return target_dir
+	return dir.slerp(target_dir, limit / angle).normalized()
 
 
 func _place_tracer(pellet: Dictionary) -> void:
@@ -217,63 +259,103 @@ func _make_trail_mesh(im: ImmediateMesh, smoke: bool) -> MeshInstance3D:
 	return mi
 
 
-func _trail_tail(origin: Vector3, pos: Vector3, vel: Vector3) -> Vector3:
-	var seg := pos - origin
-	if ArenaPhysicsConfig.shrapnel_persistent_trails:
-		return pos - seg.limit_length(maxf(ArenaPhysicsConfig.shrapnel_trail_max_length, 0.5))
-	var length := minf(seg.length(), clampf(vel.length() * 0.075, 1.15, 2.6))
-	var dir := vel.normalized() if vel.length_squared() > 0.0001 else Vector3.FORWARD
-	return pos - dir * length
+func _trim_polyline(pts: Array[Vector3], max_len: float) -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	if pts.is_empty():
+		return result
+	result.append(pts.back())
+	for i in range(pts.size() - 2, -1, -1):
+		var head: Vector3 = result.back()
+		var length := head.distance_to(pts[i])
+		if length <= 0.001:
+			continue
+		if length >= max_len:
+			if max_len > 0.001:
+				result.append(head.lerp(pts[i], max_len / length))
+			break
+		result.append(pts[i])
+		max_len -= length
+	result.reverse()
+	return result
+
+
+func _trail_points(pellet: Dictionary, head: Vector3) -> Array[Vector3]:
+	var pts: Array[Vector3] = pellet.points.duplicate()
+	pts.append(head)
+	var vel: Vector3 = pellet.vel
+	var length := maxf(ArenaPhysicsConfig.shrapnel_trail_max_length, 0.5) if ArenaPhysicsConfig.shrapnel_persistent_trails else clampf(vel.length() * 0.075, 1.15, 2.6)
+	return _trim_polyline(pts, length)
+
+
+func _arc_length(pts: Array[Vector3]) -> float:
+	var length := 0.0
+	for i in range(1, pts.size()):
+		length += pts[i].distance_to(pts[i - 1])
+	return length
 
 
 func _rebuild_trails() -> void:
 	_core_im.clear_surfaces()
 	_smoke_im.clear_surfaces()
-	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var cam := get_viewport().get_camera_3d()
 	var started := false
 	for pellet: Dictionary in _pellets:
-		started = _draw_segment(pellet.pos, pellet.tail_end, 1.0, 1.0, cam, started)
+		started = _draw_chain(_trail_points(pellet, pellet.pos), 1.0, 1.0, cam, started)
 	for trail: Dictionary in _fading_trails:
 		var t := clampf(trail.age / trail.duration, 0.0, 1.0)
-		var tail: Vector3 = trail.tail.lerp(trail.head, t * 0.45)
-		started = _draw_segment(trail.head, tail, pow(1.0 - t, 1.4), lerpf(1.0, 0.25, t), cam, started)
+		var pts := _trim_polyline(trail.points, trail.length * (1.0 - t * 0.45))
+		started = _draw_chain(pts, pow(1.0 - t, 1.4), lerpf(1.0, 0.25, t), cam, started)
 	if started:
 		_core_im.surface_end()
 		if ArenaPhysicsConfig.shrapnel_dark_smoke_layer:
 			_smoke_im.surface_end()
 
 
-func _draw_segment(head: Vector3, tail: Vector3, alpha: float, width: float, cam: Camera3D, started: bool) -> bool:
-	if head.distance_squared_to(tail) <= 0.0001:
+func _draw_chain(pts: Array[Vector3], alpha: float, width: float, cam: Camera3D, started: bool) -> bool:
+	var length := _arc_length(pts)
+	if length <= 0.001:
 		return started
 	var smoke := ArenaPhysicsConfig.shrapnel_dark_smoke_layer
 	if not started:
 		_core_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 		if smoke:
 			_smoke_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	var tang := tail.direction_to(head)
-	var view_dir := cam.global_position.direction_to(head.lerp(tail, 0.5)) if cam != null else Vector3.UP
-	var side := tang.cross(view_dir)
-	if side.length_squared() < 0.001:
-		side = tang.cross(Vector3.UP)
-	if side.length_squared() < 0.001:
-		side = tang.cross(Vector3.RIGHT)
-	side = side.normalized() * width
-	var dist := cam.global_position.distance_to(head) if cam != null else 10.0
-	_add_ribbon(_core_im, head, tail, side * maxf(0.026, dist * 0.0024), side * 0.005, Color(_pellet_color(), 0.95 * alpha))
-	if smoke:
-		_add_ribbon(_smoke_im, head, tail, side * maxf(0.082, dist * 0.0062), side * 0.022, Color(0.07, 0.06, 0.06, 0.65 * alpha))
+	var along := 0.0
+	var prev_t := 0.0
+	var prev_core := Vector3.ZERO
+	var prev_smoke := Vector3.ZERO
+	for i in pts.size():
+		var pos := pts[i]
+		if i > 0:
+			along += pos.distance_to(pts[i - 1])
+		var t := clampf(along / length, 0.0, 1.0)
+		var tangent := pts[maxi(0, i - 1)].direction_to(pts[mini(i + 1, pts.size() - 1)])
+		var view := cam.global_position.direction_to(pos) if cam != null else Vector3.UP
+		var side := tangent.cross(view)
+		if side.length_squared() < 0.0001:
+			side = tangent.cross(Vector3.RIGHT if absf(tangent.y) > 0.9 else Vector3.UP)
+		side = side.normalized() * width
+		var dist := cam.global_position.distance_to(pos) if cam != null else 10.0
+		var core_side := side * lerpf(0.005, maxf(0.026, dist * 0.0024), t)
+		var smoke_side := side * lerpf(0.022, maxf(0.082, dist * 0.0062), t)
+		if i > 0:
+			_add_ribbon(_core_im, pos, pts[i - 1], core_side, prev_core, Color(_pellet_color(), 0.95 * alpha), prev_t, t)
+			if smoke:
+				_add_ribbon(_smoke_im, pos, pts[i - 1], smoke_side, prev_smoke, Color(0.07, 0.06, 0.06, 0.65 * alpha), prev_t, t)
+		prev_t = t
+		prev_core = core_side
+		prev_smoke = smoke_side
 	return true
 
 
-func _add_ribbon(im: ImmediateMesh, head: Vector3, tail: Vector3, head_side: Vector3, tail_side: Vector3, color: Color) -> void:
+func _add_ribbon(im: ImmediateMesh, head: Vector3, tail: Vector3, head_side: Vector3, tail_side: Vector3, color: Color, tail_t: float, head_t: float) -> void:
 	var tl := to_local(tail - tail_side)
 	var tr := to_local(tail + tail_side)
 	var hl := to_local(head - head_side)
 	var hr := to_local(head + head_side)
 	for i: int in range(6):
 		var is_tail := i == 0 or i == 1 or i == 3
-		im.surface_set_color(Color(color, 0.0) if is_tail else color)
+		im.surface_set_color(Color(color, color.a * (tail_t if is_tail else head_t)))
 		match i:
 			0, 3: im.surface_add_vertex(tl)
 			1: im.surface_add_vertex(tr)
@@ -296,12 +378,21 @@ func _physics_process(delta: float) -> void:
 			_fading_trails.remove_at(i)
 
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var mask: int = 0xFFFFFFFF ^ 4  # everything except the player body
 	var alive: Array[Dictionary] = []
 	for pellet: Dictionary in _pellets:
 		var pos: Vector3 = pellet["pos"]
 		var vel: Vector3 = pellet["vel"]
 		vel.y -= GRAVITY * delta
+		var mask := 0xFFFFFFFF ^ 4
+		if float(pellet.traveled) < ArenaPhysicsConfig.shrapnel_muzzle_ignore_dist:
+			mask ^= 1
+		if ArenaPhysicsConfig.shrapnel_homing_enabled and float(pellet.traveled) >= 0.75:
+			var init_dir: Vector3 = pellet.init_dir
+			var target := _find_homing_target(pos, vel.normalized(), init_dir)
+			if target != null:
+				var desired := pos.direction_to(target.global_position + _enemy_aim_offset(target))
+				var steered := _turn_toward(vel.normalized(), desired, deg_to_rad(ArenaPhysicsConfig.shrapnel_homing_turn_deg_per_sec) * delta)
+				vel = _turn_toward(init_dir, steered, deg_to_rad(ArenaPhysicsConfig.shrapnel_homing_max_angle_deg)) * vel.length()
 		var travel: Vector3 = vel * delta
 		var to: Vector3 = pos + travel
 		pellet["vel"] = vel
@@ -313,7 +404,10 @@ func _physics_process(delta: float) -> void:
 		query.collide_with_areas = false
 		var hit: Dictionary = space.intersect_ray(query)
 		var end_pos: Vector3 = hit.get("position", pos) if not hit.is_empty() else to
-		pellet["tail_end"] = _trail_tail(pellet.origin, end_pos, vel)
+		pellet.traveled += pos.distance_to(end_pos)
+		var pts: Array[Vector3] = pellet.points
+		if end_pos.distance_to(pts.back()) >= 0.75:
+			pts.append(end_pos)
 		if not hit.is_empty():
 			_impact(hit, vel.normalized(), pellet)
 			_free_pellet(pellet, end_pos)
@@ -331,25 +425,32 @@ func _physics_process(delta: float) -> void:
 			continue
 		alive.append(pellet)
 	_pellets = alive
+	for id: int in _enemy_hit_accum.keys():
+		var entry: Dictionary = _enemy_hit_accum[id]
+		entry.timer -= delta
+		if entry.timer <= 0.0 or _pellets.is_empty():
+			_flush_damage(id)
 	_rebuild_trails()
-	if _pellets.is_empty() and _fading_trails.is_empty() and _flash_light == null:
+	if _pellets.is_empty() and _fading_trails.is_empty() and _enemy_hit_accum.is_empty() and _flash_light == null:
 		queue_free()
 
 
 func _free_pellet(pellet: Dictionary, end_pos: Vector3) -> void:
 	if ArenaPhysicsConfig.shrapnel_persistent_trails:
-		_fading_trails.append({"head": end_pos, "tail": pellet.tail_end, "age": 0.0,
+		var pts := _trail_points(pellet, end_pos)
+		_fading_trails.append({"points": pts, "length": _arc_length(pts), "age": 0.0,
 			"duration": maxf(ArenaPhysicsConfig.shrapnel_trail_fade_time, 0.05)})
 	var node := pellet["node"] as Node3D
 	if node != null and is_instance_valid(node):
 		node.queue_free()
 
 
-func _impact(hit: Dictionary, dir: Vector3, pellet: Dictionary) -> void:
+func _impact(hit: Dictionary, dir: Vector3, _pellet: Dictionary) -> void:
 	var collider: Object = hit.get("collider")
 	var point: Vector3 = hit.get("position", global_position)
-	if collider is Node:
-		var node := collider as Node
+	var hit_enemy := false
+	if collider is Node3D:
+		var node := collider as Node3D
 		if node.has_method("take_damage") and node.get("_dead") != true:
 			var response: float = 1.0
 			if node.has_method("get_magnetic_response"):
@@ -358,14 +459,47 @@ func _impact(hit: Dictionary, dir: Vector3, pellet: Dictionary) -> void:
 			var dmg_type: int = ArenaVFX.DamageType.EXPLOSIVE if _is_hot() else ArenaVFX.DamageType.PHYSICAL
 			if _powered:
 				dmg_type = ArenaVFX.DamageType.ELECTRIC
-			node.call("take_damage", dmg, "铁砂霰弹", dir * 2.2, false, dmg_type, bool(pellet.get("number", false)))
+			hit_enemy = true
+			var armored := node.has_method("is_armor_intact") and bool(node.call("is_armor_intact"))
+			node.call("take_damage", dmg, "铁砂霰弹", dir * 2.2, false, dmg_type, false)
+			var killed: bool = node.get("_dead") == true
+			var id := node.get_instance_id()
+			var entry: Dictionary = _enemy_hit_accum.get(id, {"total_dmg": 0.0, "hits": 0, "killed": false})
+			entry.total_dmg = float(entry.total_dmg) + dmg
+			entry.hits = int(entry.hits) + 1
+			entry.pos = node.global_position if is_instance_valid(node) else point
+			entry.dmg_type = dmg_type
+			entry.killed = bool(entry.killed) or killed
+			entry.timer = 0.055
+			_enemy_hit_accum[id] = entry
+			_total_enemy_hits += 1
+			var cyan := Color(0.55, 0.92, 1.0)
+			ArenaVFX.flash_hit_node(node, cyan if armored else Color(1.0, 0.96, 0.88), 0.08)
+			ArenaVFX.spawn_enemy_hit_sparks(_effect_host(), point, -dir + Vector3.UP * 0.25, cyan if armored else _pellet_color(), 7)
+			if is_instance_valid(_player):
+				_player.notify_hitmarker(clampf(0.85 + float(_total_enemy_hits) * 0.14, 0.9, 1.8), armored, killed)
+				var snd := _player.get_sound_manager()
+				if snd != null:
+					snd.play_hit_confirm(_total_enemy_hits, armored, killed)
+			if killed:
+				_flush_damage(id)
 			if node.has_method("apply_magnetic_impulse"):
 				node.call("apply_magnetic_impulse", dir * ArenaPhysicsConfig.shrapnel_pellet_impulse * response, &"push")
 			if node.has_method("mark_physics_impact_active"):
 				node.call("mark_physics_impact_active", 2.4)
 
 	_deposit_sand(point)
-	_spawn_impact_flash(point, dir)
+	_spawn_impact_flash(point, dir, hit_enemy)
+
+
+func _flush_damage(id: int) -> void:
+	var entry: Dictionary = _enemy_hit_accum[id]
+	ArenaVFX.spawn_damage_number(_effect_host(), Vector3(entry.pos) + Vector3.UP * 1.45, float(entry.total_dmg), int(entry.dmg_type), float(entry.total_dmg) >= 40.0 or bool(entry.killed))
+	_enemy_hit_accum.erase(id)
+
+
+func _effect_host() -> Node:
+	return get_parent() if is_instance_valid(get_parent()) else self
 
 
 func _expire(pellet: Dictionary) -> void:
@@ -384,33 +518,32 @@ func _deposit_sand(at: Vector3) -> void:
 
 ## Cold white spark at the impact point: distinct from the orange Q pulse and it
 ## immediately answers "where did that shot land".
-func _spawn_impact_flash(point: Vector3, dir: Vector3) -> void:
-	var host: Node = get_parent()
-	if host == null or not is_instance_valid(host):
-		host = self
+func _spawn_impact_flash(point: Vector3, dir: Vector3, hit_enemy: bool) -> void:
+	var host := _effect_host()
 	var quad: QuadMesh = QuadMesh.new()
-	quad.size = Vector2(0.55, 0.55)
+	quad.size = Vector2.ONE * (0.68 if hit_enemy else 0.24)
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat.albedo_texture = _get_radial_tex()
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mat.albedo_color = Color(0.95, 0.98, 1.0, 0.95)
+	mat.albedo_color = Color(0.95, 0.98, 1.0, 0.95 if hit_enemy else 0.42)
 	mat.emission_enabled = true
 	mat.emission = _pellet_color()
-	mat.emission_energy_multiplier = 6.0
+	mat.emission_energy_multiplier = 7.5 if hit_enemy else 2.0
 	var flash: MeshInstance3D = MeshInstance3D.new()
 	flash.mesh = quad
 	flash.material_override = mat
 	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	host.add_child(flash)
 	flash.global_position = point + dir * 0.06
-	flash.scale = Vector3(0.6, 0.6, 1.0)
+	flash.scale = Vector3.ONE * (0.65 if hit_enemy else 0.45)
+	var duration := 0.15 if hit_enemy else 0.10
 	var tw: Tween = flash.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(flash, "scale", Vector3(2.2, 2.2, 1.0), 0.14)
-	tw.tween_property(mat, "albedo_color:a", 0.0, 0.14)
+	tw.tween_property(flash, "scale", Vector3.ONE * (2.35 if hit_enemy else 1.1), duration)
+	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
 	tw.chain().tween_callback(flash.queue_free)
 	if ArenaPhysicsConfig.shrapnel_dark_smoke_layer:
 		var dust_mat := StandardMaterial3D.new()
@@ -419,17 +552,19 @@ func _spawn_impact_flash(point: Vector3, dir: Vector3) -> void:
 		dust_mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
 		dust_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 		dust_mat.albedo_texture = _get_radial_tex()
-		dust_mat.albedo_color = Color(0.08, 0.07, 0.06, 0.58)
+		dust_mat.albedo_color = Color(0.08, 0.07, 0.06, 0.38 if hit_enemy else 0.28)
 		var dust := MeshInstance3D.new()
-		dust.mesh = quad
+		var dust_quad := QuadMesh.new()
+		dust_quad.size = Vector2.ONE * (0.48 if hit_enemy else 0.26)
+		dust.mesh = dust_quad
 		dust.material_override = dust_mat
 		dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		host.add_child(dust)
 		dust.global_position = point
-		dust.scale = Vector3(0.6, 0.6, 1.0)
+		dust.scale = Vector3.ONE * 0.45
 		var fade := dust.create_tween().set_parallel(true)
-		fade.tween_property(dust, "scale", Vector3(2.4, 2.4, 1.0), 0.24)
-		fade.tween_property(dust_mat, "albedo_color:a", 0.0, 0.24)
+		fade.tween_property(dust, "scale", Vector3.ONE * (1.8 if hit_enemy else 1.25), 0.16)
+		fade.tween_property(dust_mat, "albedo_color:a", 0.0, 0.16)
 		fade.chain().tween_callback(dust.queue_free)
 
 

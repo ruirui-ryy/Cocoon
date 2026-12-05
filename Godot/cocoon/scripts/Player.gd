@@ -6,6 +6,7 @@ signal mouse_capture_changed(is_captured: bool)
 signal target_prompt_changed(prompt_text: String)
 signal speed_changed(speed: float, is_sliding: bool)
 signal reset_requested
+signal hitmarker_triggered(strength: float, armored: bool, killed: bool)
 signal jumped(from_position: Vector3, horizontal_speed: float)
 signal sand_raised(at_position: Vector3)
 signal sand_demagnetized(at_position: Vector3)
@@ -1763,6 +1764,14 @@ func is_charging_cannon() -> bool:
 func get_effective_charge_duration() -> float:
 	var k: float = clampf(_kinetic_meter, 0.0, 1.0)
 	return lerpf(ArenaPhysicsConfig.charge_time_max, ArenaPhysicsConfig.charge_time_min, pow(k, 0.85))
+
+
+func notify_hitmarker(strength: float = 1.0, armored: bool = false, killed: bool = false) -> void:
+	hitmarker_triggered.emit(strength, armored, killed)
+
+
+func get_sound_manager() -> SoundManager:
+	return _sound_manager
 
 
 func get_shoulder_muzzle_world_pos() -> Vector3:

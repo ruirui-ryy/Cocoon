@@ -23,6 +23,13 @@ static var cannon_cooldown: float = 0.75
 static var cannon_full_charge_impulse_scale: float = 1.55
 
 # Shrapnel Burst (kinetic shotgun)
+static var shrapnel_muzzle_ignore_dist: float = 1.35
+static var shrapnel_origin_min_clearance: float = 0.55
+static var shrapnel_homing_enabled: bool = true
+static var shrapnel_homing_cone_deg: float = 20.0
+static var shrapnel_homing_turn_deg_per_sec: float = 135.0
+static var shrapnel_homing_max_angle_deg: float = 24.0
+static var shrapnel_homing_range: float = 22.0
 static var shrapnel_min_pellets: int = 7
 static var shrapnel_max_pellets: int = 14
 static var shrapnel_persistent_trails: bool = true
@@ -117,6 +124,13 @@ static func reset_defaults() -> void:
 	cannon_cooldown = 0.75
 	cannon_full_charge_impulse_scale = 1.55
 
+	shrapnel_muzzle_ignore_dist = 1.35
+	shrapnel_origin_min_clearance = 0.55
+	shrapnel_homing_enabled = true
+	shrapnel_homing_cone_deg = 20.0
+	shrapnel_homing_turn_deg_per_sec = 135.0
+	shrapnel_homing_max_angle_deg = 24.0
+	shrapnel_homing_range = 22.0
 	shrapnel_min_pellets = 7
 	shrapnel_max_pellets = 14
 	shrapnel_persistent_trails = true
