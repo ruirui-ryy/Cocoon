@@ -62,6 +62,18 @@ func reset(sand: SandTerrain = null, sound: SoundManager = null) -> void:
 
 func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float) -> Dictionary:
 	_audio_source = player.get_instance_id()
+	if not player._tool_enabled():
+		# Window lost focus / mouse released: never let a stale held key keep the
+		# capacitors spinning up behind the player's back.
+		if is_charging:
+			is_charging = false
+			charge_ratio = 0.0
+			_ready_notified = false
+			if sound != null:
+				sound.set_cannon_charge_loop(false, 0.0, 0.0)
+		_blast_cd = maxf(0.0, _blast_cd - delta)
+		_vm_flash_timer = maxf(0.0, _vm_flash_timer - delta)
+		return {}
 	_blast_cd = maxf(0.0, _blast_cd - delta)
 	_vm_flash_timer = maxf(0.0, _vm_flash_timer - delta)
 	var vm_state := _vm_flash_state if _vm_flash_timer > 0.0 else 0
@@ -197,11 +209,19 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push:
 		else:
 			sand.apply_dispersed_sand_pull(hit.position, player.global_position + forward * 4.0, 5.4, 0.28, 1.5)
 
+	# Q's pulse stays cold blue no matter the charge (charge reads through size and
+	# the HUD gauge). Keeping it cold is what visually separates the pulse from the
+	# warm iron shrapnel fan it produces.
 	var color := Color(0.32, 0.92, 1.0) if is_push else Color(0.62, 0.52, 1.0)
 	if is_push:
-		color = color.lerp(Color(1.0, 0.66, 0.30), clampf(charge, 0.0, 1.0) * 0.85)
-	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 3.2, 1.8 + charge * 0.9, color, 0.36, forward)
-	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 7.2, 3.2 + charge * 1.6, color, 0.36, forward)
+		color = color.lerp(Color(0.86, 0.97, 1.0), clampf(charge, 0.0, 1.0) * 0.55)
+	if shattered_count > 0 and is_push:
+		# The shrapnel fan is the readable element: keep the muzzle blast tiny
+		# and cold so it does not wash the shards out with another orange ring.
+		ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 1.4, 1.1, Color(0.82, 0.92, 1.0), 0.18, forward)
+	else:
+		ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 3.2, 1.8 + charge * 0.9, color, 0.36, forward)
+		ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 7.2, 3.2 + charge * 1.6, color, 0.36, forward)
 	var wave_ready := is_push and charge >= ArenaPhysicsConfig.sand_wave_charge_threshold
 	if sound != null:
 		if shattered_count > 0:
@@ -320,7 +340,7 @@ func _shatter_chunk(player: Player, sand: SandTerrain, sound: SoundManager, chun
 		player.get_parent(), sand, origin, forward, origin + forward * 18.0,
 		volume, radius, absorbed, powered, charge, player
 	)
-	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin, 1.1 + radius * 0.55, Color(1.0, 0.78, 0.42), 0.30)
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin, 0.9 + radius * 0.3, Color(0.86, 0.94, 1.0), 0.16)
 	player.sand_sliced.emit(origin, null)
 
 
@@ -343,7 +363,7 @@ func _shatter_unstable_wall(player: Player, sand: SandTerrain, sound: SoundManag
 		player.get_parent(), sand, origin, forward, origin + forward * 16.0,
 		volume * 1.35, chunk_radius, absorbed, powered, charge, player
 	)
-	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.9, Color(1.0, 0.80, 0.45), 0.34)
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 1.4, Color(0.86, 0.94, 1.0), 0.18)
 	ArenaVFX.spawn_armor_shatter(player.get_parent(), wall_pos, -forward + Vector3.UP * 0.5)
 	player.sand_sliced.emit(wall_pos, null)
 	return true

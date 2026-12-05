@@ -1600,8 +1600,9 @@ func _shoulder_part(mesh: Mesh, mat: Material, pos: Vector3, rot_deg: Vector3 = 
 func _build_shoulder_cannon() -> void:
 	_shoulder_rig = Node3D.new()
 	_shoulder_rig.name = "ShoulderCannonRig"
-	_shoulder_rig.position = Vector3(-0.40, 0.13, -0.44)
-	_shoulder_rig.rotation = Vector3(-0.04, -0.10, 0.06)
+	_shoulder_rig.position = Vector3(0.20, 0.66, 0.50)
+	_shoulder_rig.rotation = Vector3(-1.30, 0.85, 0.55)
+	_shoulder_rig.scale = Vector3.ONE * 0.66
 	_shoulder_rig.visible = false
 	camera.add_child(_shoulder_rig)
 
@@ -1806,14 +1807,14 @@ func _update_shoulder_cannon(delta: float) -> void:
 	if _shoulder_rig == null:
 		return
 	_shoulder_idle = maxf(0.0, _shoulder_idle - delta)
-	var wants_deploy: bool = push_pull_enabled and not custom_item_equipped and (
+	var armed: bool = push_pull_enabled and not custom_item_equipped
+	var wants_deploy: bool = armed and (
 		_is_charging_cannon or _charge_ratio > 0.001 or _shoulder_recoil > 0.02 or _shoulder_idle > 0.0
 	)
-	# Fast hydraulic lift, slower stow: the mount only lives in frame while the
-	# cannon is actually being used.
-	var deploy_rate: float = 6.4 if wants_deploy else 3.4
+	# Snaps forward fast, folds back to the mount a little slower.
+	var deploy_rate: float = 7.5 if wants_deploy else 3.6
 	_shoulder_deploy = move_toward(_shoulder_deploy, 1.0 if wants_deploy else 0.0, deploy_rate * delta)
-	_shoulder_rig.visible = _shoulder_deploy > 0.015
+	_shoulder_rig.visible = _shoulder_deploy > 0.004
 	if not _shoulder_rig.visible:
 		_shoulder_charge_visual = 0.0
 		return
@@ -1829,23 +1830,25 @@ func _update_shoulder_cannon(delta: float) -> void:
 	var jitter: Vector3 = Vector3(
 		randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)
 	) * jitter_amp
-	var base: Vector3 = Vector3(-0.40, 0.13, -0.44)
-	var stowed: Vector3 = Vector3(0.07, -0.52, 0.09)
-	var recoil_off: Vector3 = Vector3(0.0, 0.0, 0.14 * _shoulder_recoil * e)
-	var target_pos: Vector3 = base + stowed * (1.0 - e) + jitter + recoil_off
-	_shoulder_rig.position = _shoulder_rig.position.lerp(target_pos, minf(1.0, 24.0 * delta))
+
+	# Stowed it parks behind the right shoulder, completely out of frame. Firing
+	# swings it around the head in a wide arc and drops it in front of the chest.
+	var p_stow: Vector3 = Vector3(0.20, 0.66, 0.50)
+	var p_ctrl: Vector3 = Vector3(-0.80, 0.42, 0.26)
+	var p_front: Vector3 = Vector3(-0.36, 0.00, -0.60)
+	var q0: Vector3 = p_stow.lerp(p_ctrl, e)
+	var q1: Vector3 = p_ctrl.lerp(p_front, e)
+	var target_pos: Vector3 = q0.lerp(q1, e) + jitter
+	target_pos.z += 0.16 * _shoulder_recoil * e
+	_shoulder_rig.position = target_pos
 
 	var slide_roll: float = deg_to_rad(-8.0) if _is_sliding else 0.0
-	var stow_amount: float = 1.0 - e
-	var target_rot := Vector3(
-		-0.04 + 1.16 * stow_amount - 0.18 * _shoulder_recoil * e,
-		-0.10 - 0.22 * stow_amount + 0.03 * _shoulder_recoil * e,
-		0.06 + slide_roll - 0.38 * stow_amount
-	)
-	var s: float = minf(1.0, 18.0 * delta)
-	_shoulder_rig.rotation.x = lerpf(_shoulder_rig.rotation.x, target_rot.x, s)
-	_shoulder_rig.rotation.y = lerpf(_shoulder_rig.rotation.y, target_rot.y, s)
-	_shoulder_rig.rotation.z = lerpf(_shoulder_rig.rotation.z, target_rot.z, s)
+	var rot_stow := Vector3(-1.30, 0.85, 0.55)
+	var rot_front := Vector3(-0.04, -0.10, 0.06)
+	var target_rot: Vector3 = rot_stow.lerp(rot_front, e)
+	target_rot.x -= 0.18 * _shoulder_recoil * e
+	target_rot.z += slide_roll
+	_shoulder_rig.rotation = target_rot
 
 	if _shoulder_barrel != null:
 		_shoulder_barrel.position.z = lerpf(_shoulder_barrel.position.z, -0.44 + 0.06 * c, minf(1.0, 16.0 * delta))
