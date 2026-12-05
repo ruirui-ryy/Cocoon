@@ -30,6 +30,7 @@ const QUICK_JUMP_ITEMS: Array[Dictionary] = [
 	{"label": "挑战 · 余砂铸坊", "path": "res://scenes/tutorial/09_Foundry.tscn"},
 	{"label": "挑战 · 回砂船坞", "path": "res://scenes/tutorial/10_Drawbridge.tscn"},
 	{"label": "挑战 · 磁砂竞技场", "path": "res://scenes/tutorial/11_Arena.tscn"},
+	{"label": "测试 · 高密度测试场", "path": "res://scenes/tutorial/12_ArenaTest.tscn"},
 ]
 
 enum SculptMode {

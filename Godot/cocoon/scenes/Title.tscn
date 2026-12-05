@@ -134,13 +134,20 @@ text = "自由探索"
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 focus_neighbor_top = NodePath("../ExploreButton")
-focus_neighbor_bottom = NodePath("../SettingsButton")
+focus_neighbor_bottom = NodePath("../TestArenaButton")
 text = "双人联机竞技场"
+
+[node name="TestArenaButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+focus_neighbor_top = NodePath("../DuoButton")
+focus_neighbor_bottom = NodePath("../SettingsButton")
+text = "高密度物理测试场"
 
 [node name="SettingsButton" type="Button" parent="TitleUI/Root/MenuPanel/VBox"]
 custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
-focus_neighbor_top = NodePath("../DuoButton")
+focus_neighbor_top = NodePath("../TestArenaButton")
 focus_neighbor_bottom = NodePath("../QuitButton")
 text = "设置"
 

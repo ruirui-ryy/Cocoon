@@ -3,6 +3,7 @@ extends Node3D
 const UI = preload("res://scripts/CocoonUI.gd")
 const TUTORIAL_START: String = "res://scenes/tutorial/01_Movement.tscn"
 const EXPLORE_SCENE: String = "res://scenes/tutorial/05_Explore.tscn"
+const TEST_ARENA: String = "res://scenes/tutorial/12_ArenaTest.tscn"
 const DUO_ARENA: String = "res://scenes/tutorial/11_ArenaDuo.tscn"
 
 var _orbit_angle: float = 0.45
@@ -26,6 +27,7 @@ func _ready() -> void:
 	start_btn.pressed.connect(func(): _go_to(TUTORIAL_START))
 	explore_btn.pressed.connect(func(): _go_to(EXPLORE_SCENE))
 	$TitleUI/Root/MenuPanel/VBox/DuoButton.pressed.connect(func(): _go_to(DUO_ARENA))
+	$TitleUI/Root/MenuPanel/VBox/TestArenaButton.pressed.connect(func(): _go_to(TEST_ARENA))
 	settings_btn.pressed.connect(func(): GameState.open_settings(settings_btn, settings_btn.get_parent()))
 	quit_btn.pressed.connect(func(): get_tree().quit())
 	start_btn.grab_focus()
