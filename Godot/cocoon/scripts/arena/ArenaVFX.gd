@@ -210,3 +210,49 @@ static func _replicate_effect(parent: Node, kind: int, start: Vector3, target: V
 	var scene := parent.get_tree().current_scene if parent.is_inside_tree() else null
 	if scene != null and scene.has_method("replicate_combat_effect"):
 		scene.replicate_combat_effect(kind, start, target, radius, color, duration)
+
+
+static func spawn_detonation_beam(parent: Node, from_pos: Vector3, to_pos: Vector3, color: Color = Color(0.38, 0.92, 1.0), duration: float = 0.14) -> void:
+	if not is_instance_valid(parent) or from_pos.distance_to(to_pos) < 0.6:
+		return
+	var tang := from_pos.direction_to(to_pos)
+	var cam := parent.get_viewport().get_camera_3d() if parent.get_viewport() != null else null
+	var view_dir := cam.global_position.direction_to(from_pos.lerp(to_pos, 0.5)) if cam != null else Vector3.UP
+	var side := tang.cross(view_dir)
+	if side.length_squared() < 0.001:
+		side = tang.cross(Vector3.UP)
+	if side.length_squared() < 0.001:
+		side = Vector3.RIGHT
+	side = side.normalized()
+
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 4.0
+	var im := ImmediateMesh.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = im
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for core: bool in [false, true]:
+		var start_width := 0.024 if core else 0.075
+		var end_width := 0.036 if core else 0.115
+		var start_l := mi.to_local(from_pos - side * start_width)
+		var start_r := mi.to_local(from_pos + side * start_width)
+		var end_l := mi.to_local(to_pos - side * end_width)
+		var end_r := mi.to_local(to_pos + side * end_width)
+		im.surface_set_color(Color(0.92, 0.99, 1.0, 0.95) if core else Color(color, 0.55))
+		for vertex: Vector3 in [start_l, start_r, end_r, start_l, end_r, end_l]:
+			im.surface_add_vertex(vertex)
+	im.surface_end()
+	var tween := mi.create_tween().set_parallel(true)
+	tween.tween_property(mat, "albedo_color:a", 0.0, duration)
+	tween.tween_property(mat, "emission_energy_multiplier", 0.0, duration)
+	tween.chain().tween_callback(mi.queue_free)

@@ -29,6 +29,34 @@ func _ready() -> void:
 	if ground_h != null:
 		aim.y = float(ground_h) + 1.0
 
+	_check_wave_conservation(sand)
+	var hud := arena.get_node("ArenaTestHUD") as ArenaTestHUD
+	for mask: int in range(7, -1, -1):
+		ArenaPhysicsConfig.shrapnel_persistent_trails = bool(mask & 1)
+		ArenaPhysicsConfig.shrapnel_dark_smoke_layer = bool(mask & 2)
+		ArenaPhysicsConfig.shrapnel_detonation_beam = bool(mask & 4)
+		hud.refresh_tuning_controls()
+		_expect(hud._vfx_persistent.button_pressed == bool(mask & 1)
+			and hud._vfx_dark_smoke.button_pressed == bool(mask & 2)
+			and hud._vfx_detonation_beam.button_pressed == bool(mask & 4), "HUD toggles %d" % mask)
+		var shot := ArenaShrapnelBurst.burst(arena, null, origin + Vector3.UP * 40.0, forward, aim, 2.4, 1.5, 0.0, false, 1.0, player)
+		shot.set_physics_process(false)
+		shot._physics_process(0.02)
+		_expect(shot._core_im.get_surface_count() == 1 and shot._smoke_im.get_surface_count() == int(bool(mask & 2)), "ribbon layers %d" % mask)
+		for pellet: Dictionary in shot._pellets:
+			pellet.life = 0.0
+		shot._physics_process(0.02)
+		_expect(shot._fading_trails.is_empty() == not bool(mask & 1), "trail persistence %d" % mask)
+		shot._physics_process(1.0)
+		_expect(shot.is_queued_for_deletion(), "finished burst %d" % mask)
+	ArenaVFX.spawn_detonation_beam(arena, player.get_shoulder_muzzle_world_pos(), aim)
+	ArenaPhysicsConfig.shrapnel_trail_max_length = 12.0
+	hud.refresh_tuning_controls()
+	_expect(is_equal_approx(hud._sliders["shrapnel_trail_max_length"].value, 12.0), "trail length slider refreshed")
+	ArenaPhysicsConfig.reset_defaults()
+	hud.refresh_tuning_controls()
+	_expect(ArenaPhysicsConfig.shrapnel_persistent_trails and ArenaPhysicsConfig.shrapnel_dark_smoke_layer
+		and ArenaPhysicsConfig.shrapnel_detonation_beam, "VFX defaults restored")
 	_expect(ArenaShrapnelBurst.burst(arena, sand, origin, forward, aim, 2.4, 1.5, 0.0, false, 1.0, player) != null, "shrapnel burst spawned")
 	_expect(ArenaSandWave.spawn(arena, sand, player, origin, forward, 1.0) != null, "sand wave spawned")
 
@@ -49,6 +77,30 @@ func _ready() -> void:
 
 	await get_tree().create_timer(1.6).timeout
 	_finish()
+
+
+func _check_wave_conservation(sand: SandTerrain) -> void:
+	var old_heights := sand.heights.duplicate()
+	var old_magnetized := sand.magnetized.duplicate()
+	var center := floori(sand.grid_size * 0.5)
+	var cell_pos := center * SandTerrain.CELL_SIZE - sand._half_span
+	var front := sand.to_global(Vector3(cell_pos, 0.0, cell_pos))
+	for z: int in range(center - 6, center + 7):
+		for x: int in range(center - 4, center + 4):
+			var idx := z * sand.grid_size + x
+			sand.heights[idx] = sand.maximum_height - 0.5
+			sand.magnetized[idx] = 1.0 if x >= center else 0.0
+	for blocked: bool in [true, false]:
+		if not blocked:
+			var receiver := center * sand.grid_size + center
+			sand.magnetized[receiver] = 0.0
+			sand.heights[receiver] = sand.maximum_height - 0.02
+		var before: float = sand.get_sand_volume_stats().total_volume
+		var placed := sand.apply_sand_wave_step(front, Vector3.RIGHT, 1.5, 1.0, 0.1)
+		var after: float = sand.get_sand_volume_stats().total_volume
+		_expect((placed == 0.0 if blocked else placed > 0.0) and absf(after - before) < 0.01, "wave conserves sand, blocked=%s" % blocked)
+	sand.heights = old_heights
+	sand.magnetized = old_magnetized
 
 
 func _expect(ok: bool, what: String) -> void:

@@ -340,6 +340,8 @@ func _shatter_chunk(player: Player, sand: SandTerrain, sound: SoundManager, chun
 		player.get_parent(), sand, origin, forward, origin + forward * 18.0,
 		volume, radius, absorbed, powered, charge, player
 	)
+	if ArenaPhysicsConfig.shrapnel_detonation_beam:
+		ArenaVFX.spawn_detonation_beam(player.get_parent(), player.get_shoulder_muzzle_world_pos(), origin, Color(0.42, 0.94, 1.0), 0.14)
 	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin, 0.9 + radius * 0.3, Color(0.86, 0.94, 1.0), 0.16)
 	player.sand_sliced.emit(origin, null)
 
@@ -361,8 +363,10 @@ func _shatter_unstable_wall(player: Player, sand: SandTerrain, sound: SoundManag
 	chunk.queue_free()
 	ArenaShrapnelBurst.burst(
 		player.get_parent(), sand, origin, forward, origin + forward * 16.0,
-		volume * 1.35, chunk_radius, absorbed, powered, charge, player
+		volume, chunk_radius, absorbed, powered, charge, player, 3
 	)
+	if ArenaPhysicsConfig.shrapnel_detonation_beam:
+		ArenaVFX.spawn_detonation_beam(player.get_parent(), player.get_shoulder_muzzle_world_pos(), origin, Color(0.42, 0.94, 1.0), 0.15)
 	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 1.4, Color(0.86, 0.94, 1.0), 0.18)
 	ArenaVFX.spawn_armor_shatter(player.get_parent(), wall_pos, -forward + Vector3.UP * 0.5)
 	player.sand_sliced.emit(wall_pos, null)

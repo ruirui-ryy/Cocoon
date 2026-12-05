@@ -4624,6 +4624,8 @@ func apply_sand_wave_step(
 	var c: Vector2 = Vector2(local_front.x, local_front.z)
 	var carve_rate: float = 7.0 * clampf(height, 0.35, 2.0)
 	var taken_total: float = 0.0
+	var take_idx := PackedInt32Array()
+	var take_amt := PackedFloat32Array()
 
 	var recv_idx: PackedInt32Array = PackedInt32Array()
 	var recv_w: PackedFloat32Array = PackedFloat32Array()
@@ -4648,7 +4650,8 @@ func apply_sand_wave_step(
 				var avail: float = maxf(heights[idx] - floor_limit, 0.0)
 				var take: float = minf(avail, carve_rate * delta * lateral_fall * clampf(-along / band_back, 0.10, 1.0))
 				if take > 0.0001:
-					heights[idx] -= take
+					take_idx.append(idx)
+					take_amt.append(take)
 					taken_total += take
 			else:
 				var w: float = lateral_fall * clampf(1.0 - along / band_front * 0.55, 0.0, 1.0)
@@ -4666,13 +4669,20 @@ func apply_sand_wave_step(
 		return 0.0
 
 	var placed: float = 0.0
+	var additions := PackedFloat32Array()
 	for k: int in range(recv_idx.size()):
 		var idx: int = recv_idx[k]
 		var add: float = minf(taken_total * (recv_w[k] / total_w), maxf(maximum_height - heights[idx], 0.0))
-		if add <= 0.0:
-			continue
-		heights[idx] += add
+		additions.append(add)
 		placed += add
+
+	if placed <= 0.0001:
+		return 0.0
+	for k: int in range(recv_idx.size()):
+		heights[recv_idx[k]] += additions[k]
+	var scale: float = clampf(placed / taken_total, 0.0, 1.0)
+	for k: int in range(take_idx.size()):
+		heights[take_idx[k]] -= take_amt[k] * scale
 
 	_mark_active_rect(x0 - 1, x1 + 1, z0 - 1, z1 + 1)
 	_mark_mesh_dirty_rect(x0, x1, z0, z1)

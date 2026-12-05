@@ -25,6 +25,11 @@ static var cannon_full_charge_impulse_scale: float = 1.55
 # Shrapnel Burst (kinetic shotgun)
 static var shrapnel_min_pellets: int = 7
 static var shrapnel_max_pellets: int = 14
+static var shrapnel_persistent_trails: bool = true
+static var shrapnel_dark_smoke_layer: bool = true
+static var shrapnel_detonation_beam: bool = true
+static var shrapnel_trail_fade_time: float = 0.26
+static var shrapnel_trail_max_length: float = 7.5
 static var shrapnel_speed: float = 36.0
 static var shrapnel_spread_deg: float = 11.5
 static var shrapnel_pellet_damage: float = 14.0
@@ -114,6 +119,11 @@ static func reset_defaults() -> void:
 
 	shrapnel_min_pellets = 7
 	shrapnel_max_pellets = 14
+	shrapnel_persistent_trails = true
+	shrapnel_dark_smoke_layer = true
+	shrapnel_detonation_beam = true
+	shrapnel_trail_fade_time = 0.26
+	shrapnel_trail_max_length = 7.5
 	shrapnel_speed = 36.0
 	shrapnel_spread_deg = 11.5
 	shrapnel_pellet_damage = 14.0

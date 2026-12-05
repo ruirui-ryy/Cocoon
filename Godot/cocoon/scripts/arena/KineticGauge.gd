@@ -62,10 +62,10 @@ func _draw() -> void:
 	var status: String
 	if cooldown > 0.001 and not charging:
 		status = "冷却 %.2fs" % (cooldown * ArenaPhysicsConfig.cannon_cooldown)
+	elif charging and wave_ready:
+		status = "沙浪就绪 %d%% · 松手释放" % int(round(charge * 100.0))
 	elif charging:
 		status = "蓄力 %d%% · %.2fs" % [int(round(charge * 100.0)), charge_time * (1.0 - charge)]
-	elif wave_ready:
-		status = "沙浪就绪"
 	else:
 		status = "Q 按住蓄力"
 	var status_color: Color = GOLD if wave_ready else Color(0.62, 0.80, 0.86)

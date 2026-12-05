@@ -18,8 +18,12 @@ var _player: Player
 var _pellets: Array[Dictionary] = []
 var _shard_mesh: SphereMesh
 var _shard_material: StandardMaterial3D
-var _streak_mesh: CylinderMesh
-var _streak_material: StandardMaterial3D
+static var _radial_tex: GradientTexture2D
+var _core_im := ImmediateMesh.new()
+var _smoke_im := ImmediateMesh.new()
+var _core_mesh: MeshInstance3D
+var _smoke_mesh: MeshInstance3D
+var _fading_trails: Array[Dictionary] = []
 var _flash_light: OmniLight3D
 var _light_life: float = 0.18
 var _volume_per_pellet: float = 0.05
@@ -39,7 +43,8 @@ static func burst(
 	absorbed: float,
 	powered: bool,
 	charge: float,
-	player: Player
+	player: Player,
+	bonus_pellets: int = 0
 ) -> ArenaShrapnelBurst:
 	if parent == null or not is_instance_valid(parent):
 		return null
@@ -49,11 +54,11 @@ static func burst(
 	shot._player = player
 	parent.add_child(shot)
 	shot.global_position = origin
-	shot._setup(forward, aim_point, volume, radius, absorbed, powered, charge)
+	shot._setup(forward, aim_point, volume, radius, absorbed, powered, charge, bonus_pellets)
 	return shot
 
 
-func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, absorbed: float, powered: bool, charge: float) -> void:
+func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, absorbed: float, powered: bool, charge: float, bonus_pellets: int) -> void:
 	_absorbed = clampf(absorbed, 0.0, 1.0)
 	_powered = powered
 	_damage_scale = 1.0 + clampf(charge, 0.0, 1.0) * 0.35
@@ -65,6 +70,7 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 		volume_norm
 	)))
 	count += int(round(clampf(charge, 0.0, 1.0) * 2.0))
+	count += bonus_pellets
 	count = clampi(count, 5, 18)
 	_volume_per_pellet = volume / float(count)
 
@@ -84,25 +90,8 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 	_shard_material.emission = _pellet_color()
 	_shard_material.emission_energy_multiplier = 5.2
 
-	# Long tapered tail: one cone, thin at the warhead and flaring open behind it.
-	# Additive so it reads as a tracer flame instead of a solid beam.
-	_streak_mesh = CylinderMesh.new()
-	_streak_mesh.top_radius = 0.0
-	_streak_mesh.bottom_radius = 0.085
-	_streak_mesh.height = 1.0
-	_streak_mesh.radial_segments = 6
-	_streak_mesh.rings = 1
-
-	_streak_material = StandardMaterial3D.new()
-	_streak_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_streak_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_streak_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_streak_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_streak_material.albedo_color = _pellet_color()
-	_streak_material.albedo_color.a = 0.42
-	_streak_material.emission_enabled = true
-	_streak_material.emission = _pellet_color()
-	_streak_material.emission_energy_multiplier = 2.6
+	_core_mesh = _make_trail_mesh(_core_im, false)
+	_smoke_mesh = _make_trail_mesh(_smoke_im, true)
 
 	var assist_target: Node3D = _find_assist_target(forward, aim_point)
 	var speed: float = ArenaPhysicsConfig.shrapnel_speed * (1.0 + ArenaPhysicsConfig.shrapnel_charge_speed_bonus * clampf(charge, 0.0, 1.0))
@@ -114,32 +103,18 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 			if to_target.length_squared() > 0.5:
 				dir = forward.lerp(to_target.normalized(), 0.82).normalized()
 				dir = _spread_direction(dir, spread * 0.35)
-		var root: Node3D = Node3D.new()
-		root.name = "Shard"
 		var shard: MeshInstance3D = MeshInstance3D.new()
 		shard.mesh = _shard_mesh
 		shard.material_override = _shard_material
 		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(shard)
-		# The trail lives under a holder that is rotated once, so the cone's +Y
-		# axis always maps onto the shard's local +Z (straight behind it).
-		var holder: Node3D = Node3D.new()
-		holder.name = "Trail"
-		holder.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
-		root.add_child(holder)
-		var streak: MeshInstance3D = MeshInstance3D.new()
-		streak.mesh = _streak_mesh
-		streak.material_override = _streak_material
-		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(streak)
-		add_child(root)
-		root.global_position = global_position
+		add_child(shard)
+		shard.global_position = global_position
 		var pellet := {
 			"pos": global_position,
 			"vel": dir * speed * randf_range(0.86, 1.14),
-			"node": root,
-			"shard": shard,
-			"streak": streak,
+			"node": shard,
+			"origin": global_position,
+			"tail_end": global_position,
 			"roll": randf() * TAU,
 			"life": ArenaPhysicsConfig.shrapnel_pellet_lifetime * randf_range(0.85, 1.15),
 			"number": i % 3 == 0,
@@ -178,7 +153,7 @@ func _spread_direction(forward: Vector3, spread_rad: float) -> Vector3:
 	return (forward + right * sin(angle) * radius + up * cos(angle) * radius).normalized()
 
 
-func _find_assist_target(forward: Vector3, aim_point: Vector3) -> Node3D:
+func _find_assist_target(forward: Vector3, _aim_point: Vector3) -> Node3D:
 	if _player == null or not is_instance_valid(_player):
 		return null
 	var cos_cone: float = cos(deg_to_rad(ArenaPhysicsConfig.shrapnel_assist_cone_deg))
@@ -195,8 +170,7 @@ func _find_assist_target(forward: Vector3, aim_point: Vector3) -> Node3D:
 		var align: float = forward.dot(offset / dist)
 		if align < cos_cone:
 			continue
-		var aim_align: float = forward.dot((aim_point - global_position).normalized())
-		var score: float = align * 1.4 + aim_align * 0.4 - dist * 0.012
+		var score: float = align * 1.5 - dist * 0.012
 		if score > best_score:
 			best_score = score
 			best = enemy
@@ -214,20 +188,97 @@ func _place_tracer(pellet: Dictionary) -> void:
 		return
 	var dir: Vector3 = vel / speed
 	root.global_position = pellet["pos"]
-	root.look_at(root.global_position + dir, Vector3.UP)
-	var shard := pellet["shard"] as MeshInstance3D
-	if shard != null and is_instance_valid(shard):
-		shard.rotation.z = float(pellet["roll"])
-		# Stretch the lump along the flight axis so it reads as a slug.
-		shard.scale = Vector3(1.0, 1.0, 1.85)
-	var streak := pellet["streak"] as MeshInstance3D
-	if streak != null and is_instance_valid(streak):
-		# The cone is built along +Y inside a holder rotated -90 degrees about X,
-		# so +Y maps onto local +Z: the tail always trails straight behind the
-		# shard, along its own trajectory.
-		var length: float = clampf(speed * 0.075, 1.15, 2.6)
-		streak.scale = Vector3(1.0, length, 1.0)
-		streak.position = Vector3(0.0, -length * 0.55, 0.0)
+	var up := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.999 else Vector3.UP
+	root.look_at(root.global_position + dir, up)
+	root.rotate_object_local(Vector3.BACK, float(pellet["roll"]))
+	root.scale = Vector3(1.0, 1.0, 1.85)
+
+
+func _make_trail_mesh(im: ImmediateMesh, smoke: bool) -> MeshInstance3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if smoke:
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	else:
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.emission_enabled = true
+		mat.emission = _pellet_color()
+		mat.emission_energy_multiplier = 4.2
+		mat.render_priority = 1
+	var mi := MeshInstance3D.new()
+	mi.mesh = im
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+
+func _trail_tail(origin: Vector3, pos: Vector3, vel: Vector3) -> Vector3:
+	var seg := pos - origin
+	if ArenaPhysicsConfig.shrapnel_persistent_trails:
+		return pos - seg.limit_length(maxf(ArenaPhysicsConfig.shrapnel_trail_max_length, 0.5))
+	var length := minf(seg.length(), clampf(vel.length() * 0.075, 1.15, 2.6))
+	var dir := vel.normalized() if vel.length_squared() > 0.0001 else Vector3.FORWARD
+	return pos - dir * length
+
+
+func _rebuild_trails() -> void:
+	_core_im.clear_surfaces()
+	_smoke_im.clear_surfaces()
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var started := false
+	for pellet: Dictionary in _pellets:
+		started = _draw_segment(pellet.pos, pellet.tail_end, 1.0, 1.0, cam, started)
+	for trail: Dictionary in _fading_trails:
+		var t := clampf(trail.age / trail.duration, 0.0, 1.0)
+		var tail: Vector3 = trail.tail.lerp(trail.head, t * 0.45)
+		started = _draw_segment(trail.head, tail, pow(1.0 - t, 1.4), lerpf(1.0, 0.25, t), cam, started)
+	if started:
+		_core_im.surface_end()
+		if ArenaPhysicsConfig.shrapnel_dark_smoke_layer:
+			_smoke_im.surface_end()
+
+
+func _draw_segment(head: Vector3, tail: Vector3, alpha: float, width: float, cam: Camera3D, started: bool) -> bool:
+	if head.distance_squared_to(tail) <= 0.0001:
+		return started
+	var smoke := ArenaPhysicsConfig.shrapnel_dark_smoke_layer
+	if not started:
+		_core_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		if smoke:
+			_smoke_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tang := tail.direction_to(head)
+	var view_dir := cam.global_position.direction_to(head.lerp(tail, 0.5)) if cam != null else Vector3.UP
+	var side := tang.cross(view_dir)
+	if side.length_squared() < 0.001:
+		side = tang.cross(Vector3.UP)
+	if side.length_squared() < 0.001:
+		side = tang.cross(Vector3.RIGHT)
+	side = side.normalized() * width
+	var dist := cam.global_position.distance_to(head) if cam != null else 10.0
+	_add_ribbon(_core_im, head, tail, side * maxf(0.026, dist * 0.0024), side * 0.005, Color(_pellet_color(), 0.95 * alpha))
+	if smoke:
+		_add_ribbon(_smoke_im, head, tail, side * maxf(0.082, dist * 0.0062), side * 0.022, Color(0.07, 0.06, 0.06, 0.65 * alpha))
+	return true
+
+
+func _add_ribbon(im: ImmediateMesh, head: Vector3, tail: Vector3, head_side: Vector3, tail_side: Vector3, color: Color) -> void:
+	var tl := to_local(tail - tail_side)
+	var tr := to_local(tail + tail_side)
+	var hl := to_local(head - head_side)
+	var hr := to_local(head + head_side)
+	for i: int in range(6):
+		var is_tail := i == 0 or i == 1 or i == 3
+		im.surface_set_color(Color(color, 0.0) if is_tail else color)
+		match i:
+			0, 3: im.surface_add_vertex(tl)
+			1: im.surface_add_vertex(tr)
+			2, 4: im.surface_add_vertex(hr)
+			5: im.surface_add_vertex(hl)
 
 
 func _physics_process(delta: float) -> void:
@@ -238,8 +289,11 @@ func _physics_process(delta: float) -> void:
 			_flash_light.queue_free()
 			_flash_light = null
 
-	if _pellets.is_empty():
-		return
+	for i: int in range(_fading_trails.size() - 1, -1, -1):
+		var trail := _fading_trails[i]
+		trail.age += delta
+		if trail.age >= trail.duration or not ArenaPhysicsConfig.shrapnel_persistent_trails:
+			_fading_trails.remove_at(i)
 
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var mask: int = 0xFFFFFFFF ^ 4  # everything except the player body
@@ -258,9 +312,11 @@ func _physics_process(delta: float) -> void:
 		var query := PhysicsRayQueryParameters3D.create(pos, to, mask, exclude)
 		query.collide_with_areas = false
 		var hit: Dictionary = space.intersect_ray(query)
+		var end_pos: Vector3 = hit.get("position", pos) if not hit.is_empty() else to
+		pellet["tail_end"] = _trail_tail(pellet.origin, end_pos, vel)
 		if not hit.is_empty():
 			_impact(hit, vel.normalized(), pellet)
-			_free_pellet(pellet)
+			_free_pellet(pellet, end_pos)
 			continue
 
 		pellet["pos"] = to
@@ -271,15 +327,19 @@ func _physics_process(delta: float) -> void:
 		pellet["life"] = float(pellet["life"]) - delta
 		if float(pellet["life"]) <= 0.0:
 			_expire(pellet)
-			_free_pellet(pellet)
+			_free_pellet(pellet, end_pos)
 			continue
 		alive.append(pellet)
 	_pellets = alive
-	if _pellets.is_empty():
+	_rebuild_trails()
+	if _pellets.is_empty() and _fading_trails.is_empty() and _flash_light == null:
 		queue_free()
 
 
-func _free_pellet(pellet: Dictionary) -> void:
+func _free_pellet(pellet: Dictionary, end_pos: Vector3) -> void:
+	if ArenaPhysicsConfig.shrapnel_persistent_trails:
+		_fading_trails.append({"head": end_pos, "tail": pellet.tail_end, "age": 0.0,
+			"duration": maxf(ArenaPhysicsConfig.shrapnel_trail_fade_time, 0.05)})
 	var node := pellet["node"] as Node3D
 	if node != null and is_instance_valid(node):
 		node.queue_free()
@@ -329,11 +389,12 @@ func _spawn_impact_flash(point: Vector3, dir: Vector3) -> void:
 	if host == null or not is_instance_valid(host):
 		host = self
 	var quad: QuadMesh = QuadMesh.new()
-	quad.size = Vector2(0.42, 0.42)
+	quad.size = Vector2(0.55, 0.55)
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_texture = _get_radial_tex()
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	mat.albedo_color = Color(0.95, 0.98, 1.0, 0.95)
 	mat.emission_enabled = true
@@ -351,3 +412,37 @@ func _spawn_impact_flash(point: Vector3, dir: Vector3) -> void:
 	tw.tween_property(flash, "scale", Vector3(2.2, 2.2, 1.0), 0.14)
 	tw.tween_property(mat, "albedo_color:a", 0.0, 0.14)
 	tw.chain().tween_callback(flash.queue_free)
+	if ArenaPhysicsConfig.shrapnel_dark_smoke_layer:
+		var dust_mat := StandardMaterial3D.new()
+		dust_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		dust_mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+		dust_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		dust_mat.albedo_texture = _get_radial_tex()
+		dust_mat.albedo_color = Color(0.08, 0.07, 0.06, 0.58)
+		var dust := MeshInstance3D.new()
+		dust.mesh = quad
+		dust.material_override = dust_mat
+		dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		host.add_child(dust)
+		dust.global_position = point
+		dust.scale = Vector3(0.6, 0.6, 1.0)
+		var fade := dust.create_tween().set_parallel(true)
+		fade.tween_property(dust, "scale", Vector3(2.4, 2.4, 1.0), 0.24)
+		fade.tween_property(dust_mat, "albedo_color:a", 0.0, 0.24)
+		fade.chain().tween_callback(dust.queue_free)
+
+
+static func _get_radial_tex() -> GradientTexture2D:
+	if _radial_tex == null:
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0.0, 0.42, 1.0])
+		gradient.colors = PackedColorArray([Color.WHITE, Color(1, 0.92, 0.8, 0.45), Color(1, 0.75, 0.5, 0)])
+		_radial_tex = GradientTexture2D.new()
+		_radial_tex.width = 64
+		_radial_tex.height = 64
+		_radial_tex.fill = GradientTexture2D.FILL_RADIAL
+		_radial_tex.fill_from = Vector2(0.5, 0.5)
+		_radial_tex.fill_to = Vector2(0.5, 0.0)
+		_radial_tex.gradient = gradient
+	return _radial_tex

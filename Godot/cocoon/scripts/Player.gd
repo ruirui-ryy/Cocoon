@@ -1765,6 +1765,12 @@ func get_effective_charge_duration() -> float:
 	return lerpf(ArenaPhysicsConfig.charge_time_max, ArenaPhysicsConfig.charge_time_min, pow(k, 0.85))
 
 
+func get_shoulder_muzzle_world_pos() -> Vector3:
+	if _shoulder_barrel != null and is_instance_valid(_shoulder_barrel) and _shoulder_deploy > 0.25:
+		return _shoulder_barrel.to_global(Vector3(0.0, 0.0, -0.14))
+	return camera.to_global(Vector3(-0.64, -0.13, -0.82))
+
+
 func trigger_shoulder_recoil(power: float) -> void:
 	var p: float = clampf(power, 0.0, 1.0)
 	_shoulder_recoil = clampf(0.65 + p * 0.65, 0.65, 1.30)

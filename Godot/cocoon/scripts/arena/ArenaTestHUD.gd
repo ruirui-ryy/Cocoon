@@ -19,6 +19,15 @@ const GROUPS = {
 		"blast_cooldown": [0.25, 1.50, 0.05], "push_blast_impulse": [300, 1400, 20],
 		"pull_blast_impulse": [300, 1400, 20], "blast_range": [8.0, 26.0, 0.5],
 		"blast_cone_angle_deg": [12.0, 48.0, 1.0], "wall_launch_speed": [14.0, 40.0, 1.0]},
+	"动能炮与霰弹": {
+		"cannon_cooldown": [0.25, 1.50, 0.05], "charge_time_max": [0.30, 1.50, 0.05],
+		"charge_time_min": [0.05, 0.60, 0.05], "shrapnel_speed": [18.0, 60.0, 1.0],
+		"shrapnel_spread_deg": [4.0, 24.0, 0.5], "shrapnel_pellet_damage": [4.0, 35.0, 1.0],
+		"shrapnel_trail_fade_time": [0.05, 0.60, 0.02], "shrapnel_trail_max_length": [2.0, 16.0, 0.5]},
+	"动能沙浪": {
+		"sand_wave_speed": [8.0, 28.0, 0.5], "sand_wave_distance": [6.0, 24.0, 0.5],
+		"sand_wave_half_width": [1.5, 6.0, 0.25], "sand_wave_height": [0.5, 2.5, 0.05],
+		"sand_wave_damage": [10.0, 100.0, 2.0]},
 	"统一碰撞": {
 		"damage_k": [0.004, 0.040, 0.001], "armor_break_energy": [1500, 10000, 250],
 		"min_impact_speed": [2, 10, 0.5], "restitution": [0.05, 0.85, 0.05]},
@@ -42,6 +51,9 @@ var _banner_time := 0.0
 var _gauge: KineticGauge
 var _tuning_dim := ColorRect.new()
 var _leveling: CheckBox
+var _vfx_persistent: CheckBox
+var _vfx_dark_smoke: CheckBox
+var _vfx_detonation_beam: CheckBox
 var _hazard: CheckBox
 var _config_script: Script = ArenaPhysicsConfig
 var _sliders := {}
@@ -112,6 +124,21 @@ func _build_tuning(root: Control) -> void:
 	_leveling = _check(modes, "启用松砂重力流平", _toggle_leveling)
 	_hazard = _check(modes, "磁体危险规则 (撞击红热 · E 拉回)", magnet_hazard_toggled.emit)
 	_hazard.set_pressed_no_signal(true)
+	box.add_child(UI.label("霰弹视觉对比 (A/B 调试开关)", 17, UI.AMBER))
+	var vfx_row := HFlowContainer.new()
+	box.add_child(vfx_row)
+	_vfx_persistent = _check(vfx_row, "1. 滞留弹道拖尾 (Ribbon)", func(enabled: bool):
+		ArenaPhysicsConfig.shrapnel_persistent_trails = enabled
+		tuning_changed.emit()
+	)
+	_vfx_dark_smoke = _check(vfx_row, "2. 双层黑烟外廓 + 柔和火星", func(enabled: bool):
+		ArenaPhysicsConfig.shrapnel_dark_smoke_layer = enabled
+		tuning_changed.emit()
+	)
+	_vfx_detonation_beam = _check(vfx_row, "3. 左肩炮动能引爆束", func(enabled: bool):
+		ArenaPhysicsConfig.shrapnel_detonation_beam = enabled
+		tuning_changed.emit()
+	)
 	for group: String in GROUPS:
 		box.add_child(UI.label(group, 17, UI.AMBER))
 		for key: String in GROUPS[group]:
@@ -168,6 +195,9 @@ func refresh_tuning_controls() -> void:
 		var actual: float = _config_script.get(key)
 		_sliders[key].set_value_no_signal(actual)
 		_values[key].text = String.num(actual, 3)
+	_vfx_persistent.set_pressed_no_signal(ArenaPhysicsConfig.shrapnel_persistent_trails)
+	_vfx_dark_smoke.set_pressed_no_signal(ArenaPhysicsConfig.shrapnel_dark_smoke_layer)
+	_vfx_detonation_beam.set_pressed_no_signal(ArenaPhysicsConfig.shrapnel_detonation_beam)
 	_leveling.set_pressed_no_signal(ArenaPhysicsConfig.leveling_enabled)
 
 
