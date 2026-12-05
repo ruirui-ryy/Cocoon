@@ -15,9 +15,9 @@ signal panel_visibility_changed(is_open: bool)
 const UI = preload("res://scripts/CocoonUI.gd")
 const GROUPS = {
 	"推吸原语": {
-		"push_tap_impulse": [150, 1400, 20], "pull_tap_impulse": [150, 1400, 20],
-		"push_hold_force": [200, 2000, 25], "pull_hold_force": [200, 2000, 25],
-		"area_field_radius": [3, 12, 0.5]},
+		"blast_cooldown": [0.25, 1.50, 0.05], "push_blast_impulse": [300, 1400, 20],
+		"pull_blast_impulse": [300, 1400, 20], "blast_range": [8.0, 26.0, 0.5],
+		"blast_cone_angle_deg": [12.0, 48.0, 1.0], "wall_launch_speed": [14.0, 40.0, 1.0]},
 	"统一碰撞": {
 		"damage_k": [0.004, 0.040, 0.001], "armor_break_energy": [1500, 10000, 250],
 		"min_impact_speed": [2, 10, 0.5], "restitution": [0.05, 0.85, 0.05]},
@@ -57,7 +57,7 @@ func _ready() -> void:
 	for control in [_health, _meter, _movement]:
 		status.add_child(control)
 	var strip := _card(root, 0.5, 1, Vector4(-440, -58, 440, -8))
-	var hint := UI.label("左键 塑形 · 右键 消磁 · Shift/C 滑铲 · Q 推 · E 吸 · R 全重置 · F2 刷怪(保留地形) · F3 平地 · Tab/F1 调参", 13)
+	var hint := UI.label("左键 塑形 · 右键 消磁 · Shift/C 滑铲 · Q 霰弹推 · E 霰弹吸 (震荡磁墙→不稳态→掰离发射) · R 全重置 · F2 刷怪 · F3 平地 · Tab/F1 调参", 13)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	strip.add_child(hint)
 	_card(root, 0.5, 0.5, Vector4(-170, 35, 170, 35)).add_child(_prompt)
@@ -197,7 +197,7 @@ func _input(event: InputEvent) -> void:
 
 func update_telemetry(elapsed: float, kills: int, counts: Dictionary, report: Dictionary, stats: Dictionary, baseline: float) -> void:
 	_time.text = "%02d:%02d · 击杀 %d" % [floori(elapsed / 60), int(elapsed) % 60, kills]
-	_roster.text = "炮灰 %d · 磁豺 %d · 重球 %d · 无人机 %d" % [
+	_roster.text = "噬铁虫 %d · 磁豺 %d · 重球 %d · 无人机 %d" % [
 		counts.get(ArenaFodder, 0), counts.get(ArenaJackal, 0), counts.get(ArenaRoller, 0), counts.get(ArenaDrone, 0)]
 	_collision.text = "最近碰撞: —"
 	if not report.is_empty():

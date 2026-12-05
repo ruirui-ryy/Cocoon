@@ -64,10 +64,10 @@ static func spawn_lightning_arc(parent: Node, from_pos: Vector3, to_pos: Vector3
 	cleanup.tween_callback(mi.queue_free)
 
 
-static func spawn_shockwave_ring(parent: Node, pos: Vector3, max_radius: float, color: Color, duration: float = 0.36) -> void:
+static func spawn_shockwave_ring(parent: Node, pos: Vector3, max_radius: float, color: Color, duration: float = 0.36, normal: Vector3 = Vector3.ZERO) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
-	_replicate_effect(parent, 0, pos, Vector3.ZERO, max_radius, color, duration)
+	_replicate_effect(parent, 0, pos, normal, max_radius, color, duration)
 	var tree: SceneTree = parent.get_tree()
 	if tree == null:
 		return
@@ -88,7 +88,11 @@ static func spawn_shockwave_ring(parent: Node, pos: Vector3, max_radius: float, 
 	mi.mesh = torus
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
-	mi.global_position = pos + Vector3(0.0, 0.15, 0.0)
+	if normal.is_zero_approx():
+		mi.global_position = pos + Vector3.UP * 0.15
+	else:
+		mi.global_position = pos
+		mi.global_basis = Basis(Quaternion(Vector3.UP, normal.normalized()))
 	mi.scale = Vector3(0.35, 0.35, 0.35)
 
 	var tw: Tween = mi.create_tween()

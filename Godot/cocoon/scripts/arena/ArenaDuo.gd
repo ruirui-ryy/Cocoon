@@ -1133,7 +1133,7 @@ func _receive_combat_effect(round_id: int, kind: int, start: Vector3, target: Ve
 	if not _running or round_id != _round_id:
 		return
 	if kind == 0:
-		ArenaVFX.spawn_shockwave_ring(self, start, radius, color, duration)
+		ArenaVFX.spawn_shockwave_ring(self, start, radius, color, duration, target)
 	else:
 		ArenaVFX.spawn_lightning_arc(self, start, target, color, duration)
 

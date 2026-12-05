@@ -596,19 +596,25 @@ static func build_fodder_bot(root: Node3D) -> Dictionary:
 	var trim_mat: StandardMaterial3D = _make_pbr_mat(Color(0.30, 0.34, 0.39), 0.80, 0.34)
 	var core_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.62, 0.22), 2.4)
 
-	_add_box(pivot, Vector3(0.56, 0.54, 0.56), Vector3(0.0, 0.62, 0.0), chassis_mat)
-	_add_box(pivot, Vector3(0.62, 0.10, 0.62), Vector3(0.0, 0.90, 0.0), trim_mat)
-	_add_sphere(pivot, 0.17, Vector3(0.0, 0.65, -0.26), core_mat, 12)
+	var shell := _add_sphere(pivot, 0.25, Vector3(0.0, 0.22, 0.0), chassis_mat)
+	shell.scale = Vector3(0.84, 0.44, 1.0)
+	for z: float in [0.08, 0.15]:
+		var plate := _add_sphere(pivot, 0.18, Vector3(0.0, 0.24, z), trim_mat)
+		plate.scale = Vector3(1.0, 0.48, 0.42)
+	_add_box(pivot, Vector3(0.15, 0.035, 0.035), Vector3(0.0, 0.21, -0.25), core_mat)
 
 	var legs: Array[Node3D] = []
 	for side: float in [-1.0, 1.0]:
-		var leg: Node3D = Node3D.new()
-		leg.position = Vector3(side * 0.19, 0.34, 0.0)
-		pivot.add_child(leg)
-		_add_box(leg, Vector3(0.14, 0.34, 0.18), Vector3(0.0, -0.17, 0.0), trim_mat)
-		legs.append(leg)
+		_add_box(pivot, Vector3(0.04, 0.05, 0.12), Vector3(side * 0.09, 0.17, -0.25), trim_mat, Vector3(0.0, side * 15.0, 0.0))
+		for z: float in [-0.15, 0.0, 0.15]:
+			var leg := Node3D.new()
+			leg.position = Vector3(side * 0.22, 0.16, z)
+			pivot.add_child(leg)
+			_add_box(leg, Vector3(0.14, 0.045, 0.045), Vector3(side * 0.025, -0.035, 0.0), trim_mat, Vector3(0.0, 0.0, -side * 32.0))
+			_add_box(leg, Vector3(0.045, 0.10, 0.04), Vector3(side * 0.08, -0.10, 0.0), chassis_mat)
+			legs.append(leg)
 
-	var bars: Dictionary = _attach_overhead_bars(root, 1.35, 0.85, false)
+	var bars: Dictionary = _attach_overhead_bars(root, 0.84, 0.56, false)
 	bars["pivot"] = pivot
 	bars["core_mat"] = core_mat
 	bars["legs"] = legs

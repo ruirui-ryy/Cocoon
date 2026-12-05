@@ -39,6 +39,7 @@ const SCULPT_PREVIEW_SHADER: Shader = preload("res://shaders/sculpt_preview.gdsh
 @export var leveling_bounds_half_extent: float = 0.0
 
 var heights: PackedFloat32Array = PackedFloat32Array()
+var unstable: PackedFloat32Array = PackedFloat32Array()
 var magnetized: PackedFloat32Array = PackedFloat32Array()
 var powered: PackedByteArray = PackedByteArray()
 var absorbed_energy: PackedFloat32Array = PackedFloat32Array()
@@ -278,8 +279,10 @@ func step_simulation(delta: float = 1.0 / 60.0) -> void:
 func _allocate_buffers() -> void:
 	heights.resize(_vertex_count)
 	heights.fill(0.0)
+	unstable.resize(_vertex_count)
 	magnetized.resize(_vertex_count)
 	magnetized.fill(0.0)
+	unstable.fill(0.0)
 	powered.resize(_vertex_count)
 	powered.fill(0)
 	absorbed_energy.resize(_vertex_count)
@@ -639,6 +642,7 @@ func apply_vacuum_suction(world_pos: Vector3, radius: float, delta: float, dig_s
 			var idx: int = z * grid_size + x
 			if magnetized[idx] > 0.0:
 				magnetized[idx] = 0.0
+				unstable[idx] = 0.0
 				absorbed_energy[idx] = 0.0
 				demag_count += 1
 				modified = true
@@ -678,6 +682,7 @@ func apply_brush_demagnetize(world_pos: Vector3, radius: float) -> int:
 				var idx: int = z * grid_size + x
 				if magnetized[idx] > 0.0:
 					magnetized[idx] = 0.0
+					unstable[idx] = 0.0
 					absorbed_energy[idx] = 0.0
 					demagnetized_count += 1
 
@@ -749,6 +754,38 @@ func _step_absorbed_energy(delta: float) -> void:
 			_absorbed_mesh_timer = 0.0
 			_mark_mesh_dirty_rect(prev_min_x, prev_max_x, prev_min_z, prev_max_z)
 			is_dirty = true
+
+
+func mark_magnetized_unstable_at_world_pos(world_pos: Vector3, radius: float = 3.2) -> int:
+	return _scan_unstable_cells(world_pos, radius, true)
+
+
+func is_unstable_at_world_pos(world_pos: Vector3, search_radius: float = 1.25) -> bool:
+	return _scan_unstable_cells(world_pos, search_radius, false) > 0
+
+
+func _scan_unstable_cells(world_pos: Vector3, radius: float, mark: bool) -> int:
+	var local_pos := to_local(world_pos)
+	var bounds := _get_brush_grid_bounds(local_pos.x, local_pos.z, radius)
+	var count := 0
+	for z: int in range(bounds.position.y, bounds.end.y + 1):
+		var dz := z * CELL_SIZE - _half_span - local_pos.z
+		for x: int in range(bounds.position.x, bounds.end.x + 1):
+			var dx := x * CELL_SIZE - _half_span - local_pos.x
+			var idx := z * grid_size + x
+			if dx * dx + dz * dz > radius * radius or magnetized[idx] < 0.5 or heights[idx] < 0.22:
+				continue
+			if mark:
+				unstable[idx] = 1.0
+				count += 1
+			elif unstable[idx] >= 0.5:
+				return 1
+	if count > 0:
+		_mark_mesh_dirty_rect(bounds.position.x, bounds.end.x, bounds.position.y, bounds.end.y)
+		if not _collision_dirty:
+			_mesh_only_dirty = true
+		is_dirty = true
+	return count
 
 
 func absorb_energy_at_world_pos(world_pos: Vector3, radius: float = 2.2, amount: float = 0.78) -> int:
@@ -826,6 +863,7 @@ func add_loose_sand_pile(world_pos: Vector3, radius: float = 2.8, peak_height: f
 			var idx: int = z * grid_size + x
 			heights[idx] = clampf(heights[idx] + add_h, minimum_height, maximum_height)
 			magnetized[idx] = 0.0
+			unstable[idx] = 0.0
 			modified = true
 
 	if modified:
@@ -937,6 +975,7 @@ func carve_crater(world_pos: Vector3, radius: float, depth: float, demagnetize: 
 			heights[idx] = clampf(heights[idx] - depth * falloff, minimum_height, maximum_height)
 			if demagnetize:
 				magnetized[idx] = 0.0
+				unstable[idx] = 0.0
 			modified = true
 
 	if modified:
@@ -986,6 +1025,7 @@ func crush_loose_sand(world_pos: Vector3, radius: float, max_crushable_height: f
 
 
 func set_height_profile(elevation: Callable, magnetize_above: float = INF) -> void:
+	unstable.fill(0.0)
 	_clear_absorbed_energy()
 	_level_delta.fill(0.0)
 	_leveling_timer = 0.0
@@ -1013,6 +1053,7 @@ func reset_terrain() -> void:
 	_falling_sand.clear()
 	heights.fill(0.0)
 	magnetized.fill(0.0)
+	unstable.fill(0.0)
 	powered.fill(0)
 	_prev_powered.fill(0)
 	_sever_mask.fill(0)
@@ -2594,6 +2635,7 @@ func rasterize_vector_trench(points: PackedVector3Array, depth: float, half_widt
 				modified = true
 			if weight > 0.12 and magnetized[idx] > 0.0:
 				magnetized[idx] = 0.0
+				unstable[idx] = 0.0
 				modified = true
 	if modified:
 		_commit_vector_region(bounds)
@@ -3125,6 +3167,7 @@ func unregister_construct_footprint(cells: PackedInt32Array) -> void:
 			_construct_footprint_counts[idx] -= 1
 		if _construct_footprint_counts[idx] == 0 and magnetized[idx] > 0.0:
 			magnetized[idx] = 0.0
+			unstable[idx] = 0.0
 			changed = true
 			var x: int = idx % gs
 			var z: int = idx / gs
@@ -3634,6 +3677,7 @@ func sever_magnetized_cluster(
 		for x: int in range(c_min_x, c_max_x + 1):
 			var idx: int = row + x
 			if _sever_mask[idx] == 1:
+				unstable[idx] = 0.0
 				absorbed_energy[idx] = 0.0
 				if eff_cut_y <= 0.12:
 					heights[idx] = 0.0
@@ -4656,7 +4700,7 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 
 			var slope_shade: float = clampf(0.45 + normal.y * 0.55, 0.25, 1.0)
 			_colors[idx] = Color(mag, mag_edge, slope_shade, float(powered[idx]))
-			_uv2s[idx] = Vector2(absorbed_energy[idx], 0.0)
+			_uv2s[idx] = Vector2(absorbed_energy[idx], unstable[idx] if magnetized[idx] >= 0.5 else 0.0)
 
 	_mesh_arrays[Mesh.ARRAY_VERTEX] = _vertices
 	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals

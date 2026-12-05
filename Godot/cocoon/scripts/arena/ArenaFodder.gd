@@ -4,11 +4,11 @@ extends CharacterBody3D
 signal died(enemy: Node3D, world_pos: Vector3, kill_tag: String, crystal_value: int, sand_vol: float)
 signal player_hit(target: Player, damage: float, knockback: Vector3)
 
-@export var max_hp: float = 25.0
-@export var move_speed: float = 5.4
+@export var max_hp: float = 24.0
+@export var move_speed: float = 2.7
 @export var gravity: float = 18.0
 
-var hp: float = 25.0
+var hp: float = 24.0
 
 var _sand: SandTerrain
 var _player: Player
@@ -35,7 +35,7 @@ func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: floa
 	_sand = sand
 	_player = player
 	_sound = sound
-	max_hp = clampf(25.0 * hp_mult, 20.0, 30.0)
+	max_hp = clampf(24.0 * hp_mult, 20.0, 30.0)
 	hp = max_hp
 
 
@@ -48,10 +48,10 @@ func _ready() -> void:
 
 	var col: CollisionShape3D = CollisionShape3D.new()
 	var cap: CapsuleShape3D = CapsuleShape3D.new()
-	cap.radius = 0.42
-	cap.height = 1.05
+	cap.radius = 0.28
+	cap.height = 0.62
 	col.shape = cap
-	col.position = Vector3(0.0, 0.52, 0.0)
+	col.position = Vector3(0.0, 0.31, 0.0)
 	add_child(col)
 
 	_visuals = ArenaModels.build_fodder_bot(self)
@@ -250,14 +250,14 @@ func _update_ai_and_motion(delta: float) -> void:
 			var diff: Vector3 = global_position - (e as Node3D).global_position
 			diff.y = 0.0
 			var d2: float = diff.length_squared()
-			if d2 > 0.0001 and d2 < 1.25 * 1.25:
-				sep += diff.normalized() * (1.25 - sqrt(d2))
+			if d2 > 0.0001 and d2 < 1.15 * 1.15:
+				sep += diff.normalized() * (1.15 - sqrt(d2))
 		if sep.length_squared() > 0.001:
 			desired_dir = (desired_dir + sep * 1.35).normalized()
 
 	if desired_dir != Vector3.ZERO:
-		velocity.x = move_toward(velocity.x, desired_dir.x * move_speed, 16.0 * delta)
-		velocity.z = move_toward(velocity.z, desired_dir.z * move_speed, 16.0 * delta)
+		velocity.x = move_toward(velocity.x, desired_dir.x * move_speed, 9.0 * delta)
+		velocity.z = move_toward(velocity.z, desired_dir.z * move_speed, 9.0 * delta)
 		var yaw: float = atan2(-desired_dir.x, -desired_dir.z)
 		rotation.y = lerp_angle(rotation.y, yaw, 8.0 * delta)
 	else:
@@ -283,8 +283,9 @@ func _animate_legs(delta: float) -> void:
 	for i: int in range(_legs.size()):
 		var leg: Node3D = _legs[i]
 		if leg != null:
-			var phase: float = _walk_cycle + (PI if i == 1 else 0.0)
-			leg.rotation.x = sin(phase) * 0.45
+			var phase: float = _walk_cycle + (PI if i % 2 == 1 else 0.0)
+			leg.rotation.x = sin(phase) * 0.24
+			leg.rotation.z = signf(leg.position.x) * cos(phase) * 0.12
 
 
 func _check_player_contact() -> void:
@@ -293,12 +294,12 @@ func _check_player_contact() -> void:
 	var dx: float = _player.global_position.x - global_position.x
 	var dz: float = _player.global_position.z - global_position.z
 	var dy: float = absf(_player.global_position.y - global_position.y)
-	if dx * dx + dz * dz <= 1.15 * 1.15 and dy <= 1.45:
-		_hit_player_cooldown = 1.25
+	if dx * dx + dz * dz <= 0.85 * 0.85 and dy <= 1.0:
+		_hit_player_cooldown = 2.2
 		var away: Vector3 = Vector3(dx, 0.0, dz).normalized()
 		if away.length_squared() < 0.01:
 			away = Vector3.FORWARD
-		player_hit.emit(_player, 6.0, away * 5.2 + Vector3(0.0, 1.8, 0.0))
+		player_hit.emit(_player, 2.0, away * 1.8 + Vector3(0.0, 0.6, 0.0))
 
 
 func on_chunk_impact(_chunk: Node3D, impact_vel: Vector3, is_powered: bool, dmg_mult: float = 1.0) -> void:

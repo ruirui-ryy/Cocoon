@@ -380,6 +380,7 @@ func _step_darts(delta: float) -> void:
 			if _sand != null and is_instance_valid(_sand) and (hit_collider == null or hit_collider == _sand):
 				var charged_cells: int = _sand.absorb_energy_at_world_pos(hit_pos, 2.2, 0.78)
 				if charged_cells > 0:
+					_sand.mark_magnetized_unstable_at_world_pos(hit_pos, 2.8)
 					ArenaVFX.spawn_shockwave_ring(get_parent(), hit_pos, 2.1, Color(1.0, 0.36, 0.14), 0.28)
 					if _sound != null:
 						_sound.play_electric_zap()

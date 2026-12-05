@@ -166,7 +166,7 @@ func _ready() -> void:
 
 
 func _update_charge_visuals() -> void:
-	var sonic_glow: bool = is_sonic_launch and _is_launched
+	var sonic_glow: bool = is_sonic_launch and (_is_launched or persistent_physics_mode)
 	if _shader_mat != null:
 		_shader_mat.set_shader_parameter("chunk_absorbed_charge", absorbed_energy)
 		_shader_mat.set_shader_parameter("chunk_sonic_glow", 1.0 if sonic_glow else 0.0)
@@ -432,3 +432,13 @@ func dissolve_to_sand() -> bool:
 
 	queue_free()
 	return true
+
+
+func set_kinetic_launch_glow(active: bool) -> void:
+	is_sonic_launch = active
+	if active and persistent_physics_mode:
+		_update_charge_visuals()
+	if _shader_mat != null:
+		_shader_mat.set_shader_parameter("chunk_sonic_glow", 1.0 if active else 0.0)
+	if _trail_particles != null:
+		_trail_particles.emitting = active

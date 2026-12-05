@@ -566,13 +566,14 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	var origin: Vector3 = camera.global_position
 	var forward: Vector3 = -camera.global_transform.basis.z
 
+	var wall_hint := ""
 	if push_pull_enabled:
 		if _push_pull == null:
 			_push_pull = ArenaPushPull.new()
 		var pp_res: Dictionary = _push_pull.step(self, _sand_terrain, _sound_manager, delta)
 		if bool(pp_res.get("consuming_tool", false)):
 			_vm_state = int(pp_res.get("vm_state", 0))
-			_stop_vacuum_fx(_vm_state == 4 and _push_pull._e_in_area_mode)
+			_stop_vacuum_fx(false)
 			_cancel_vector_drag()
 			_rmb_demag_stroke = false
 			_clear_highlight()
@@ -582,6 +583,11 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			if not pp_prompt.is_empty():
 				_set_prompt(pp_prompt)
 			return
+
+		if int(pp_res.get("vm_state", 0)) > 0:
+			_vm_state = int(pp_res.vm_state)
+		if _vec_drag_kind == VEC_DRAG_NONE and not _rmb_demag_stroke and not _tool_action_pressed(&"sculpt_raise") and not _tool_action_pressed(&"sculpt_demagnetize"):
+			wall_hint = str(pp_res.get("prompt", ""))
 
 	# Priority 1: Holding a detached MagnetSandChunk telekinetically
 	if not push_pull_enabled and _held_chunk != null:
@@ -849,7 +855,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 					_set_prompt("[按住 E 上下拖动] 磁力拔高 / 压扁摊宽（质量守恒）")
 					return
 		else:
-			_set_prompt("")
+			_set_prompt(wall_hint)
 
 		if not brush_enabled:
 			_stop_vacuum_fx()

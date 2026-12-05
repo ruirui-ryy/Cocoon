@@ -2,7 +2,7 @@ class_name BallisticAssist
 extends RefCounted
 
 
-static func solve_assist_velocity(origin: Vector3, raw_vel: Vector3, gravity: float, launcher: Node3D, sand: SandTerrain, tree: SceneTree, cone_deg: float = 19.0) -> Dictionary:
+static func solve_assist_velocity(origin: Vector3, raw_vel: Vector3, gravity: float, launcher: Node3D, sand: SandTerrain, tree: SceneTree, cone_deg: float = 19.0, include_pits: bool = true) -> Dictionary:
 	var raw_mag: float = raw_vel.length()
 	if raw_mag < 0.1:
 		return {"velocity": raw_vel, "assisted": false, "target": null, "target_kind": "", "target_pos": Vector3.ZERO, "angle_deg": 0.0}
@@ -22,10 +22,12 @@ static func solve_assist_velocity(origin: Vector3, raw_vel: Vector3, gravity: fl
 			var d: float = en.global_position.distance_to(origin)
 			if d < 2.2 or d > 27.0:
 				continue
+			var en_vel: Vector3 = en.call("get_pre_collision_velocity") if en.has_method("get_pre_collision_velocity") else Vector3.ZERO
 			if en is ArenaDrone:
 				candidates.append({"pos": en.global_position, "vel": (en as CharacterBody3D).velocity, "node": en, "kind": "drone", "bonus": 0.38})
 			else:
-				candidates.append({"pos": en.global_position + Vector3(0.0, 0.85, 0.0), "vel": Vector3.ZERO, "node": en, "kind": "enemy", "bonus": 0.22})
+				var y_off: float = 0.35 if en is ArenaFodder else 0.95
+				candidates.append({"pos": en.global_position + Vector3(0.0, y_off, 0.0), "vel": en_vel, "node": en, "kind": "enemy", "bonus": 0.24})
 
 		for p: Node in tree.get_nodes_in_group("arena_pylons"):
 			if not is_instance_valid(p) or not (p is Node3D) or p.is_queued_for_deletion():
@@ -36,7 +38,7 @@ static func solve_assist_velocity(origin: Vector3, raw_vel: Vector3, gravity: fl
 				continue
 			candidates.append({"pos": pn.global_position + Vector3(0.0, 1.25, 0.0), "vel": Vector3.ZERO, "node": pn, "kind": "pylon", "bonus": 0.26})
 
-	if sand != null and is_instance_valid(sand):
+	if include_pits and sand != null and is_instance_valid(sand):
 		var pit: Dictionary = _find_pit_candidate(origin, raw_vel, raw_h_spd, gravity, sand)
 		if not pit.is_empty():
 			candidates.append(pit)

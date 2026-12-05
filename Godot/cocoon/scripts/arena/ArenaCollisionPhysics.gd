@@ -262,6 +262,11 @@ static func _apply_synergy_hooks(body_a: Node, body_b: Node, v_n: float, contact
 				if body_a.has_method("enter_shocked_stun"):
 					body_a.call("enter_shocked_stun", 2.2)
 
+			if body_b == sand and body_a.is_in_group("arena_enemies") and v_n >= 5.0 and sand.is_within_bounds(contact_pos) and _is_magnetized_near(sand, contact_pos):
+				sand.mark_magnetized_unstable_at_world_pos(contact_pos, 3.4)
+				var fx_parent := _resolve_fx_parent(body_a)
+				if fx_parent != null:
+					ArenaVFX.spawn_armor_shatter(fx_parent, contact_pos, Vector3.UP * 0.5)
 			if body_b == sand and v_n >= 10.0 and sand.is_within_bounds(contact_pos) and sand.is_magnetized_at_world_pos(contact_pos):
 				sand.absorb_energy_at_world_pos(contact_pos, 2.0, 0.75)
 
@@ -330,7 +335,7 @@ static func _build_kill_tag(other: Node, is_ground: bool) -> String:
 
 static func _display_name(node: Node, is_ground: bool = false) -> String:
 	if node is ArenaFodder:
-		return "炮灰怪"
+		return "噬铁虫"
 	if node is ArenaJackal:
 		return "磁豺"
 	if node is ArenaRoller:
