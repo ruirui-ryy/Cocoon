@@ -129,8 +129,10 @@ func full_reset() -> void:
 func _counts() -> Dictionary:
 	var counts := {ArenaFodder: 0, ArenaJackal: 0, ArenaRoller: 0, ArenaDrone: 0}
 	for enemy in enemies_root.get_children():
-		if not enemy.is_queued_for_deletion() and not enemy.get("_dead"):
-			counts[enemy.get_script()] += 1
+		if enemy.is_in_group("arena_enemies") and not enemy.is_queued_for_deletion() and not enemy.get("_dead"):
+			var sc: Script = enemy.get_script()
+			if counts.has(sc):
+				counts[sc] += 1
 	return counts
 
 

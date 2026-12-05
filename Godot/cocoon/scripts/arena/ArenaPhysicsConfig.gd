@@ -27,8 +27,8 @@ static var fodder_mass: float = 35.0
 static var jackal_mass: float = 70.0
 static var roller_mass: float = 140.0
 static var drone_mass: float = 45.0
-static var chunk_min_mass: float = 24.0
-static var chunk_max_mass: float = 120.0
+static var chunk_min_mass: float = 20.0
+static var chunk_max_mass: float = 68.0
 
 # Magnetic Response Multipliers
 static var fodder_mag: float = 1.25
@@ -50,8 +50,8 @@ static var chunk_stiffness: float = 1.35
 
 # Gravity Leveling defaults
 static var leveling_enabled: bool = true
-static var leveling_flow_speed: float = 0.42
-static var leveling_slope_threshold_deg: float = 2.0
+static var leveling_flow_speed: float = 0.11
+static var leveling_slope_threshold_deg: float = 0.15
 static var leveling_tick_interval: float = 0.10
 static var leveling_collision_threshold: float = 0.04
 
@@ -80,8 +80,8 @@ static func reset_defaults() -> void:
 	jackal_mass = 70.0
 	roller_mass = 140.0
 	drone_mass = 45.0
-	chunk_min_mass = 24.0
-	chunk_max_mass = 120.0
+	chunk_min_mass = 20.0
+	chunk_max_mass = 68.0
 
 	fodder_mag = 1.25
 	jackal_mag = 1.00
@@ -100,7 +100,7 @@ static func reset_defaults() -> void:
 	chunk_stiffness = 1.35
 
 	leveling_enabled = true
-	leveling_flow_speed = 0.42
-	leveling_slope_threshold_deg = 2.0
+	leveling_flow_speed = 0.11
+	leveling_slope_threshold_deg = 0.15
 	leveling_tick_interval = 0.10
 	leveling_collision_threshold = 0.04

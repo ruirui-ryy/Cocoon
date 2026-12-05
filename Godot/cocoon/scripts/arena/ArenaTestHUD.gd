@@ -25,7 +25,7 @@ const GROUPS = {
 		"fodder_mass": [15, 80, 5], "jackal_mass": [30, 150, 5],
 		"roller_mass": [60, 260, 10], "drone_mass": [20, 100, 5]},
 	"松砂流平": {
-		"leveling_flow_speed": [0.05, 1.50, 0.05], "leveling_slope_threshold_deg": [0.5, 10, 0.5]}
+		"leveling_flow_speed": [0.04, 1.50, 0.02], "leveling_slope_threshold_deg": [0.0, 10.0, 0.1]}
 }
 
 var _time := UI.label("")
@@ -197,7 +197,8 @@ func _input(event: InputEvent) -> void:
 
 func update_telemetry(elapsed: float, kills: int, counts: Dictionary, report: Dictionary, stats: Dictionary, baseline: float) -> void:
 	_time.text = "%02d:%02d · 击杀 %d" % [floori(elapsed / 60), int(elapsed) % 60, kills]
-	_roster.text = "炮灰 %d · 磁豺 %d · 重球 %d · 无人机 %d" % [counts[ArenaFodder], counts[ArenaJackal], counts[ArenaRoller], counts[ArenaDrone]]
+	_roster.text = "炮灰 %d · 磁豺 %d · 重球 %d · 无人机 %d" % [
+		counts.get(ArenaFodder, 0), counts.get(ArenaJackal, 0), counts.get(ArenaRoller, 0), counts.get(ArenaDrone, 0)]
 	_collision.text = "最近碰撞: —"
 	if not report.is_empty():
 		_collision.text = "最近碰撞: %s -> %s | vn=%.1f μ=%.0f E=%.0f D=%.1f%s" % [
