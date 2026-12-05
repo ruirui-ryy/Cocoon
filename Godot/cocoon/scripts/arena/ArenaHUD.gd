@@ -68,6 +68,7 @@ var _end_restart_btn: Button
 var _kill_feed_lines: Array[String] = []
 var _cached_crystals: int = 0
 var _cached_upgrades: Dictionary = {"throw": 0, "brush": 0, "hp": 0, "magnet": 0}
+var _gauge: KineticGauge
 
 
 func _ready() -> void:
@@ -187,6 +188,14 @@ func _build_ui() -> void:
 	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_panel.add_child(_banner_label)
 	_banner_panel.hide()
+
+	_gauge = KineticGauge.new()
+	_root.add_child(_gauge)
+	_gauge.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_gauge.offset_left = -280.0
+	_gauge.offset_right = 280.0
+	_gauge.offset_top = -78.0
+	_gauge.offset_bottom = -8.0
 
 	_build_shop_overlay()
 	_build_end_overlay()
@@ -438,6 +447,18 @@ func push_kill_feed(entry: String) -> void:
 		_kill_feed_lines.pop_front()
 	_kill_feed_label.text = "\n".join(_kill_feed_lines)
 	_kill_feed_label.show()
+
+
+func set_kinetic_state(kinetic_ratio: float, charge_ratio: float, is_charging: bool, wave_ready: bool, cooldown_ratio: float, charge_time: float) -> void:
+	if _gauge == null:
+		return
+	_gauge.kinetic = clampf(kinetic_ratio, 0.0, 1.0)
+	_gauge.charge = clampf(charge_ratio, 0.0, 1.0)
+	_gauge.charging = is_charging
+	_gauge.wave_ready = wave_ready
+	_gauge.cooldown = clampf(cooldown_ratio, 0.0, 1.0)
+	_gauge.charge_time = charge_time
+	_gauge.queue_redraw()
 
 
 func clear_kill_feed() -> void:

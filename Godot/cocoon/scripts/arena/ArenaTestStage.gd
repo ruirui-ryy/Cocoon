@@ -54,6 +54,7 @@ func _ready() -> void:
 	player.reset_requested.connect(full_reset)
 	player.target_prompt_changed.connect(hud.set_target_prompt)
 	player.speed_changed.connect(_on_speed_changed)
+	player.kinetic_state_changed.connect(hud.set_kinetic_state)
 	player.brush_radius_changed.connect(_refresh_readout)
 	GameState.sculpt_shape_changed.connect(_refresh_readout)
 	GameState.sculpt_mode_changed.connect(_refresh_readout)

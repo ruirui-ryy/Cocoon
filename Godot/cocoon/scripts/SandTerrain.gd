@@ -4591,6 +4591,97 @@ func apply_loose_sand_push(
 	return true
 
 
+## Pushes one step of a travelling sand wave. Loose sand is carved from the band
+## behind the front and piled into the crest just ahead of it (mass conserving).
+## Magnetised cells are never eroded, so a wave breaks against a sand wall.
+func apply_sand_wave_step(
+	front_world: Vector3,
+	dir_xz: Vector3,
+	half_width: float,
+	height: float,
+	delta: float
+) -> float:
+	var dir_2d: Vector2 = Vector2(dir_xz.x, dir_xz.z)
+	if dir_2d.length_squared() < 0.0001:
+		return 0.0
+	dir_2d = dir_2d.normalized()
+	var perp: Vector2 = Vector2(-dir_2d.y, dir_2d.x)
+
+	var local_front: Vector3 = to_local(front_world)
+	var band_back: float = 2.0
+	var band_front: float = 1.0
+	var reach: float = half_width + band_back + 1.0
+	var brush: Rect2i = _get_brush_grid_bounds(local_front.x, local_front.z, reach)
+	var bounds: Rect2i = _get_leveling_grid_bounds()
+	var x0: int = maxi(brush.position.x, bounds.position.x)
+	var x1: int = mini(brush.end.x, bounds.size.x)
+	var z0: int = maxi(brush.position.y, bounds.position.y)
+	var z1: int = mini(brush.end.y, bounds.size.y)
+	if x1 < x0 or z1 < z0:
+		return 0.0
+
+	var gs: int = grid_size
+	var c: Vector2 = Vector2(local_front.x, local_front.z)
+	var carve_rate: float = 7.0 * clampf(height, 0.35, 2.0)
+	var taken_total: float = 0.0
+
+	var recv_idx: PackedInt32Array = PackedInt32Array()
+	var recv_w: PackedFloat32Array = PackedFloat32Array()
+
+	for z: int in range(z0, z1 + 1):
+		var pz: float = float(z) * CELL_SIZE - _half_span
+		for x: int in range(x0, x1 + 1):
+			var px: float = float(x) * CELL_SIZE - _half_span
+			var off: Vector2 = Vector2(px, pz) - c
+			var along: float = off.dot(dir_2d)
+			if along < -band_back or along > band_front:
+				continue
+			var lateral: float = absf(off.dot(perp))
+			if lateral > half_width + 0.8:
+				continue
+			var idx: int = z * gs + x
+			if magnetized[idx] >= 0.5:
+				continue
+			var lateral_fall: float = clampf(1.0 - lateral / (half_width + 0.8), 0.0, 1.0)
+			if along < 0.0:
+				var floor_limit: float = maxf(minimum_height + 0.06, heights[idx] - 0.85)
+				var avail: float = maxf(heights[idx] - floor_limit, 0.0)
+				var take: float = minf(avail, carve_rate * delta * lateral_fall * clampf(-along / band_back, 0.10, 1.0))
+				if take > 0.0001:
+					heights[idx] -= take
+					taken_total += take
+			else:
+				var w: float = lateral_fall * clampf(1.0 - along / band_front * 0.55, 0.0, 1.0)
+				if w > 0.001 and heights[idx] < maximum_height - 0.001:
+					recv_idx.append(idx)
+					recv_w.append(w)
+
+	if taken_total <= 0.0001 or recv_idx.is_empty():
+		return 0.0
+
+	var total_w: float = 0.0
+	for k: int in range(recv_idx.size()):
+		total_w += recv_w[k]
+	if total_w <= 0.0001:
+		return 0.0
+
+	var placed: float = 0.0
+	for k: int in range(recv_idx.size()):
+		var idx: int = recv_idx[k]
+		var add: float = minf(taken_total * (recv_w[k] / total_w), maxf(maximum_height - heights[idx], 0.0))
+		if add <= 0.0:
+			continue
+		heights[idx] += add
+		placed += add
+
+	_mark_active_rect(x0 - 1, x1 + 1, z0 - 1, z1 + 1)
+	_mark_mesh_dirty_rect(x0, x1, z0, z1)
+	is_dirty = true
+	has_active_sand = true
+	_collision_dirty = true
+	return placed
+
+
 func get_sand_volume_stats(half_extent: float = 0.0) -> Dictionary:
 	var gs: int = grid_size
 	var min_gx: int = 0

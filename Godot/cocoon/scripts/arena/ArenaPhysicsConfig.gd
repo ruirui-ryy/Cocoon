@@ -12,6 +12,37 @@ static var wall_launch_assist_deg: float = 22.0
 static var max_range: float = 22.0
 static var chunk_peel_radius: float = 2.4
 
+# Left Shoulder Kinetic Cannon & Momentum Compensation
+static var kinetic_min_speed: float = 6.8
+static var kinetic_max_speed: float = 16.0
+static var kinetic_decay_rate: float = 0.55
+static var charge_time_max: float = 1.00
+static var charge_time_min: float = 0.15
+static var sand_wave_charge_threshold: float = 0.75
+static var cannon_cooldown: float = 0.75
+static var cannon_full_charge_impulse_scale: float = 1.55
+
+# Shrapnel Burst (kinetic shotgun)
+static var shrapnel_min_pellets: int = 7
+static var shrapnel_max_pellets: int = 14
+static var shrapnel_speed: float = 36.0
+static var shrapnel_spread_deg: float = 11.5
+static var shrapnel_pellet_damage: float = 14.0
+static var shrapnel_pellet_impulse: float = 165.0
+static var shrapnel_pellet_lifetime: float = 1.15
+static var shrapnel_assist_cone_deg: float = 18.0
+static var shrapnel_assist_ratio: float = 0.45
+static var shrapnel_charge_speed_bonus: float = 0.25
+
+# Sand Wave
+static var sand_wave_speed: float = 16.0
+static var sand_wave_distance: float = 14.5
+static var sand_wave_half_width: float = 3.2
+static var sand_wave_height: float = 1.15
+static var sand_wave_damage: float = 48.0
+static var sand_wave_impulse: float = 1150.0
+static var sand_wave_duration: float = 0.95
+
 # Unified Collision Damage
 static var damage_k: float = 0.014
 static var min_impact_speed: float = 4.5
@@ -71,6 +102,34 @@ static func reset_defaults() -> void:
 	wall_launch_assist_deg = 22.0
 	max_range = 22.0
 	chunk_peel_radius = 2.4
+
+	kinetic_min_speed = 6.8
+	kinetic_max_speed = 16.0
+	kinetic_decay_rate = 0.55
+	charge_time_max = 1.00
+	charge_time_min = 0.15
+	sand_wave_charge_threshold = 0.75
+	cannon_cooldown = 0.75
+	cannon_full_charge_impulse_scale = 1.55
+
+	shrapnel_min_pellets = 7
+	shrapnel_max_pellets = 14
+	shrapnel_speed = 36.0
+	shrapnel_spread_deg = 11.5
+	shrapnel_pellet_damage = 14.0
+	shrapnel_pellet_impulse = 165.0
+	shrapnel_pellet_lifetime = 1.15
+	shrapnel_assist_cone_deg = 18.0
+	shrapnel_assist_ratio = 0.45
+	shrapnel_charge_speed_bonus = 0.25
+
+	sand_wave_speed = 16.0
+	sand_wave_distance = 14.5
+	sand_wave_half_width = 3.2
+	sand_wave_height = 1.15
+	sand_wave_damage = 48.0
+	sand_wave_impulse = 1150.0
+	sand_wave_duration = 0.95
 
 	damage_k = 0.014
 	min_impact_speed = 4.5

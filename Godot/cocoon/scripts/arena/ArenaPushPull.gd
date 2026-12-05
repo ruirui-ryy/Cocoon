@@ -9,6 +9,39 @@ var _vm_flash_timer: float = 0.0
 var _vm_flash_state: int = 0
 var _last_prompt: String = ""
 var _audio_source: int = 0
+var _ready_notified: bool = false
+
+## Charged cannon state, polled by Player every frame to drive the HUD and the
+## shoulder-cannon viewmodel.
+var is_charging: bool = false
+var charge_ratio: float = 0.0
+
+
+func cooldown_ratio() -> float:
+	return clampf(_blast_cd / maxf(ArenaPhysicsConfig.cannon_cooldown, 0.01), 0.0, 1.0)
+
+
+func _charge_prompt() -> String:
+	var pct := int(round(charge_ratio * 100.0))
+	if charge_ratio >= ArenaPhysicsConfig.sand_wave_charge_threshold:
+		return "[Q] 沙浪就绪 %d%% · 松手释放" % pct
+	return "[Q] 动能蓄力 %d%% · 松手发射" % pct
+
+
+## Releases the accumulated charge. Quick taps still fire a normal cone pulse,
+## a full charge adds the sand wave on top.
+func _fire_charged(player: Player, sand: SandTerrain, sound: SoundManager) -> void:
+	var released := clampf(charge_ratio, 0.0, 1.0)
+	is_charging = false
+	charge_ratio = 0.0
+	_ready_notified = false
+	_blast_cd = ArenaPhysicsConfig.cannon_cooldown
+	_vm_flash_timer = 0.22
+	_vm_flash_state = 1
+	player.trigger_shoulder_recoil(maxf(released, 0.25))
+	if sound != null:
+		sound.set_cannon_charge_loop(false, 0.0, 0.0)
+	fire_blast(player, sand, sound, true, released)
 
 
 func reset(sand: SandTerrain = null, sound: SoundManager = null) -> void:
@@ -16,11 +49,15 @@ func reset(sand: SandTerrain = null, sound: SoundManager = null) -> void:
 	_vm_flash_timer = 0.0
 	_vm_flash_state = 0
 	_last_prompt = ""
+	is_charging = false
+	charge_ratio = 0.0
+	_ready_notified = false
 	if sand != null:
 		sand.update_lift_visual(false, Vector3.ZERO, 0.0)
 	if sound != null:
 		sound.set_vacuum_loop(false, 0.0, _audio_source)
 		sound.set_magnetize_loop(false, 0.0, 0.0, _audio_source)
+		sound.set_cannon_charge_loop(false, 0.0, 0.0)
 
 
 func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float) -> Dictionary:
@@ -28,17 +65,38 @@ func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float) 
 	_blast_cd = maxf(0.0, _blast_cd - delta)
 	_vm_flash_timer = maxf(0.0, _vm_flash_timer - delta)
 	var vm_state := _vm_flash_state if _vm_flash_timer > 0.0 else 0
-	var q_pressed := player._tool_action_pressed(&"slice_sand")
-	var e_pressed := player._tool_action_pressed(&"interact")
-	if q_pressed or e_pressed:
-		var is_push := q_pressed and (player._tool_action_just_pressed(&"slice_sand") or not player._tool_action_just_pressed(&"interact"))
+	var q_held := player._tool_action_pressed(&"slice_sand")
+	var q_pressed := player._tool_action_just_pressed(&"slice_sand")
+	var e_pressed := player._tool_action_just_pressed(&"interact")
+
+	# E stays an instant tractor pulse and can be pressed mid-charge without
+	# spending the accumulated kinetic charge.
+	if e_pressed and _blast_cd <= 0.0:
+		fire_blast(player, sand, sound, false, 0.0)
+		_blast_cd = ArenaPhysicsConfig.blast_cooldown
+		_vm_flash_timer = 0.18
+		_vm_flash_state = 4
+		return {"consuming_tool": true, "vm_state": 4, "prompt": _last_prompt}
+
+	if is_charging:
+		if q_held:
+			var effective := maxf(player.get_effective_charge_duration(), 0.05)
+			charge_ratio = minf(1.0, charge_ratio + delta / effective)
+			if not _ready_notified and charge_ratio >= ArenaPhysicsConfig.sand_wave_charge_threshold:
+				_ready_notified = true
+				if sound != null:
+					sound.play_charge_ready()
+			return {"consuming_tool": true, "vm_state": 3, "prompt": _charge_prompt(), "charging": true, "charge": charge_ratio}
+		_fire_charged(player, sand, sound)
+		return {"consuming_tool": true, "vm_state": 1, "prompt": _last_prompt}
+
+	if q_pressed:
 		if _blast_cd <= 0.0:
-			fire_blast(player, sand, sound, is_push)
-			_blast_cd = ArenaPhysicsConfig.blast_cooldown
-			_vm_flash_timer = 0.20
-			_vm_flash_state = 1 if is_push else 4
-			return {"consuming_tool": true, "vm_state": _vm_flash_state, "prompt": _last_prompt}
-		return {"consuming_tool": true, "vm_state": vm_state, "prompt": "[%s 充能 %.2fs]" % ["Q 斥力炮" if is_push else "E 引力炮", _blast_cd]}
+			is_charging = true
+			charge_ratio = 0.0
+			_ready_notified = false
+			return {"consuming_tool": true, "vm_state": 3, "prompt": _charge_prompt(), "charging": true, "charge": 0.0}
+		return {"consuming_tool": true, "vm_state": vm_state, "prompt": "[Q] 动能炮冷却 %.2fs" % _blast_cd}
 
 	var prompt := ""
 	var hit := _ray_terrain(player, player.camera.global_position, -player.camera.global_transform.basis.z.normalized(), ArenaPhysicsConfig.blast_range)
@@ -52,14 +110,17 @@ func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float) 
 	return {"consuming_tool": false, "vm_state": vm_state, "prompt": prompt}
 
 
-func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push: bool) -> Dictionary:
+func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push: bool, charge: float = 0.0) -> Dictionary:
 	var origin := player.camera.global_position
 	var forward := -player.camera.global_transform.basis.z.normalized()
 	var cone_range := ArenaPhysicsConfig.blast_range
 	var cos_half := cos(deg_to_rad(ArenaPhysicsConfig.blast_cone_angle_deg))
 	var base_impulse := ArenaPhysicsConfig.push_blast_impulse if is_push else ArenaPhysicsConfig.pull_blast_impulse
+	if is_push:
+		base_impulse *= lerpf(1.0, ArenaPhysicsConfig.cannon_full_charge_impulse_scale, clampf(charge, 0.0, 1.0))
 	var pull_focal := origin + forward * 4.5
 	var affected_count := 0
+	var shattered_count := 0
 	for obj: Node3D in _movables(player):
 		if not is_instance_valid(obj) or obj.is_queued_for_deletion() or obj.get("_dead") == true or not obj.has_method("apply_magnetic_impulse"):
 			continue
@@ -69,6 +130,12 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push:
 			continue
 		var align := forward.dot(offset / dist)
 		if align < cos_half and not (dist <= 2.8 and align >= 0.15):
+			continue
+		# Q pulverises loose magnet sand into a shotgun spread instead of lobbing
+		# the whole block. E still drags chunks around intact.
+		if is_push and obj is MagnetSandChunk:
+			_shatter_chunk(player, sand, sound, obj as MagnetSandChunk, forward, charge)
+			shattered_count += 1
 			continue
 		var dist_factor := clampf(1.15 - (dist / cone_range) * 0.65, 0.45, 1.15)
 		var angle_factor := clampf(lerpf(0.65, 1.0, (align - cos_half) / maxf(1.0 - cos_half, 0.01)), 0.65, 1.0)
@@ -96,15 +163,18 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push:
 
 	var wall_action := "none"
 	var launched_chunk: MagnetSandChunk
-	_last_prompt = "[Q] 霰弹斥力脉冲" if is_push else "[E] 霰弹引力牵引"
+	_last_prompt = "[Q] 动能霰弹炮" if is_push else "[E] 引力牵引"
 	var hit := _ray_terrain(player, origin, forward, cone_range)
 	if sand != null and hit.get("collider") == sand:
 		var wall_pos := _find_magnetized_wall_pos(sand, hit.position)
 		if wall_pos.is_finite():
 			if sand.is_unstable_at_world_pos(wall_pos):
-				# Hazard mode: Q tears the wall out and fires it, E drags the block
-				# back to the player instead. Everywhere else both keys launch.
-				if sand.magnet_hazard_mode and not is_push:
+				if is_push:
+					if _shatter_unstable_wall(player, sand, sound, wall_pos, forward, charge):
+						wall_action = "shattered"
+						_last_prompt = "[Q] 磁墙轰碎 · 霰弹风暴"
+						shattered_count += 1
+				elif sand.magnet_hazard_mode:
 					var pulled_chunk := _rip_and_pull_unstable_wall(player, sand, wall_pos, forward)
 					if pulled_chunk != null:
 						launched_chunk = pulled_chunk
@@ -114,10 +184,10 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push:
 					launched_chunk = _rip_and_launch_unstable_wall(player, sand, wall_pos, forward)
 					if launched_chunk != null:
 						wall_action = "launched"
-						_last_prompt = "[Q] 磁块发射！" if sand.magnet_hazard_mode else "[Q/E] 磁块发射！"
+						_last_prompt = "[Q/E] 磁块发射！"
 			elif sand.mark_magnetized_unstable_at_world_pos(wall_pos, 3.2) > 0:
 				wall_action = "unstable"
-				_last_prompt = "[Q/E] 磁墙不稳态！Q 发射 · E 拉回" if sand.magnet_hazard_mode else "[Q/E] 磁墙进入不稳态！再按直接发射"
+				_last_prompt = "[Q] 磁墙不稳态！再按 Q 轰碎 · [E] 拉回" if sand.magnet_hazard_mode else "[Q/E] 磁墙进入不稳态！再按直接发射"
 				ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.6, Color(0.50, 0.42, 1.0))
 				ArenaVFX.spawn_armor_shatter(player.get_parent(), wall_pos, -forward + Vector3.UP * 0.4)
 				if sound != null:
@@ -128,15 +198,31 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push:
 			sand.apply_dispersed_sand_pull(hit.position, player.global_position + forward * 4.0, 5.4, 0.28, 1.5)
 
 	var color := Color(0.32, 0.92, 1.0) if is_push else Color(0.62, 0.52, 1.0)
-	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 3.2, 1.8, color, 0.36, forward)
-	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 7.2, 3.2, color, 0.36, forward)
+	if is_push:
+		color = color.lerp(Color(1.0, 0.66, 0.30), clampf(charge, 0.0, 1.0) * 0.85)
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 3.2, 1.8 + charge * 0.9, color, 0.36, forward)
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin + forward * 7.2, 3.2 + charge * 1.6, color, 0.36, forward)
+	var wave_ready := is_push and charge >= ArenaPhysicsConfig.sand_wave_charge_threshold
 	if sound != null:
-		if is_push:
+		if shattered_count > 0:
+			sound.play_shatter_shotgun(maxf(charge, 0.35))
+		elif is_push:
 			sound.play_throw()
 		else:
 			sound.play_slice()
-	player._held_use_recoil = 0.75
-	return {"fired": true, "affected": affected_count, "wall_action": wall_action, "launched_chunk": launched_chunk}
+		if wave_ready:
+			sound.play_sand_wave()
+	if wave_ready:
+		ArenaSandWave.spawn(player.get_parent(), sand, player, origin, forward, charge)
+	player._held_use_recoil = 0.75 + charge * 0.45
+	return {
+		"fired": true,
+		"affected": affected_count,
+		"shattered": shattered_count,
+		"wall_action": wall_action,
+		"launched_chunk": launched_chunk,
+		"sand_wave": wave_ready,
+	}
 
 
 func _find_magnetized_wall_pos(sand: SandTerrain, hit_pos: Vector3) -> Vector3:
@@ -217,6 +303,50 @@ func _rip_and_pull_unstable_wall(player: Player, sand: SandTerrain, wall_pos: Ve
 	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.4, Color(0.72, 0.46, 1.0))
 	player.sand_sliced.emit(wall_pos, chunk)
 	return chunk
+
+
+## Q shreds a loose magnet block into an iron-sand shotgun spread. The block is
+## removed outright; the pellets pay the sand back where they land.
+func _shatter_chunk(player: Player, sand: SandTerrain, sound: SoundManager, chunk: MagnetSandChunk, forward: Vector3, charge: float) -> void:
+	if chunk == null or not is_instance_valid(chunk) or chunk.is_queued_for_deletion():
+		return
+	var volume := maxf(chunk.sand_volume, 0.1)
+	var radius := maxf(chunk.base_radius, 0.2)
+	var absorbed := chunk.absorbed_energy
+	var powered := chunk.is_powered_chunk
+	var origin := chunk.global_position
+	chunk.queue_free()
+	ArenaShrapnelBurst.burst(
+		player.get_parent(), sand, origin, forward, origin + forward * 18.0,
+		volume, radius, absorbed, powered, charge, player
+	)
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), origin, 1.1 + radius * 0.55, Color(1.0, 0.78, 0.42), 0.30)
+	player.sand_sliced.emit(origin, null)
+
+
+func _shatter_unstable_wall(player: Player, sand: SandTerrain, sound: SoundManager, wall_pos: Vector3, forward: Vector3, charge: float) -> bool:
+	var radius := ArenaPhysicsConfig.chunk_peel_radius
+	var preview := sand.preview_sever_bounds(wall_pos, wall_pos.y - 1.15, radius)
+	var peak_h := float(preview.get("peak_h", wall_pos.y))
+	var cut_y := clampf(wall_pos.y - 1.15, 0.0, maxf(peak_h - 0.50, 0.0))
+	var result := sand.sever_magnetized_cluster(wall_pos, cut_y, forward * 0.25, radius)
+	var chunk := result.get("chunk") as MagnetSandChunk
+	if chunk == null:
+		return false
+	var volume := maxf(chunk.sand_volume, 0.4)
+	var chunk_radius := maxf(chunk.base_radius, 0.4)
+	var absorbed := chunk.absorbed_energy
+	var powered := chunk.is_powered_chunk
+	var origin := chunk.global_position
+	chunk.queue_free()
+	ArenaShrapnelBurst.burst(
+		player.get_parent(), sand, origin, forward, origin + forward * 16.0,
+		volume * 1.35, chunk_radius, absorbed, powered, charge, player
+	)
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.9, Color(1.0, 0.80, 0.45), 0.34)
+	ArenaVFX.spawn_armor_shatter(player.get_parent(), wall_pos, -forward + Vector3.UP * 0.5)
+	player.sand_sliced.emit(wall_pos, null)
+	return true
 
 
 func _compute_motion_factor(target: Node, dir: Vector3) -> float:

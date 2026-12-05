@@ -39,6 +39,7 @@ var _movement := UI.label("", 14)
 var _prompt := UI.label("")
 var _banner := UI.label("")
 var _banner_time := 0.0
+var _gauge: KineticGauge
 var _tuning_dim := ColorRect.new()
 var _leveling: CheckBox
 var _hazard: CheckBox
@@ -58,10 +59,13 @@ func _ready() -> void:
 	var status := _card(root, 0, 1, Vector4(16, -172, 266, -66))
 	for control in [_health, _meter, _movement]:
 		status.add_child(control)
-	var strip := _card(root, 0.5, 1, Vector4(-440, -58, 440, -8))
-	var hint := UI.label("左键 塑形 · 右键 消磁 · Shift/C 滑铲 · Q 霰弹推 · E 霰弹吸 (震荡磁墙→不稳态→掰离发射) · R 全重置 · F2 刷怪 · F3 平地 · Tab/F1 调参", 13)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	strip.add_child(hint)
+	_gauge = KineticGauge.new()
+	root.add_child(_gauge)
+	_gauge.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_gauge.offset_left = -300.0
+	_gauge.offset_right = 300.0
+	_gauge.offset_top = -82.0
+	_gauge.offset_bottom = -12.0
 	_card(root, 0.5, 0.5, Vector4(-170, 35, 170, 35)).add_child(_prompt)
 	_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	set_target_prompt("")
@@ -225,6 +229,18 @@ func set_readout(speed: float, sliding: bool, brush_radius: float) -> void:
 func set_target_prompt(prompt: String) -> void:
 	_prompt.text = UI.controls_for_input(prompt, GameState.using_controller)
 	_prompt.get_parent().get_parent().visible = not prompt.is_empty()
+
+
+func set_kinetic_state(kinetic_ratio: float, charge_ratio: float, is_charging: bool, wave_ready: bool, cooldown_ratio: float, charge_time: float) -> void:
+	if _gauge == null:
+		return
+	_gauge.kinetic = clampf(kinetic_ratio, 0.0, 1.0)
+	_gauge.charge = clampf(charge_ratio, 0.0, 1.0)
+	_gauge.charging = is_charging
+	_gauge.wave_ready = wave_ready
+	_gauge.cooldown = clampf(cooldown_ratio, 0.0, 1.0)
+	_gauge.charge_time = charge_time
+	_gauge.queue_redraw()
 
 
 func show_banner(text: String, color: Color, duration: float) -> void:

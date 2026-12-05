@@ -79,6 +79,7 @@ func _initialize_arena(use_push_pull: bool = false) -> void:
 	player.speed_changed.connect(_on_speed_changed)
 	player.brush_radius_changed.connect(_on_brush_changed)
 	player.target_prompt_changed.connect(hud.set_target_prompt)
+	player.kinetic_state_changed.connect(hud.set_kinetic_state)
 	player.reset_requested.connect(restart_arena)
 	player.held_item_primary_pressed.connect(use_selected_item)
 	player.held_item_secondary_pressed.connect(func() -> void: select_slot(1))
