@@ -34,6 +34,14 @@ var _trail_particles: CPUParticles3D = null
 var _trail_mat: StandardMaterial3D = null
 
 
+func is_physics_impact_active() -> bool:
+	return true
+
+
+func mark_physics_impact_active(_duration: float = 2.4) -> void:
+	pass
+
+
 func get_physics_mass() -> float:
 	return mass
 

@@ -44,7 +44,7 @@ shadow_enabled = true
 [node name="SandTerrain" type="StaticBody3D" parent="."]
 collision_mask = 0
 script = ExtResource("2_sand")
-grid_size = 64
+grid_size = 80
 minimum_height = -2.4
 power_network_enabled = true
 use_primary_power_source = false
@@ -57,7 +57,7 @@ gravity_leveling_enabled = true
 [node name="BrushIndicator" type="MeshInstance3D" parent="SandTerrain"]
 
 [node name="Player" parent="." instance=ExtResource("3_player")]
-position = Vector3(0, 0.8, 9.5)
+position = Vector3(0, 0.8, 13.5)
 
 [node name="SoundManager" type="Node" parent="."]
 script = ExtResource("5_sound")

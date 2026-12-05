@@ -653,7 +653,10 @@ static func build_compact_arena_architecture(root: Node3D, half_size: float = 12
 		var trim_sz: Vector3 = Vector3(sz.x, 0.14, sz.z + 0.10) if spec["along_x"] else Vector3(sz.x + 0.10, 0.14, sz.z)
 		_add_box(sb, trim_sz, Vector3(0.0, sz.y * 0.45, 0.0), cyan_trim)
 
-		for rib_off: float in [-10.0, -5.0, 0.0, 5.0, 10.0]:
+		var rib_span: float = maxf(half_size - 4.0, 0.0)
+		var rib_step_count: int = int(floor(rib_span / 6.0))
+		for k: int in range(-rib_step_count, rib_step_count + 1):
+			var rib_off: float = float(k) * 6.0
 			if absf(rib_off) >= half_size:
 				continue
 			var rib_pos: Vector3 = Vector3(rib_off, 0.0, 0.0) if spec["along_x"] else Vector3(0.0, 0.0, rib_off)

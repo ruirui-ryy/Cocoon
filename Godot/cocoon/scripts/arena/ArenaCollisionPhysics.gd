@@ -58,6 +58,10 @@ static func resolve_collision(
 	var has_static: bool = not b_movable
 	var is_ground: bool = has_static and n.y >= 0.65
 
+	var a_active: bool = _is_impact_active(body_a)
+	var b_active: bool = b_movable and _is_impact_active(body_b)
+	var player_structure: bool = has_static and _is_player_structure(body_b, contact_pos, sand)
+
 	var id_a: int = body_a.get_instance_id()
 	var id_b: int = body_b.get_instance_id()
 	var key: String
@@ -84,6 +88,19 @@ static func resolve_collision(
 	if v_n < min_spd:
 		return {"applied": false, "reason": "slow", "vn": v_n}
 
+	if has_static and body_b == sand and not is_ground and not player_structure and v_n < ArenaPhysicsConfig.ground_min_impact_speed + 3.5:
+		return {"applied": false, "reason": "loose_sand_slope", "vn": v_n}
+
+	var player_triggered: bool = a_active or b_active or player_structure or (is_ground and v_n >= 10.5)
+	var damage_scale: float = 1.0 if player_triggered else 0.0
+	if not player_triggered and has_static and not is_ground and body_a is ArenaJackal and (body_a as ArenaJackal).current_state == ArenaJackal.State.CHARGE:
+		damage_scale = 0.35
+	if a_active or b_active:
+		if body_a.has_method("mark_physics_impact_active"):
+			body_a.call("mark_physics_impact_active", 2.2)
+		if b_movable and body_b.has_method("mark_physics_impact_active"):
+			body_b.call("mark_physics_impact_active", 2.2)
+
 	var m_a: float = maxf(float(body_a.call("get_physics_mass")), 1.0)
 	var m_b: float = maxf(float(body_b.call("get_physics_mass")), 1.0) if b_movable else INF
 	var mu: float = m_a if is_inf(m_b) else (m_a * m_b) / (m_a + m_b)
@@ -92,9 +109,6 @@ static func resolve_collision(
 	_pair_cooldowns[key] = now
 	if _pair_cooldowns.size() > 512:
 		_prune_cooldowns(now)
-
-	var s_a: float = _get_stiffness(body_a, contact_pos, sand)
-	var s_b: float = _get_stiffness(body_b, contact_pos, sand)
 
 	# Momentum transfer: j = (1 + e) * mu * v_n along normal from B to A
 	var j: float = (1.0 + ArenaPhysicsConfig.restitution) * mu * v_n
@@ -113,30 +127,21 @@ static func resolve_collision(
 	var dmg_a: float = 0.0
 	var dmg_b: float = 0.0
 
-	var res_a: Dictionary = _apply_body_damage(body_a, body_b, m_a, m_b, s_a, s_b, energy, v_n, is_ground, contact_pos, -n)
-	dmg_a = float(res_a["damage"])
-	armor_broken_any = armor_broken_any or bool(res_a["armor_broken"])
+	if damage_scale > 0.0:
+		var s_a: float = _get_stiffness(body_a, contact_pos, sand)
+		var s_b: float = _get_stiffness(body_b, contact_pos, sand)
+		var res_a: Dictionary = _apply_body_damage(body_a, body_b, m_a, m_b, s_b, energy, v_n, is_ground, contact_pos, -n, damage_scale)
+		dmg_a = float(res_a["damage"])
+		armor_broken_any = armor_broken_any or bool(res_a["armor_broken"])
 
-	if b_movable:
-		var res_b: Dictionary = _apply_body_damage(body_b, body_a, m_b, m_a, s_b, s_a, energy, v_n, false, contact_pos, n)
-		dmg_b = float(res_b["damage"])
-		armor_broken_any = armor_broken_any or bool(res_b["armor_broken"])
+		if b_movable:
+			var res_b: Dictionary = _apply_body_damage(body_b, body_a, m_b, m_a, s_a, energy, v_n, false, contact_pos, n, damage_scale)
+			dmg_b = float(res_b["damage"])
+			armor_broken_any = armor_broken_any or bool(res_b["armor_broken"])
 
 	_apply_synergy_hooks(body_a, body_b, v_n, contact_pos, sand)
 
-	var parent_fx: Node = _resolve_fx_parent(body_a)
-	if parent_fx != null and (energy >= 2800.0 or maxf(dmg_a, dmg_b) >= 35.0):
-		var ring_col: Color = Color(1.0, 0.56, 0.20) if armor_broken_any else Color(0.95, 0.72, 0.30)
-		ArenaVFX.spawn_shockwave_ring(parent_fx, contact_pos, clampf(1.8 + energy * 0.00025, 2.0, 4.4), ring_col, 0.30)
-
-	var snd: SoundManager = _find_sound_manager(body_a)
-	if snd != null and (dmg_a >= 8.0 or dmg_b >= 8.0):
-		if armor_broken_any:
-			snd.play_armor_break()
-		else:
-			snd.play_land(clampf(v_n, 4.0, 18.0))
-
-	last_collision_report = {
+	var out: Dictionary = {
 		"a_name": _display_name(body_a),
 		"b_name": _display_name(body_b, is_ground),
 		"vn": v_n,
@@ -148,9 +153,29 @@ static func resolve_collision(
 		"timestamp": now,
 	}
 
-	var out: Dictionary = last_collision_report.duplicate()
+	if dmg_a > 0.0 or dmg_b > 0.0:
+		last_collision_report = out.duplicate()
+		var parent_fx: Node = _resolve_fx_parent(body_a)
+		if parent_fx != null and (energy >= 2800.0 or maxf(dmg_a, dmg_b) >= 35.0):
+			var ring_col: Color = Color(1.0, 0.56, 0.20) if armor_broken_any else Color(0.95, 0.72, 0.30)
+			ArenaVFX.spawn_shockwave_ring(parent_fx, contact_pos, clampf(1.8 + energy * 0.00025, 2.0, 4.4), ring_col, 0.30)
+
+		var snd: SoundManager = _find_sound_manager(body_a)
+		if snd != null and (dmg_a >= 8.0 or dmg_b >= 8.0):
+			if armor_broken_any:
+				snd.play_armor_break()
+			else:
+				snd.play_land(clampf(v_n, 4.0, 18.0))
 	out["applied"] = true
 	return out
+
+
+static func _is_impact_active(node: Node) -> bool:
+	return node is MagnetSandChunk or (node.has_method("is_physics_impact_active") and bool(node.call("is_physics_impact_active")))
+
+
+static func _is_player_structure(node: Node, contact_pos: Vector3, sand: SandTerrain) -> bool:
+	return node is MagnetConstruct or node.is_in_group("arena_pylons") or (node == sand and sand != null and is_instance_valid(sand) and sand.is_within_bounds(contact_pos) and _is_magnetized_near(sand, contact_pos))
 
 
 static func _apply_body_damage(
@@ -158,26 +183,32 @@ static func _apply_body_damage(
 	other: Node,
 	m_self: float,
 	m_other: float,
-	s_self: float,
 	s_other: float,
 	energy: float,
 	_v_n: float,
 	is_ground: bool,
 	contact_pos: Vector3,
-	out_normal: Vector3
+	out_normal: Vector3,
+	damage_scale: float = 1.0
 ) -> Dictionary:
-	if not target.has_method("take_damage"):
+	if damage_scale <= 0.0 or not target.has_method("take_damage"):
 		return {"damage": 0.0, "armor_broken": false}
 
-	var s_pair: float = 0.35 * s_self + 0.65 * s_other
-	var share: float = 1.0 if is_inf(m_other) else clampf((m_other / (m_self + m_other)) * 1.6, 0.35, 1.35)
+	var s_impact: float = s_other
+	var share: float = 1.0
+	if not is_inf(m_other):
+		var ratio: float = m_other / (m_self + m_other)
+		share = clampf(ratio * ratio * 3.2, 0.08, 1.35)
+		if other is MagnetSandChunk:
+			share = maxf(share, 0.65)
+	var vuln: float = float(target.call("get_impact_vulnerability")) if target.has_method("get_impact_vulnerability") else 1.0
 
 	var armor_intact: bool = target.has_method("is_armor_intact") and bool(target.call("is_armor_intact"))
 	var broke_armor: bool = false
 	var armor_factor: float = 1.0
 
 	if armor_intact:
-		if s_pair * energy >= ArenaPhysicsConfig.armor_break_energy:
+		if s_impact * energy * damage_scale >= ArenaPhysicsConfig.armor_break_energy:
 			if target.has_method("break_armor_from_impact"):
 				target.call("break_armor_from_impact", contact_pos, out_normal)
 			broke_armor = true
@@ -185,8 +216,8 @@ static func _apply_body_damage(
 		else:
 			armor_factor = ArenaPhysicsConfig.armor_damage_mult
 
-	var eta: float = s_pair * share * armor_factor
-	var dmg: float = ArenaPhysicsConfig.damage_k * eta * energy
+	var eta: float = s_impact * share * vuln * armor_factor
+	var dmg: float = ArenaPhysicsConfig.damage_k * eta * energy * damage_scale
 	if dmg < 2.0:
 		return {"damage": 0.0, "armor_broken": broke_armor}
 

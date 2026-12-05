@@ -50,7 +50,7 @@ func _ready() -> void:
 	var root := UI.root(self)
 	UI.reticle(root)
 	var info := _card(root, 0, 0, Vector4(16, 16, 480, 16))
-	info.add_child(UI.label("高密度物理测试场 (25m × 25m)", 18, UI.TEAL))
+	info.add_child(UI.label("高密度物理测试场 (36m × 36m)", 18, UI.TEAL))
 	for line in [_time, _roster, _collision, _sand]:
 		info.add_child(line)
 	var status := _card(root, 0, 1, Vector4(16, -172, 266, -66))

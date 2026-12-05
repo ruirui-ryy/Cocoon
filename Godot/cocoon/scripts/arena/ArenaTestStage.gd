@@ -1,7 +1,7 @@
 class_name ArenaTestStage
 extends Node3D
 
-const ARENA_HALF_SIZE: float = 12.5
+const ARENA_HALF_SIZE: float = 18.0
 const FODDER_COUNT: int = 12
 const JACKAL_COUNT: int = 3
 const ROLLER_COUNT: int = 2
@@ -31,7 +31,7 @@ var _sliding := false
 
 func _enter_tree() -> void:
 	# Terrain allocates its grid in the child's _ready().
-	$SandTerrain.grid_size = 64
+	$SandTerrain.grid_size = 80
 
 
 func _ready() -> void:
@@ -71,7 +71,7 @@ func _ready() -> void:
 
 
 func _initial_sand_profile(x: float, z: float) -> float:
-	return 0.75 * (1.0 - smoothstep(0.0, 2.6, Vector2(absf(x) - 7.5, absf(z) - 7.5).length()))
+	return 0.65 * (1.0 - smoothstep(0.0, 2.8, Vector2(absf(x) - 11.5, absf(z) - 11.5).length()))
 
 
 func _spawn(kind: Script, x: float, z: float) -> void:
@@ -80,8 +80,12 @@ func _spawn(kind: Script, x: float, z: float) -> void:
 	var pos := Vector3(x, 0, z)
 	pos.y = sand.get_height_at_world_pos(pos) + (1.4 if enemy is ArenaRoller else 0.35)
 	if enemy is ArenaDrone:
-		enemy.arena_half_extent = ARENA_HALF_SIZE - 1.3
+		enemy.arena_half_extent = ARENA_HALF_SIZE - 1.4
 		pos.y = 4.5
+	elif enemy is ArenaRoller:
+		enemy.arena_half_extent = ARENA_HALF_SIZE - 1.3
+	elif enemy is ArenaJackal:
+		enemy.arena_half_extent = ARENA_HALF_SIZE - 1.0
 	enemy.position = pos
 	enemies_root.add_child(enemy)
 	enemy.connect("died", _on_enemy_died)
@@ -94,13 +98,13 @@ func spawn_initial_roster() -> void:
 		child.queue_free()
 	for i in FODDER_COUNT:
 		var angle := TAU * i / (FODDER_COUNT * 0.5)
-		var center := -3.8 if i < FODDER_COUNT / 2 else 3.8
-		_spawn(ArenaFodder, center + 2.8 * cos(angle), -1.5 + 2.8 * sin(angle))
-	for x in [-7.0, 0.0, 7.0]:
-		_spawn(ArenaJackal, x, -9.5 if x == 0.0 else -8.0)
+		var center := -5.5 if i < FODDER_COUNT / 2 else 5.5
+		_spawn(ArenaFodder, center + 3.4 * cos(angle), -2.0 + 3.4 * sin(angle))
+	for x in [-10.0, 0.0, 10.0]:
+		_spawn(ArenaJackal, x, -13.0 if x == 0.0 else -11.5)
 	for side in [-1, 1]:
-		_spawn(ArenaRoller, side * 9.0, 0.5)
-		_spawn(ArenaDrone, side * 5.5, -5.5)
+		_spawn(ArenaRoller, side * 12.5, 1.0)
+		_spawn(ArenaDrone, side * 8.0, -7.5)
 
 
 func respawn_enemies_only() -> void:
@@ -141,9 +145,9 @@ func _top_up() -> void:
 	var origin := Vector2(player.position.x, player.position.z)
 	for kind: Script in _roster_targets:
 		for i in range(counts[kind], _roster_targets[kind]):
-			var pos := Vector2(randf_range(-10.5, 10.5), randf_range(-10.5, 10.5))
-			if pos.distance_to(origin) < 8.0:
-				pos.x = randf_range(8.0, 10.5) * (-1.0 if origin.x >= 0.0 else 1.0)
+			var pos := Vector2(randf_range(-15.5, 15.5), randf_range(-15.5, 15.5))
+			if pos.distance_to(origin) < 10.0:
+				pos.x = randf_range(10.0, 15.5) * (-1.0 if origin.x >= 0.0 else 1.0)
 			_spawn(kind, pos.x, pos.y)
 
 
@@ -203,8 +207,8 @@ func _leave(path: String) -> void:
 
 
 func spawn_preset_ramps() -> void:
-	for x in [-6.0, 6.0]:
-		sand.rasterize_vector_ramp(Vector3(x, 0, 4), Vector3(x, 0, -1.5), 2.4, 1.75)
+	for x in [-8.5, 8.5]:
+		sand.rasterize_vector_ramp(Vector3(x, 0, 5.5), Vector3(x, 0, -1.5), 2.4, 1.75)
 
 
 func _apply_tuning_to_scene() -> void:

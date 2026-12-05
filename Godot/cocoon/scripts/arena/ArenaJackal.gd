@@ -14,17 +14,19 @@ enum State {
 	LAUNCHED,
 }
 
-@export var max_hp: float = 120.0
+@export var arena_half_extent: float = 22.0
+@export var max_hp: float = 135.0
 @export var approach_speed: float = 6.0
 @export var charge_speed: float = 16.0
 @export var gravity: float = 18.0
 
-var hp: float = 120.0
+var hp: float = 135.0
 var armor_intact: bool = true
 var current_state: State = State.APPROACH
 var last_launch_info: Dictionary = {}
 
 var _pre_step_velocity: Vector3 = Vector3.ZERO
+var _impact_active_timer: float = 0.0
 var _impulse_lock_timer: float = 0.0
 
 var _sand: SandTerrain
@@ -59,6 +61,18 @@ var _dead: bool = false
 var _hp_scale: float = 1.0
 
 
+func is_physics_impact_active() -> bool:
+	return _impact_active_timer > 0.0 or current_state == State.LAUNCHED
+
+
+func mark_physics_impact_active(duration: float = 2.4) -> void:
+	_impact_active_timer = maxf(_impact_active_timer, duration)
+
+
+func get_impact_vulnerability() -> float:
+	return ArenaPhysicsConfig.jackal_vulnerability
+
+
 func get_physics_mass() -> float:
 	return ArenaPhysicsConfig.jackal_mass
 
@@ -86,6 +100,7 @@ func is_airborne() -> bool:
 func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(2.5)
 	var dv: Vector3 = impulse / maxf(get_physics_mass(), 1.0)
 	velocity += dv
 	_pre_step_velocity = velocity
@@ -102,6 +117,7 @@ func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push"
 func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName = &"pull") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(1.6)
 	var dv: Vector3 = (force / maxf(get_physics_mass(), 1.0)) * delta
 	velocity += dv
 	_pre_step_velocity = velocity
@@ -140,7 +156,7 @@ func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: floa
 	_player = player
 	_sound = sound
 	_hp_scale = hp_mult
-	max_hp = 120.0 * hp_mult
+	max_hp = 135.0 * hp_mult
 	hp = max_hp
 
 
@@ -191,6 +207,7 @@ func _build_telegraph_beam() -> void:
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
+	_impact_active_timer = maxf(_impact_active_timer - delta, 0.0)
 	if global_position.y < -10.0:
 		_die("跌出战场")
 		return
@@ -326,6 +343,14 @@ func _update_ai(delta: float) -> void:
 
 		State.CHARGE:
 			if not locked:
+				if _impact_active_timer <= 0.0:
+					var next_pos: Vector3 = global_position + _charge_dir * 2.4
+					if absf(next_pos.x) >= arena_half_extent or absf(next_pos.z) >= arena_half_extent:
+						velocity.x = 0.0
+						velocity.z = 0.0
+						_state_timer = 0.65
+						_set_state(State.RECOVER)
+						return
 				_charge_cur_speed = move_toward(_charge_cur_speed, charge_speed, 58.0 * delta)
 				velocity.x = _charge_dir.x * _charge_cur_speed
 				velocity.z = _charge_dir.z * _charge_cur_speed
@@ -428,6 +453,7 @@ func _update_charge_ramp_state(delta: float) -> bool:
 
 
 func _launch_from_ramp() -> void:
+	mark_physics_impact_active(3.0)
 	var slope_ang: float = clampf(acos(clampf(_ramp_last_normal.y, 0.50, 0.96)), deg_to_rad(24.0), deg_to_rad(46.0))
 	var spd: float = maxf(_charge_cur_speed, charge_speed * 0.92)
 	var launch_h_speed: float = spd * cos(slope_ang) * 1.06
@@ -593,6 +619,7 @@ func on_jackal_impact(impact_vel: Vector3) -> void:
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
+	mark_physics_impact_active(2.5)
 	apply_magnetic_impulse(impulse * get_physics_mass())
 	_enter_stunned(2.0)
 

@@ -40,13 +40,18 @@ static var chunk_mag: float = 2.10
 # Material Stiffness
 static var wall_stiffness: float = 1.30
 static var mag_sand_stiffness: float = 1.25
-static var loose_sand_stiffness: float = 0.65
+static var loose_sand_stiffness: float = 0.55
 static var fodder_stiffness: float = 0.75
 static var jackal_stiffness: float = 1.15
 static var jackal_unarmored_stiffness: float = 0.90
 static var roller_stiffness: float = 1.45
 static var drone_stiffness: float = 0.85
 static var chunk_stiffness: float = 1.35
+
+static var fodder_vulnerability: float = 1.15
+static var drone_vulnerability: float = 1.05
+static var jackal_vulnerability: float = 0.90
+static var roller_vulnerability: float = 0.50
 
 # Gravity Leveling defaults
 static var leveling_enabled: bool = true
@@ -91,13 +96,18 @@ static func reset_defaults() -> void:
 
 	wall_stiffness = 1.30
 	mag_sand_stiffness = 1.25
-	loose_sand_stiffness = 0.65
+	loose_sand_stiffness = 0.55
 	fodder_stiffness = 0.75
 	jackal_stiffness = 1.15
 	jackal_unarmored_stiffness = 0.90
 	roller_stiffness = 1.45
 	drone_stiffness = 0.85
 	chunk_stiffness = 1.35
+
+	fodder_vulnerability = 1.15
+	drone_vulnerability = 1.05
+	jackal_vulnerability = 0.90
+	roller_vulnerability = 0.50
 
 	leveling_enabled = true
 	leveling_flow_speed = 0.11

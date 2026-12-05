@@ -15,6 +15,7 @@ var hp: float = 85.0
 var current_state: State = State.ORBIT
 
 var _pre_step_velocity: Vector3 = Vector3.ZERO
+var _impact_active_timer: float = 0.0
 var _impulse_lock_timer: float = 0.0
 
 var _sand: SandTerrain
@@ -38,6 +39,18 @@ var _laser_instance: MeshInstance3D
 var _darts: Array[Dictionary] = []
 var _dart_mesh_res: BoxMesh
 var _dead: bool = false
+
+
+func is_physics_impact_active() -> bool:
+	return _impact_active_timer > 0.0
+
+
+func mark_physics_impact_active(duration: float = 2.4) -> void:
+	_impact_active_timer = maxf(_impact_active_timer, duration)
+
+
+func get_impact_vulnerability() -> float:
+	return ArenaPhysicsConfig.drone_vulnerability
 
 
 func get_physics_mass() -> float:
@@ -67,6 +80,7 @@ func is_airborne() -> bool:
 func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(2.5)
 	var dv: Vector3 = impulse / maxf(get_physics_mass(), 1.0)
 	velocity += dv
 	_pre_step_velocity = velocity
@@ -77,6 +91,7 @@ func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push"
 func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName = &"pull") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(1.6)
 	var dv: Vector3 = (force / maxf(get_physics_mass(), 1.0)) * delta
 	velocity += dv
 	_pre_step_velocity = velocity
@@ -113,7 +128,7 @@ func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: floa
 	max_hp = 85.0 * hp_mult
 	hp = max_hp
 	hover_height = randf_range(4.0, 5.4)
-	_preferred_dist = randf_range(11.5, 16.0)
+	_preferred_dist = minf(randf_range(11.5, 16.0), maxf(arena_half_extent * 0.72, 8.0))
 	_orbit_sign = 1.0 if randf() > 0.5 else -1.0
 
 
@@ -171,6 +186,7 @@ func _exit_tree() -> void:
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
+	_impact_active_timer = maxf(_impact_active_timer - delta, 0.0)
 
 	if _halo_ring != null:
 		_halo_ring.rotate_y(2.4 * delta)
@@ -219,13 +235,18 @@ func _update_hover(delta: float) -> void:
 		if dist > 0.05:
 			var rad_dir: Vector3 = flat / dist
 			var tan_dir: Vector3 = Vector3(-rad_dir.z, 0.0, rad_dir.x) * _orbit_sign
-			var radial_push: float = clampf((dist - _preferred_dist) * 0.65, -4.5, 4.5)
+			var max_orbit: float = maxf(arena_half_extent * 0.72, 8.0)
+			var pref: float = minf(_preferred_dist, max_orbit)
+			var radial_push: float = clampf((dist - pref) * 0.65, -4.5, 4.5)
 			var strafe_mult: float = 0.25 if current_state != State.ORBIT else 1.0
 			desired_vel += (rad_dir * radial_push + tan_dir * orbit_speed * strafe_mult)
 
 			var look_yaw: float = atan2(-rad_dir.x, -rad_dir.z)
 			rotation.y = lerp_angle(rotation.y, look_yaw, 8.0 * delta)
 
+	for axis in [Vector3.AXIS_X, Vector3.AXIS_Z]:
+		var proximity := smoothstep(arena_half_extent - 2.0, arena_half_extent, absf(global_position[axis]))
+		desired_vel[axis] = lerpf(desired_vel[axis], -signf(global_position[axis]) * orbit_speed, proximity)
 	velocity = velocity.lerp(desired_vel, clampf(5.0 * delta, 0.0, 1.0))
 
 
@@ -418,6 +439,7 @@ func on_jackal_impact(jackal_vel: Vector3) -> void:
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
+	mark_physics_impact_active(2.5)
 	apply_magnetic_impulse(impulse * get_physics_mass() * 0.75)
 
 

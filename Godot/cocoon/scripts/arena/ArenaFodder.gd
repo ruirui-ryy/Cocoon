@@ -18,6 +18,7 @@ var _body_pivot: Node3D
 var _core_mat: StandardMaterial3D
 var _legs: Array[Node3D] = []
 
+var _impact_active_timer: float = 0.0
 var _impulse_lock_timer: float = 0.0
 var _pre_step_velocity: Vector3 = Vector3.ZERO
 var _ramp_launched: bool = false
@@ -62,6 +63,18 @@ func _ready() -> void:
 	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), false)
 
 
+func is_physics_impact_active() -> bool:
+	return _impact_active_timer > 0.0 or _ramp_launched
+
+
+func mark_physics_impact_active(duration: float = 2.4) -> void:
+	_impact_active_timer = maxf(_impact_active_timer, duration)
+
+
+func get_impact_vulnerability() -> float:
+	return ArenaPhysicsConfig.fodder_vulnerability
+
+
 func get_physics_mass() -> float:
 	return ArenaPhysicsConfig.fodder_mass
 
@@ -89,6 +102,7 @@ func is_airborne() -> bool:
 func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(2.5)
 	var m: float = get_physics_mass()
 	var dv: Vector3 = impulse / maxf(m, 1.0)
 	velocity += dv
@@ -102,6 +116,7 @@ func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push"
 func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName = &"pull") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(1.6)
 	var m: float = get_physics_mass()
 	var dv: Vector3 = (force / maxf(m, 1.0)) * delta
 	velocity += dv
@@ -132,6 +147,7 @@ func enter_shocked_stun(dur: float = 2.0) -> void:
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
+	mark_physics_impact_active(2.5)
 	velocity += impulse
 	_pre_step_velocity = velocity
 	floor_snap_length = 0.0
@@ -141,6 +157,7 @@ func apply_blast_launch(impulse: Vector3) -> void:
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
+	_impact_active_timer = maxf(_impact_active_timer - delta, 0.0)
 	if global_position.y < -10.0:
 		_die("跌出战场")
 		return

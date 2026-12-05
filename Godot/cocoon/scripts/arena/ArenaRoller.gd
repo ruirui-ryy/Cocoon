@@ -10,14 +10,16 @@ enum State {
 	RICOCHET_AIRBORNE,
 }
 
-@export var max_hp: float = 165.0
+@export var arena_half_extent: float = 22.0
+@export var max_hp: float = 200.0
 @export var sphere_radius: float = 1.12
 
-var hp: float = 165.0
+var hp: float = 200.0
 var current_state: State = State.ROLLING
 var last_launch_info: Dictionary = {}
 
 var _pre_step_velocity: Vector3 = Vector3.ZERO
+var _impact_active_timer: float = 0.0
 var _impulse_lock_timer: float = 0.0
 var _has_pending_vel_override: bool = false
 var _pending_vel_override: Vector3 = Vector3.ZERO
@@ -40,6 +42,18 @@ var _elec_cooldown: float = 0.0
 var _peak_recent_y: float = 0.0
 var _peak_decay_timer: float = 0.0
 var _dead: bool = false
+
+
+func is_physics_impact_active() -> bool:
+	return _impact_active_timer > 0.0 or current_state == State.RICOCHET_AIRBORNE
+
+
+func mark_physics_impact_active(duration: float = 2.4) -> void:
+	_impact_active_timer = maxf(_impact_active_timer, duration)
+
+
+func get_impact_vulnerability() -> float:
+	return ArenaPhysicsConfig.roller_vulnerability
 
 
 func get_physics_mass() -> float:
@@ -69,6 +83,7 @@ func is_airborne() -> bool:
 func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(2.5)
 	sleeping = false
 	var dv: Vector3 = impulse / maxf(get_physics_mass(), 1.0)
 	linear_velocity += dv
@@ -83,6 +98,7 @@ func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push"
 func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName = &"pull") -> void:
 	if _dead:
 		return
+	mark_physics_impact_active(1.6)
 	sleeping = false
 	var dv: Vector3 = (force / maxf(get_physics_mass(), 1.0)) * delta
 	linear_velocity += dv
@@ -116,7 +132,7 @@ func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: floa
 	_sand = sand
 	_player = player
 	_sound = sound
-	max_hp = 165.0 * hp_mult
+	max_hp = 200.0 * hp_mult
 	hp = max_hp
 
 
@@ -158,6 +174,7 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
+	_impact_active_timer = maxf(_impact_active_timer - delta, 0.0)
 	if global_position.y < -10.0:
 		_die("跌出战场")
 		return
@@ -227,7 +244,7 @@ func _handle_sand_physics_and_traps(delta: float) -> void:
 	var active_collapse_drop: float = (_peak_recent_y - terrain_y) if (not _sand.is_magnetized_at_world_pos(global_position) and _sand.has_active_sand and _sand.active_collapse_intensity > 0.12) else 0.0
 
 	if current_state == State.ROLLING and grounded:
-		if pit_rim_delta >= 0.82 or active_collapse_drop >= 0.45:
+		if pit_rim_delta >= 1.10 or active_collapse_drop >= 0.55:
 			_enter_trapped()
 			return
 
@@ -241,7 +258,7 @@ func _handle_sand_physics_and_traps(delta: float) -> void:
 			if _sand.is_within_bounds(probe) and _sand.is_magnetized_at_world_pos(probe):
 				var n: Vector3 = _sand.get_normal_at_world_pos(probe)
 				var ahead_h: float = _sand.get_height_at_world_pos(probe)
-				if (1.0 - n.y) >= 0.10 or (ahead_h - terrain_y) >= 0.32:
+				if (1.0 - n.y) >= 0.16 and (ahead_h - terrain_y) >= 0.42:
 					_launch_ramp_ricochet(dir, n, horiz_spd)
 
 
@@ -262,6 +279,7 @@ func _compute_pit_rim_delta(center_h: float) -> float:
 
 
 func _launch_ramp_ricochet(approach_dir: Vector3, ramp_normal: Vector3, approach_speed: float) -> void:
+	mark_physics_impact_active(3.0)
 	var slope_out: Vector3 = Vector3(ramp_normal.x, 0.0, ramp_normal.z)
 	var base_dir: Vector3 = (approach_dir * 0.75 + slope_out * 0.55).normalized()
 	if base_dir.length_squared() < 0.01:
@@ -314,7 +332,7 @@ func _update_state_machine(delta: float) -> void:
 				angular_velocity *= maxf(1.0 - 6.0 * delta, 0.0)
 
 			_trap_label_timer -= delta
-			var dps: float = 34.0
+			var dps: float = 8.0
 			take_damage(dps * delta, "流沙陷坑困杀", Vector3.ZERO, true, ArenaVFX.DamageType.EXPLOSIVE, false)
 			if _trap_label_timer <= 0.0 and not _dead:
 				_trap_label_timer = 0.9
@@ -338,8 +356,23 @@ func _update_state_machine(delta: float) -> void:
 				_update_core_visual()
 
 		State.ROLLING:
-			if _shock_timer > 0.0:
+			if _shock_timer > 0.0 or _impulse_lock_timer > 0.0:
 				return
+			var avoidance := Vector3.ZERO
+			for axis in [Vector3.AXIS_X, Vector3.AXIS_Z]:
+				var outward: float = signf(global_position[axis])
+				var speed: float = linear_velocity[axis] * outward
+				if speed > 0.0:
+					var proximity := smoothstep(arena_half_extent - 2.8, arena_half_extent, absf(global_position[axis]))
+					avoidance[axis] -= outward * proximity * (16.0 + speed * 2.0)
+			for other in get_tree().get_nodes_in_group("arena_enemies"):
+				if other is ArenaRoller and other != self:
+					var away: Vector3 = global_position - other.global_position
+					away.y = 0.0
+					var distance := away.length()
+					if distance < 3.6:
+						avoidance += away.normalized() * (3.6 - distance) * 4.0
+			apply_central_force(avoidance * mass)
 			if _player != null and is_instance_valid(_player):
 				var to_p: Vector3 = Vector3(_player.global_position.x - global_position.x, 0.0, _player.global_position.z - global_position.z)
 				if to_p.length_squared() > 0.1:
@@ -439,6 +472,7 @@ func on_jackal_impact(jackal_vel: Vector3) -> void:
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
+	mark_physics_impact_active(2.5)
 	linear_velocity += Vector3(impulse.x * 1.1, maxf(impulse.y * 1.25, 7.5), impulse.z * 1.1)
 	current_state = State.RICOCHET_AIRBORNE
 	_ricochet_timer = 2.4
@@ -448,7 +482,7 @@ func apply_blast_launch(impulse: Vector3) -> void:
 func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, _ignore_armor: bool = false, dmg_type: int = ArenaVFX.DamageType.PHYSICAL, show_number: bool = true) -> void:
 	if _dead:
 		return
-	var mult: float = 1.5 if current_state == State.TRAPPED else 1.0
+	var mult: float = 1.5 if current_state == State.TRAPPED and kill_tag != "流沙陷坑困杀" else 1.0
 	var actual: float = amount * mult
 	if show_number and actual >= 1.0:
 		ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 2.25, 0.0), actual, dmg_type, actual >= 95.0)
