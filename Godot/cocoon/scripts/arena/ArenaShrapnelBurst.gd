@@ -16,9 +16,9 @@ const SHARD_ROLL_SPEED: float = 26.0
 var sand: SandTerrain
 var _player: Player
 var _pellets: Array[Dictionary] = []
-var _shard_mesh: BoxMesh
+var _shard_mesh: SphereMesh
 var _shard_material: StandardMaterial3D
-var _streak_mesh: BoxMesh
+var _streak_mesh: CylinderMesh
 var _streak_material: StandardMaterial3D
 var _flash_light: OmniLight3D
 var _light_life: float = 0.18
@@ -68,32 +68,41 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 	count = clampi(count, 5, 18)
 	_volume_per_pellet = volume / float(count)
 
-	# Dark faceted shards: real geometry, lit by the scene, spinning in flight.
-	_shard_mesh = BoxMesh.new()
-	_shard_mesh.size = Vector3(0.10, 0.10, 0.34)
+	# Warhead: a faceted lump of iron sand. It reads as a torn-off piece of the
+	# magnet wall it came from instead of a generic glowing cube.
+	_shard_mesh = SphereMesh.new()
+	_shard_mesh.radial_segments = 6
+	_shard_mesh.rings = 3
+	_shard_mesh.radius = 0.115
+	_shard_mesh.height = 0.23
 
 	_shard_material = StandardMaterial3D.new()
-	_shard_material.albedo_color = Color(0.07, 0.06, 0.05)
-	_shard_material.metallic = 0.55
-	_shard_material.roughness = 0.42
+	_shard_material.albedo_color = Color(0.20, 0.16, 0.13)
+	_shard_material.metallic = 0.45
+	_shard_material.roughness = 0.55
 	_shard_material.emission_enabled = true
 	_shard_material.emission = _pellet_color()
-	_shard_material.emission_energy_multiplier = 6.5
+	_shard_material.emission_energy_multiplier = 5.2
 
-	# Thin hot streak behind each shard: the tracer that makes the fan readable
-	# against dark backgrounds and shows where each pellet is heading.
-	_streak_mesh = BoxMesh.new()
-	_streak_mesh.size = Vector3(0.045, 0.045, 1.0)
+	# Long tapered tail: one cone, thin at the warhead and flaring open behind it.
+	# Additive so it reads as a tracer flame instead of a solid beam.
+	_streak_mesh = CylinderMesh.new()
+	_streak_mesh.top_radius = 0.0
+	_streak_mesh.bottom_radius = 0.085
+	_streak_mesh.height = 1.0
+	_streak_mesh.radial_segments = 6
+	_streak_mesh.rings = 1
 
 	_streak_material = StandardMaterial3D.new()
 	_streak_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_streak_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_streak_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_streak_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_streak_material.albedo_color = _pellet_color()
-	_streak_material.albedo_color.a = 0.55
+	_streak_material.albedo_color.a = 0.42
 	_streak_material.emission_enabled = true
 	_streak_material.emission = _pellet_color()
-	_streak_material.emission_energy_multiplier = 3.4
+	_streak_material.emission_energy_multiplier = 2.6
 
 	var assist_target: Node3D = _find_assist_target(forward, aim_point)
 	var speed: float = ArenaPhysicsConfig.shrapnel_speed * (1.0 + ArenaPhysicsConfig.shrapnel_charge_speed_bonus * clampf(charge, 0.0, 1.0))
@@ -334,4 +343,3 @@ func _spawn_impact_flash(point: Vector3, dir: Vector3) -> void:
 	tw.tween_property(flash, "scale", Vector3(2.2, 2.2, 1.0), 0.14)
 	tw.tween_property(mat, "albedo_color:a", 0.0, 0.14)
 	tw.chain().tween_callback(flash.queue_free)
-

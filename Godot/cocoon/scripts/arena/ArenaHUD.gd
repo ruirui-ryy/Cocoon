@@ -194,8 +194,8 @@ func _build_ui() -> void:
 	_gauge.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	_gauge.offset_left = -280.0
 	_gauge.offset_right = 280.0
-	_gauge.offset_top = -78.0
-	_gauge.offset_bottom = -8.0
+	_gauge.offset_top = -196.0
+	_gauge.offset_bottom = -132.0
 
 	_build_shop_overlay()
 	_build_end_overlay()
