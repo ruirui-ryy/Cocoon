@@ -63,7 +63,7 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 	_volume_per_pellet = volume / float(count)
 
 	_shared_mesh = BoxMesh.new()
-	_shared_mesh.size = Vector3(0.022, 0.022, 0.26)
+	_shared_mesh.size = Vector3(0.055, 0.055, 1.0)
 
 	_shared_material = StandardMaterial3D.new()
 	_shared_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -72,7 +72,7 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 	_shared_material.albedo_color = _pellet_color()
 	_shared_material.emission_enabled = true
 	_shared_material.emission = _pellet_color()
-	_shared_material.emission_energy_multiplier = 4.2
+	_shared_material.emission_energy_multiplier = 6.5
 
 	var assist_target: Node3D = _find_assist_target(forward, aim_point)
 	var speed: float = ArenaPhysicsConfig.shrapnel_speed * (1.0 + ArenaPhysicsConfig.shrapnel_charge_speed_bonus * clampf(charge, 0.0, 1.0))
@@ -178,9 +178,17 @@ func _place_tracer(pellet: Dictionary) -> void:
 	if node == null or not is_instance_valid(node):
 		return
 	var vel: Vector3 = pellet["vel"]
-	node.global_position = pellet["pos"]
-	if vel.length_squared() > 0.01:
-		node.look_at(pellet["pos"] + vel, Vector3.UP)
+	var speed: float = vel.length()
+	if speed > 0.01:
+		var dir: Vector3 = vel / speed
+		# Stretch the tracer with its speed so a fast pellet reads as a streak
+		# instead of a dot, and keep the bright head at the pellet position.
+		var length: float = clampf(speed * 0.030, 0.55, 1.45)
+		node.scale = Vector3(1.0, 1.0, length)
+		node.global_position = pellet["pos"] - dir * length * 0.5
+		node.look_at(node.global_position + dir, Vector3.UP)
+	else:
+		node.global_position = pellet["pos"]
 
 
 func _physics_process(delta: float) -> void:
@@ -255,6 +263,36 @@ func _impact(hit: Dictionary, dir: Vector3, pellet: Dictionary) -> void:
 				node.call("mark_physics_impact_active", 2.4)
 
 	_deposit_sand(point)
+	_spawn_impact_flash(point, dir)
+
+
+func _spawn_impact_flash(point: Vector3, dir: Vector3) -> void:
+	var host: Node = get_parent()
+	if host == null or not is_instance_valid(host):
+		host = self
+	var quad: QuadMesh = QuadMesh.new()
+	quad.size = Vector2(0.5, 0.5)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.albedo_color = _pellet_color()
+	mat.emission_enabled = true
+	mat.emission = _pellet_color()
+	mat.emission_energy_multiplier = 7.0
+	var flash: MeshInstance3D = MeshInstance3D.new()
+	flash.mesh = quad
+	flash.material_override = mat
+	flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	host.add_child(flash)
+	flash.global_position = point + dir * 0.06
+	flash.scale = Vector3(0.55, 0.55, 1.0)
+	var tw: Tween = flash.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(flash, "scale", Vector3(2.4, 2.4, 1.0), 0.16)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.16)
+	tw.chain().tween_callback(flash.queue_free)
 
 
 func _expire(pellet: Dictionary) -> void:

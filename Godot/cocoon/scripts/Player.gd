@@ -110,6 +110,8 @@ var _shoulder_ring_pivots: Array[Node3D] = []
 var _shoulder_fins: Array[MeshInstance3D] = []
 var _shoulder_recoil: float = 0.0
 var _shoulder_charge_visual: float = 0.0
+var _shoulder_deploy: float = 0.0
+var _shoulder_idle: float = 0.0
 var _cam_kick_pitch: float = 0.0
 var _cam_kick_roll: float = 0.0
 var _cam_kick_fov: float = 0.0
@@ -289,6 +291,8 @@ func respawn() -> void:
 	_is_charging_cannon = false
 	_wave_ready = false
 	_shoulder_recoil = 0.0
+	_shoulder_deploy = 0.0
+	_shoulder_idle = 0.0
 	_cam_kick_fov = 0.0
 	_cam_kick_pitch = 0.0
 	_cam_kick_roll = 0.0
@@ -1763,6 +1767,7 @@ func get_effective_charge_duration() -> float:
 func trigger_shoulder_recoil(power: float) -> void:
 	var p: float = clampf(power, 0.0, 1.0)
 	_shoulder_recoil = clampf(0.65 + p * 0.65, 0.65, 1.30)
+	_shoulder_idle = 0.62
 	_cam_kick_fov = 2.5 + p * 2.5
 	_cam_kick_pitch = 0.012 + p * 0.022
 	_cam_kick_roll = randf_range(-0.012, 0.012)
@@ -1800,28 +1805,47 @@ func _update_kinetic_meter(delta: float) -> void:
 func _update_shoulder_cannon(delta: float) -> void:
 	if _shoulder_rig == null:
 		return
-	var show: bool = push_pull_enabled and not custom_item_equipped
-	_shoulder_rig.visible = show
-	if not show:
+	_shoulder_idle = maxf(0.0, _shoulder_idle - delta)
+	var wants_deploy: bool = push_pull_enabled and not custom_item_equipped and (
+		_is_charging_cannon or _charge_ratio > 0.001 or _shoulder_recoil > 0.02 or _shoulder_idle > 0.0
+	)
+	# Fast hydraulic lift, slower stow: the mount only lives in frame while the
+	# cannon is actually being used.
+	var deploy_rate: float = 6.4 if wants_deploy else 3.4
+	_shoulder_deploy = move_toward(_shoulder_deploy, 1.0 if wants_deploy else 0.0, deploy_rate * delta)
+	_shoulder_rig.visible = _shoulder_deploy > 0.015
+	if not _shoulder_rig.visible:
+		_shoulder_charge_visual = 0.0
 		return
+
+	var d: float = _shoulder_deploy
+	var e: float = d * d * (3.0 - 2.0 * d)
 
 	_shoulder_charge_visual = lerpf(_shoulder_charge_visual, _charge_ratio, minf(1.0, 14.0 * delta))
 	var c: float = _shoulder_charge_visual
 	_shoulder_recoil = move_toward(_shoulder_recoil, 0.0, 6.0 * delta)
 
-	var jitter_amp: float = 0.014 * pow(c, 1.5)
+	var jitter_amp: float = 0.014 * pow(c, 1.5) * e
 	var jitter: Vector3 = Vector3(
 		randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)
 	) * jitter_amp
 	var base: Vector3 = Vector3(-0.40, 0.13, -0.44)
-	var recoil_off: Vector3 = Vector3(0.0, 0.0, 0.14 * _shoulder_recoil)
-	_shoulder_rig.position = _shoulder_rig.position.lerp(base + jitter + recoil_off, minf(1.0, 24.0 * delta))
+	var stowed: Vector3 = Vector3(0.07, -0.52, 0.09)
+	var recoil_off: Vector3 = Vector3(0.0, 0.0, 0.14 * _shoulder_recoil * e)
+	var target_pos: Vector3 = base + stowed * (1.0 - e) + jitter + recoil_off
+	_shoulder_rig.position = _shoulder_rig.position.lerp(target_pos, minf(1.0, 24.0 * delta))
 
 	var slide_roll: float = deg_to_rad(-8.0) if _is_sliding else 0.0
+	var stow_amount: float = 1.0 - e
+	var target_rot := Vector3(
+		-0.04 + 1.16 * stow_amount - 0.18 * _shoulder_recoil * e,
+		-0.10 - 0.22 * stow_amount + 0.03 * _shoulder_recoil * e,
+		0.06 + slide_roll - 0.38 * stow_amount
+	)
 	var s: float = minf(1.0, 18.0 * delta)
-	_shoulder_rig.rotation.x = lerpf(_shoulder_rig.rotation.x, -0.04 - 0.18 * _shoulder_recoil, s)
-	_shoulder_rig.rotation.y = lerpf(_shoulder_rig.rotation.y, -0.10 + 0.03 * _shoulder_recoil, s)
-	_shoulder_rig.rotation.z = lerpf(_shoulder_rig.rotation.z, 0.06 + slide_roll, s)
+	_shoulder_rig.rotation.x = lerpf(_shoulder_rig.rotation.x, target_rot.x, s)
+	_shoulder_rig.rotation.y = lerpf(_shoulder_rig.rotation.y, target_rot.y, s)
+	_shoulder_rig.rotation.z = lerpf(_shoulder_rig.rotation.z, target_rot.z, s)
 
 	if _shoulder_barrel != null:
 		_shoulder_barrel.position.z = lerpf(_shoulder_barrel.position.z, -0.44 + 0.06 * c, minf(1.0, 16.0 * delta))
