@@ -326,6 +326,14 @@ func _refresh_wave_text(gamepad: bool) -> void:
 		_shop_hint.text = "%s 军械库" % Options.binding_hint("arena_shop", gamepad)
 
 
+var _push_pull_help := false
+
+
+func enable_push_pull_help() -> void:
+	_push_pull_help = true
+	_refresh_input_text(GameState.using_controller)
+
+
 func _refresh_input_text(gamepad: bool) -> void:
 	_refresh_wave_text(gamepad)
 	_refresh_slot_labels(gamepad)
@@ -335,7 +343,8 @@ func _refresh_input_text(gamepad: bool) -> void:
 		for slot: int in range(1, 6):
 			slots.append(Options.binding_hint("arena_slot_%d" % slot, false))
 		switch_equipment = "1–5" if slots == PackedStringArray(["1", "2", "3", "4", "5"]) else " / ".join(slots)
-	_help.text = "%s 切换装备  ·  %s" % [switch_equipment, UI.controls_for_input("左键使用  ·  右键切回磁力枪  ·  E 抓举  ·  Q 磁切", gamepad)]
+	var controls := "左键塑形/使用  ·  右键消磁  ·  Q 推 (短按冲量/长按区域)  ·  E 吸 (短按牵引剥离/长按聚拢)" if _push_pull_help else "左键使用  ·  右键切回磁力枪  ·  E 抓举  ·  Q 磁切"
+	_help.text = "%s 切换装备  ·  %s" % [switch_equipment, UI.controls_for_input(controls, gamepad)]
 	_prompt_label.text = UI.controls_for_input(_prompt_text, gamepad)
 	_refresh_shop_buttons()
 

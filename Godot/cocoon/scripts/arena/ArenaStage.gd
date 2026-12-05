@@ -53,11 +53,16 @@ var _crystal_pitch_timer: float = 0.0
 
 
 func _ready() -> void:
-	_initialize_arena()
+	_initialize_arena(true)
 	start_wave(1)
 
 
-func _initialize_arena() -> void:
+func _initialize_arena(use_push_pull: bool = false) -> void:
+	if use_push_pull:
+		player.push_pull_enabled = true
+		sand.gravity_leveling_enabled = true
+		hud.enable_push_pull_help()
+	ArenaCollisionPhysics.clear_cooldowns()
 	sand.use_primary_power_source = false
 	sand.power_network_enabled = true
 	sand.set_height_profile(_initial_arena_height)
@@ -655,6 +660,7 @@ func restart_arena() -> void:
 
 
 func _reset_arena_world() -> void:
+	ArenaCollisionPhysics.clear_cooldowns()
 	for root: Node3D in [enemies_root, crystals_root, gadgets_root, pylons_root]:
 		for child: Node in root.get_children():
 			root.remove_child(child)

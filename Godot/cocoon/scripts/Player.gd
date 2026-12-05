@@ -118,6 +118,10 @@ var _last_seen_sculpt_mode: int = -1
 @onready var camera: Camera3D = $Head/Camera3D
 
 
+@export var push_pull_enabled: bool = false
+var _push_pull: ArenaPushPull = null
+
+
 func _ready() -> void:
 	_spawn_position = global_position
 	_spawn_yaw = rotation.y
@@ -247,6 +251,8 @@ func _physics_process(delta: float) -> void:
 
 
 func respawn() -> void:
+	if _push_pull != null:
+		_push_pull.reset(_sand_terrain, _sound_manager)
 	_stop_vacuum_fx()
 	global_position = _spawn_position
 	rotation.y = _spawn_yaw
@@ -491,6 +497,8 @@ func _tool_enabled() -> bool:
 
 
 func cancel_tool_action() -> void:
+	if _push_pull != null:
+		_push_pull.reset(_sand_terrain, _sound_manager)
 	_stop_vacuum_fx()
 	if _sound_manager != null:
 		_sound_manager.clear_tool_mix(get_instance_id())
@@ -517,6 +525,8 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_last_seen_sculpt_mode = cur_sculpt_mode
 
 	if not _tool_enabled():
+		if _push_pull != null:
+			_push_pull.reset(_sand_terrain, _sound_manager)
 		_stop_vacuum_fx()
 		_end_magnetic_lift()
 		_release_held_chunk(false)
@@ -556,8 +566,25 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	var origin: Vector3 = camera.global_position
 	var forward: Vector3 = -camera.global_transform.basis.z
 
+	if push_pull_enabled:
+		if _push_pull == null:
+			_push_pull = ArenaPushPull.new()
+		var pp_res: Dictionary = _push_pull.step(self, _sand_terrain, _sound_manager, delta)
+		if bool(pp_res.get("consuming_tool", false)):
+			_vm_state = int(pp_res.get("vm_state", 0))
+			_stop_vacuum_fx(_vm_state == 4 and _push_pull._e_in_area_mode)
+			_cancel_vector_drag()
+			_rmb_demag_stroke = false
+			_clear_highlight()
+			_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
+			_sand_terrain.update_slice_preview(false, Vector3.ZERO, 0.0, 1.0)
+			var pp_prompt: String = str(pp_res.get("prompt", ""))
+			if not pp_prompt.is_empty():
+				_set_prompt(pp_prompt)
+			return
+
 	# Priority 1: Holding a detached MagnetSandChunk telekinetically
-	if _held_chunk != null:
+	if not push_pull_enabled and _held_chunk != null:
 		_stop_vacuum_fx()
 		_cancel_vector_drag()
 		_rmb_demag_stroke = false
@@ -616,7 +643,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			_set_prompt("")
 
 	# Priority 2: Q Slice Preview / Execute
-	if lift_enabled:
+	if not push_pull_enabled and lift_enabled:
 		if _tool_action_just_pressed("slice_sand"):
 			_cancel_vector_drag()
 			_rmb_demag_stroke = false
@@ -666,7 +693,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 				_slice_valid = false
 				_set_prompt("")
 
-	if _is_magnetic_lifting:
+	if not push_pull_enabled and _is_magnetic_lifting:
 		_stop_vacuum_fx()
 		_cancel_vector_drag()
 		_rmb_demag_stroke = false
@@ -746,7 +773,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	var hit_pos: Vector3 = hit.get("position", Vector3.ZERO)
 	var hit_dist: float = origin.distance_to(hit_pos)
 
-	if collider is RustyBlock and hit_dist <= interact_length:
+	if not push_pull_enabled and collider is RustyBlock and hit_dist <= interact_length:
 		var block: RustyBlock = collider as RustyBlock
 		_set_highlighted_block(block)
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
@@ -766,7 +793,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
 		if _sound_manager != null:
 			_set_magnetize_audio(false)
-		if _tool_action_just_pressed("interact"):
+		if not push_pull_enabled and _tool_action_just_pressed("interact"):
 			_grab_chunk(chunk, hit_dist)
 		elif _tool_action_just_pressed("sculpt_demagnetize"):
 			_secondary_lockout = 0.20
@@ -807,7 +834,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 
 	if collider == _sand_terrain:
 		var mound_h: float = _sand_terrain.get_height_at_world_pos(hit_pos)
-		if lift_enabled and mound_h > 0.12 and _sand_terrain.is_magnetized_at_world_pos(hit_pos):
+		if not push_pull_enabled and lift_enabled and mound_h > 0.12 and _sand_terrain.is_magnetized_at_world_pos(hit_pos):
 			_set_prompt("[按住 E 上下拖动] 磁力塑形 · [按 Q 磁切] · [按住右键] 吸砂/消磁")
 			if _tool_action_just_pressed("interact"):
 				var res: Dictionary = _sand_terrain.begin_magnetic_lift(hit_pos)
@@ -982,6 +1009,8 @@ func set_custom_held_item(active: bool, visual_node: Node3D = null, prompt_text:
 	custom_item_equipped = active
 	_custom_item_prompt = prompt_text if active else ""
 	if active:
+		if _push_pull != null:
+			_push_pull.reset(_sand_terrain, _sound_manager)
 		_stop_vacuum_fx()
 		_end_magnetic_lift()
 		_release_held_chunk(false)
@@ -1086,10 +1115,10 @@ func _update_viewmodel(delta: float) -> void:
 		_vm_core_mat.emission_energy_multiplier = lerpf(_vm_core_mat.emission_energy_multiplier, energy, s)
 
 
-func _stop_vacuum_fx() -> void:
+func _stop_vacuum_fx(keep_vacuum_audio: bool = false) -> void:
 	if _sand_terrain != null:
 		_sand_terrain.update_vacuum_visual(false, Vector3.ZERO, Vector3.ZERO, 1.0)
-	if _sound_manager != null:
+	if _sound_manager != null and not keep_vacuum_audio:
 		_set_vacuum_audio(false)
 
 
@@ -1121,7 +1150,9 @@ func _set_highlighted_chunk(chunk: MagnetSandChunk) -> void:
 		_clear_highlight()
 		_highlighted_chunk = chunk
 		_highlighted_chunk.set_highlighted(true)
-	if chunk.absorbed_energy >= 0.25:
+	if push_pull_enabled:
+		_set_prompt("[Q] 推 · [E] 吸 · [右键] 消磁还砂")
+	elif chunk.absorbed_energy >= 0.25:
 		_set_prompt("[按住 E 抓起🔥吸能高爆砖] · [右键 消磁还砂]")
 	else:
 		_set_prompt("[按住 E 磁力抓举] · [右键 消磁还砂]")
