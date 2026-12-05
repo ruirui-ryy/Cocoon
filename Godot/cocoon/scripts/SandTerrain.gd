@@ -31,6 +31,12 @@ const SCULPT_PREVIEW_SHADER: Shader = preload("res://shaders/sculpt_preview.gdsh
 @export var power_network_enabled: bool = true
 @export var use_primary_power_source: bool = true
 @export var minimum_height: float = -0.5
+@export var gravity_leveling_enabled: bool = false
+@export var leveling_slope_threshold_deg: float = 2.0
+@export var leveling_flow_speed: float = 0.42
+@export var leveling_tick_interval: float = 0.10
+@export var leveling_collision_threshold: float = 0.04
+@export var leveling_bounds_half_extent: float = 0.0
 
 var heights: PackedFloat32Array = PackedFloat32Array()
 var magnetized: PackedFloat32Array = PackedFloat32Array()
@@ -50,6 +56,7 @@ var active_collapse_intensity: float = 0.0
 var avalanche_center: Vector3 = Vector3.ZERO
 
 var _delta_heights: PackedFloat32Array = PackedFloat32Array()
+var _level_delta: PackedFloat32Array = PackedFloat32Array()
 var _collision_heights: PackedFloat32Array = PackedFloat32Array()
 var _prev_powered: PackedByteArray = PackedByteArray()
 var _bfs_queue: PackedInt32Array = PackedInt32Array()
@@ -166,6 +173,12 @@ var _power_dirty: bool = false
 var _extra_power_sources: Dictionary = {}
 var _collision_dirty: bool = false
 var _collision_cooldown: int = 0
+var _leveling_timer: float = 0.0
+var _leveling_collision_drift: float = 0.0
+var _leveling_collision_age: float = 0.0
+var _leveling_pending_collision: bool = false
+var _mesh_only_dirty: bool = false
+var collision_sync_count: int = 0
 var _mesh_version: int = 0
 var _last_brush_pos: Vector3 = Vector3(INF, INF, INF)
 var _last_brush_radius: float = -1.0
@@ -238,16 +251,28 @@ func step_simulation(delta: float = 1.0 / 60.0) -> void:
 		_power_dirty = false
 
 	_step_absorbed_energy(delta)
+	if gravity_leveling_enabled:
+		_step_gravity_leveling(delta)
+
 	if is_dirty:
 		if _mesh_dirty_max_x >= _mesh_dirty_min_x and _mesh_dirty_max_z >= _mesh_dirty_min_z:
-			_rebuild_mesh_region(_mesh_dirty_min_x, _mesh_dirty_max_x, _mesh_dirty_min_z, _mesh_dirty_max_z, false)
+			_rebuild_mesh_region(
+				_mesh_dirty_min_x, _mesh_dirty_max_x,
+				_mesh_dirty_min_z, _mesh_dirty_max_z,
+				false, true, not _mesh_only_dirty
+			)
 			_clear_mesh_dirty_rect()
 		is_dirty = false
+		_mesh_only_dirty = false
 
 	if _collision_dirty and (_collision_cooldown <= 0 or not has_active_sand):
 		_heightmap_shape.map_data = _collision_heights
 		_collision_dirty = false
 		_collision_cooldown = COLLISION_UPDATE_INTERVAL
+		collision_sync_count += 1
+		_leveling_collision_drift = 0.0
+		_leveling_collision_age = 0.0
+		_leveling_pending_collision = false
 
 
 func _allocate_buffers() -> void:
@@ -302,6 +327,8 @@ func _allocate_buffers() -> void:
 	_lift_init_mag.fill(0.0)
 	_delta_heights.resize(_vertex_count)
 	_delta_heights.fill(0.0)
+	_level_delta.resize(_vertex_count)
+	_level_delta.fill(0.0)
 	_collision_heights.resize(_vertex_count)
 	_collision_heights.fill(0.0)
 
@@ -960,6 +987,12 @@ func crush_loose_sand(world_pos: Vector3, radius: float, max_crushable_height: f
 
 func set_height_profile(elevation: Callable, magnetize_above: float = INF) -> void:
 	_clear_absorbed_energy()
+	_level_delta.fill(0.0)
+	_leveling_timer = 0.0
+	_leveling_collision_drift = 0.0
+	_leveling_collision_age = 0.0
+	_leveling_pending_collision = false
+	_mesh_only_dirty = false
 	for z in range(grid_size):
 		for x in range(grid_size):
 			var local_x: float = x * CELL_SIZE - _half_span
@@ -999,6 +1032,7 @@ func reset_terrain() -> void:
 	_erupt_start_h.clear()
 	_erupt_delta_h.clear()
 	_delta_heights.fill(0.0)
+	_level_delta.fill(0.0)
 	end_magnetic_lift()
 	_clear_active_rect()
 	_clear_mesh_dirty_rect()
@@ -1008,6 +1042,11 @@ func reset_terrain() -> void:
 	_power_dirty = false
 	_collision_dirty = false
 	_collision_cooldown = 0
+	_leveling_timer = 0.0
+	_leveling_collision_drift = 0.0
+	_leveling_collision_age = 0.0
+	_leveling_pending_collision = false
+	_mesh_only_dirty = false
 	if _magnetize_particles != null:
 		_magnetize_particles.emitting = false
 	if _avalanche_particles != null:
@@ -3914,6 +3953,11 @@ func _clear_active_rect() -> void:
 
 
 func _mark_mesh_dirty_rect(min_x: int, max_x: int, min_z: int, max_z: int) -> void:
+	_mesh_only_dirty = false
+	_expand_mesh_dirty_rect(min_x, max_x, min_z, max_z)
+
+
+func _expand_mesh_dirty_rect(min_x: int, max_x: int, min_z: int, max_z: int) -> void:
 	var cx0: int = clampi(min_x, 0, grid_size - 1)
 	var cx1: int = clampi(max_x, 0, grid_size - 1)
 	var cz0: int = clampi(min_z, 0, grid_size - 1)
@@ -4127,7 +4171,442 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 	return max_moved
 
 
-func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immediate_collision: bool, update_geometry: bool = true) -> void:
+func _get_leveling_grid_bounds() -> Rect2i:
+	var gs: int = grid_size
+	if leveling_bounds_half_extent <= 0.0:
+		return Rect2i(0, 0, gs - 1, gs - 1)
+	var min_gx: int = clampi(int(ceil((-leveling_bounds_half_extent + _half_span) / CELL_SIZE)), 0, gs - 1)
+	var max_gx: int = clampi(int(floor((leveling_bounds_half_extent + _half_span) / CELL_SIZE)), 0, gs - 1)
+	return Rect2i(min_gx, min_gx, max_gx, max_gx)
+
+
+func _step_gravity_leveling(delta: float) -> void:
+	_leveling_timer += delta
+	var interval: float = maxf(leveling_tick_interval, 0.02)
+	if _leveling_timer < interval:
+		return
+	var step_dt: float = minf(_leveling_timer, 0.25)
+	_leveling_timer = 0.0
+
+	if leveling_flow_speed <= 0.0001:
+		return
+
+	var gs: int = grid_size
+	var bounds: Rect2i = _get_leveling_grid_bounds()
+	var min_gx: int = bounds.position.x
+	var min_gz: int = bounds.position.y
+	var max_gx: int = bounds.size.x
+	var max_gz: int = bounds.size.y
+	if max_gx <= min_gx or max_gz <= min_gz:
+		return
+
+	var thresh_o: float = CELL_SIZE * tan(deg_to_rad(maxf(leveling_slope_threshold_deg, 0.0)))
+	var thresh_d: float = thresh_o * 1.41421356
+	var rate_o: float = leveling_flow_speed * step_dt
+	var rate_d: float = rate_o * 0.70710678
+
+	for z: int in range(min_gz, max_gz + 1):
+		var row: int = z * gs
+		var has_u: bool = z < max_gz
+		for x: int in range(min_gx, max_gx + 1):
+			var a: int = row + x
+			if magnetized[a] >= 0.5:
+				continue
+			var ha: float = heights[a]
+
+			if x < max_gx:
+				var b0: int = a + 1
+				if magnetized[b0] < 0.5:
+					var diff0: float = ha - heights[b0]
+					var ad0: float = absf(diff0)
+					if ad0 > thresh_o:
+						var ex0: float = ad0 - thresh_o
+						var fl0: float = minf(ex0 * rate_o, ex0 * 0.12)
+						if diff0 > 0.0:
+							_level_delta[a] -= fl0
+							_level_delta[b0] += fl0
+						else:
+							_level_delta[a] += fl0
+							_level_delta[b0] -= fl0
+
+			if has_u:
+				var b1: int = a + gs
+				if magnetized[b1] < 0.5:
+					var diff1: float = ha - heights[b1]
+					var ad1: float = absf(diff1)
+					if ad1 > thresh_o:
+						var ex1: float = ad1 - thresh_o
+						var fl1: float = minf(ex1 * rate_o, ex1 * 0.12)
+						if diff1 > 0.0:
+							_level_delta[a] -= fl1
+							_level_delta[b1] += fl1
+						else:
+							_level_delta[a] += fl1
+							_level_delta[b1] -= fl1
+
+				if x < max_gx:
+					var b2: int = a + gs + 1
+					if magnetized[b2] < 0.5:
+						var diff2: float = ha - heights[b2]
+						var ad2: float = absf(diff2)
+						if ad2 > thresh_d:
+							var ex2: float = ad2 - thresh_d
+							var fl2: float = minf(ex2 * rate_d, ex2 * 0.12)
+							if diff2 > 0.0:
+								_level_delta[a] -= fl2
+								_level_delta[b2] += fl2
+							else:
+								_level_delta[a] += fl2
+								_level_delta[b2] -= fl2
+
+				if x > min_gx:
+					var b3: int = a + gs - 1
+					if magnetized[b3] < 0.5:
+						var diff3: float = ha - heights[b3]
+						var ad3: float = absf(diff3)
+						if ad3 > thresh_d:
+							var ex3: float = ad3 - thresh_d
+							var fl3: float = minf(ex3 * rate_d, ex3 * 0.12)
+							if diff3 > 0.0:
+								_level_delta[a] -= fl3
+								_level_delta[b3] += fl3
+							else:
+								_level_delta[a] += fl3
+								_level_delta[b3] -= fl3
+
+	var max_moved: float = 0.0
+	var d_min_x: int = gs
+	var d_max_x: int = -1
+	var d_min_z: int = gs
+	var d_max_z: int = -1
+
+	for z: int in range(min_gz, max_gz + 1):
+		var row: int = z * gs
+		for x: int in range(min_gx, max_gx + 1):
+			var i: int = row + x
+			var d: float = _level_delta[i]
+			if d != 0.0:
+				_level_delta[i] = 0.0
+				heights[i] = clampf(heights[i] + d, minimum_height, maximum_height)
+				var ad: float = absf(d)
+				if ad > max_moved:
+					max_moved = ad
+				if ad > 0.00005:
+					if x < d_min_x: d_min_x = x
+					if x > d_max_x: d_max_x = x
+					if z < d_min_z: d_min_z = z
+					if z > d_max_z: d_max_z = z
+
+	if max_moved > 0.00015 and d_max_x >= d_min_x:
+		var was_dirty: bool = is_dirty
+		_expand_mesh_dirty_rect(d_min_x, d_max_x, d_min_z, d_max_z)
+		if not was_dirty:
+			_mesh_only_dirty = true
+		is_dirty = true
+		_leveling_collision_drift += max_moved
+		_leveling_collision_age += step_dt
+		_leveling_pending_collision = true
+		if _leveling_collision_drift >= leveling_collision_threshold or _leveling_collision_age >= 0.50:
+			_collision_dirty = true
+	elif _leveling_pending_collision:
+		_leveling_collision_age += step_dt
+		if _leveling_collision_age >= 0.45:
+			_collision_dirty = true
+
+
+func apply_dispersed_sand_pull(
+	center_world: Vector3,
+	pull_toward_world: Vector3,
+	radius: float,
+	delta: float,
+	rate: float = 1.4
+) -> bool:
+	var local_c: Vector3 = to_local(center_world)
+	var local_to: Vector3 = to_local(pull_toward_world)
+	var bounds: Rect2i = _get_brush_grid_bounds(local_c.x, local_c.z, radius)
+	var clamp_b: Rect2i = _get_leveling_grid_bounds()
+	var x0: int = maxi(bounds.position.x, clamp_b.position.x)
+	var x1: int = mini(bounds.end.x, clamp_b.size.x)
+	var z0: int = maxi(bounds.position.y, clamp_b.position.y)
+	var z1: int = mini(bounds.end.y, clamp_b.size.y)
+	if x1 < x0 or z1 < z0:
+		return false
+
+	var r: float = maxf(radius, 0.5)
+	var r_sq: float = r * r
+	var gs: int = grid_size
+
+	var loose_indices: PackedInt32Array = PackedInt32Array()
+	var loose_dists: PackedFloat32Array = PackedFloat32Array()
+	var sum_h: float = 0.0
+	for z: int in range(z0, z1 + 1):
+		var dz: float = float(z) * CELL_SIZE - _half_span - local_c.z
+		for x: int in range(x0, x1 + 1):
+			var dx: float = float(x) * CELL_SIZE - _half_span - local_c.x
+			var d2: float = dx * dx + dz * dz
+			if d2 > r_sq:
+				continue
+			var idx: int = z * gs + x
+			if magnetized[idx] >= 0.5:
+				continue
+			loose_indices.append(idx)
+			loose_dists.append(sqrt(d2))
+			sum_h += heights[idx]
+
+	if loose_indices.size() < 4:
+		return false
+
+	var mean_h: float = sum_h / float(loose_indices.size())
+	var floor_limit: float = maxf(minimum_height + 0.08, mean_h - 0.42)
+	var toward_dir: Vector2 = Vector2(local_to.x - local_c.x, local_to.z - local_c.z)
+	if toward_dir.length_squared() > 0.01:
+		toward_dir = toward_dir.normalized()
+	else:
+		toward_dir = Vector2.ZERO
+	var deposit_center: Vector2 = Vector2(local_c.x, local_c.z) + toward_dir * (r * 0.18)
+
+	var taken_per_cell: PackedFloat32Array = PackedFloat32Array()
+	taken_per_cell.resize(loose_indices.size())
+	taken_per_cell.fill(0.0)
+	var total_taken: float = 0.0
+
+	var dep_weights: PackedFloat32Array = PackedFloat32Array()
+	dep_weights.resize(loose_indices.size())
+	dep_weights.fill(0.0)
+	var total_dep_w: float = 0.0
+
+	for k: int in range(loose_indices.size()):
+		var idx: int = loose_indices[k]
+		var dist: float = loose_dists[k]
+		if dist >= r * 0.30:
+			var avail: float = maxf(heights[idx] - floor_limit, 0.0)
+			if avail > 0.0:
+				var outer_t: float = 1.0 - clampf((dist - r * 0.30) / maxf(r * 0.70, 0.01), 0.0, 1.0)
+				var take: float = minf(avail, rate * delta * 0.32 * (0.35 + 0.65 * outer_t))
+				taken_per_cell[k] = take
+				heights[idx] -= take
+				total_taken += take
+
+		var gx: int = idx % gs
+		var gz: int = idx / gs
+		var cell_xz: Vector2 = Vector2(float(gx) * CELL_SIZE - _half_span, float(gz) * CELL_SIZE - _half_span)
+		var d_dep: float = cell_xz.distance_to(deposit_center)
+		var dep_r: float = r * 0.48
+		if d_dep < dep_r and heights[idx] < maximum_height - 0.001:
+			var w: float = clampf(1.0 - d_dep / maxf(dep_r, 0.01), 0.05, 1.0)
+			dep_weights[k] = w
+			total_dep_w += w
+
+	if total_taken <= 0.0001 or total_dep_w <= 0.0001:
+		for k: int in range(loose_indices.size()):
+			if taken_per_cell[k] > 0.0:
+				heights[loose_indices[k]] += taken_per_cell[k]
+		return false
+
+	var placed: float = 0.0
+	for k: int in range(loose_indices.size()):
+		var w: float = dep_weights[k]
+		if w <= 0.0:
+			continue
+		var idx: int = loose_indices[k]
+		var add: float = minf(total_taken * (w / total_dep_w), maxf(maximum_height - heights[idx], 0.0))
+		heights[idx] += add
+		placed += add
+
+	var leftover: float = total_taken - placed
+	if leftover > 0.0001:
+		var inv_taken: float = leftover / total_taken
+		for k: int in range(loose_indices.size()):
+			if taken_per_cell[k] > 0.0:
+				heights[loose_indices[k]] += taken_per_cell[k] * inv_taken
+
+	_mark_active_rect(x0 - 1, x1 + 1, z0 - 1, z1 + 1)
+	_mark_mesh_dirty_rect(x0, x1, z0, z1)
+	is_dirty = true
+	has_active_sand = true
+	_collision_dirty = true
+	return true
+
+
+func apply_loose_sand_push(
+	center_world: Vector3,
+	push_dir_xz: Vector3,
+	radius: float,
+	delta: float,
+	rate: float = 1.8
+) -> bool:
+	var dir_2d: Vector2 = Vector2(push_dir_xz.x, push_dir_xz.z)
+	if dir_2d.length_squared() < 0.0001:
+		return false
+	dir_2d = dir_2d.normalized()
+
+	var local_c: Vector3 = to_local(center_world)
+	var bounds: Rect2i = _get_brush_grid_bounds(local_c.x, local_c.z, radius)
+	var clamp_b: Rect2i = _get_leveling_grid_bounds()
+	var x0: int = maxi(bounds.position.x, clamp_b.position.x)
+	var x1: int = mini(bounds.end.x, clamp_b.size.x)
+	var z0: int = maxi(bounds.position.y, clamp_b.position.y)
+	var z1: int = mini(bounds.end.y, clamp_b.size.y)
+	if x1 < x0 or z1 < z0:
+		return false
+
+	var r: float = maxf(radius, 0.5)
+	var r_sq: float = r * r
+	var gs: int = grid_size
+	var c_xz: Vector2 = Vector2(local_c.x, local_c.z)
+
+	var loose_indices: PackedInt32Array = PackedInt32Array()
+	var loose_proj: PackedFloat32Array = PackedFloat32Array()
+	var loose_falloff: PackedFloat32Array = PackedFloat32Array()
+	var sum_h: float = 0.0
+
+	for z: int in range(z0, z1 + 1):
+		var pz: float = float(z) * CELL_SIZE - _half_span
+		for x: int in range(x0, x1 + 1):
+			var px: float = float(x) * CELL_SIZE - _half_span
+			var off: Vector2 = Vector2(px, pz) - c_xz
+			var d2: float = off.length_squared()
+			if d2 > r_sq:
+				continue
+			var idx: int = z * gs + x
+			if magnetized[idx] >= 0.5:
+				continue
+			loose_indices.append(idx)
+			loose_proj.append(off.dot(dir_2d) / r)
+			loose_falloff.append(1.0 - sqrt(d2) / r)
+			sum_h += heights[idx]
+
+	if loose_indices.size() < 4:
+		return false
+
+	var mean_h: float = sum_h / float(loose_indices.size())
+	var floor_limit: float = maxf(minimum_height + 0.08, mean_h - 0.45)
+
+	var taken_per_cell: PackedFloat32Array = PackedFloat32Array()
+	taken_per_cell.resize(loose_indices.size())
+	taken_per_cell.fill(0.0)
+	var total_taken: float = 0.0
+
+	var recv_weights: PackedFloat32Array = PackedFloat32Array()
+	recv_weights.resize(loose_indices.size())
+	recv_weights.fill(0.0)
+	var total_recv_w: float = 0.0
+
+	for k: int in range(loose_indices.size()):
+		var idx: int = loose_indices[k]
+		var proj: float = loose_proj[k]
+		var fall: float = loose_falloff[k]
+		if proj < 0.0:
+			var avail: float = maxf(heights[idx] - floor_limit, 0.0)
+			if avail > 0.0:
+				var take: float = minf(avail, rate * delta * 0.40 * fall * clampf(-proj * 1.4, 0.15, 1.0))
+				taken_per_cell[k] = take
+				heights[idx] -= take
+				total_taken += take
+		elif proj > 0.0 and heights[idx] < maximum_height - 0.001:
+			var w: float = fall * clampf(proj * 1.4, 0.15, 1.0)
+			recv_weights[k] = w
+			total_recv_w += w
+
+	if total_taken <= 0.0001 or total_recv_w <= 0.0001:
+		for k: int in range(loose_indices.size()):
+			if taken_per_cell[k] > 0.0:
+				heights[loose_indices[k]] += taken_per_cell[k]
+		return false
+
+	var placed: float = 0.0
+	for k: int in range(loose_indices.size()):
+		var w: float = recv_weights[k]
+		if w <= 0.0:
+			continue
+		var idx: int = loose_indices[k]
+		var add: float = minf(total_taken * (w / total_recv_w), maxf(maximum_height - heights[idx], 0.0))
+		heights[idx] += add
+		placed += add
+
+	var leftover: float = total_taken - placed
+	if leftover > 0.0001:
+		var inv_taken: float = leftover / total_taken
+		for k: int in range(loose_indices.size()):
+			if taken_per_cell[k] > 0.0:
+				heights[loose_indices[k]] += taken_per_cell[k] * inv_taken
+
+	_mark_active_rect(x0 - 1, x1 + 1, z0 - 1, z1 + 1)
+	_mark_mesh_dirty_rect(x0, x1, z0, z1)
+	is_dirty = true
+	has_active_sand = true
+	_collision_dirty = true
+	return true
+
+
+func get_sand_volume_stats(half_extent: float = 0.0) -> Dictionary:
+	var gs: int = grid_size
+	var min_gx: int = 0
+	var max_gx: int = gs - 1
+	var min_gz: int = 0
+	var max_gz: int = gs - 1
+	if half_extent > 0.0:
+		min_gx = clampi(int(ceil((-half_extent + _half_span) / CELL_SIZE)), 0, gs - 1)
+		max_gx = clampi(int(floor((half_extent + _half_span) / CELL_SIZE)), 0, gs - 1)
+		min_gz = min_gx
+		max_gz = max_gx
+
+	var cell_area: float = CELL_SIZE * CELL_SIZE
+	var sum_h: float = 0.0
+	var loose_sum_h: float = 0.0
+	var cell_count: int = 0
+	var loose_count: int = 0
+	var mag_count: int = 0
+
+	for z: int in range(min_gz, max_gz + 1):
+		var row: int = z * gs
+		for x: int in range(min_gx, max_gx + 1):
+			var idx: int = row + x
+			var h: float = heights[idx]
+			sum_h += h
+			cell_count += 1
+			if magnetized[idx] >= 0.5:
+				mag_count += 1
+			else:
+				loose_sum_h += h
+				loose_count += 1
+
+	var mean_h: float = sum_h / float(maxi(cell_count, 1))
+	var loose_mean_h: float = loose_sum_h / float(maxi(loose_count, 1))
+	var sq_err: float = 0.0
+	var slope_sq: float = 0.0
+	var slope_edges: int = 0
+
+	for z: int in range(min_gz, max_gz + 1):
+		var row: int = z * gs
+		for x: int in range(min_gx, max_gx + 1):
+			var idx: int = row + x
+			if magnetized[idx] >= 0.5:
+				continue
+			var dh: float = heights[idx] - loose_mean_h
+			sq_err += dh * dh
+			if x < max_gx and magnetized[idx + 1] < 0.5:
+				var s_x: float = (heights[idx] - heights[idx + 1]) / CELL_SIZE
+				slope_sq += s_x * s_x
+				slope_edges += 1
+			if z < max_gz and magnetized[idx + gs] < 0.5:
+				var s_z: float = (heights[idx] - heights[idx + gs]) / CELL_SIZE
+				slope_sq += s_z * s_z
+				slope_edges += 1
+
+	var rms_h: float = sqrt(sq_err / float(maxi(loose_count, 1)))
+	var rms_slope_deg: float = rad_to_deg(atan(sqrt(slope_sq / float(maxi(slope_edges, 1)))))
+	return {
+		"total_volume": sum_h * cell_area,
+		"mean_height": mean_h,
+		"rms_height": rms_h,
+		"rms_slope_deg": rms_slope_deg,
+		"magnetized_cells": mag_count,
+		"cell_count": cell_count,
+	}
+
+
+func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immediate_collision: bool, update_geometry: bool = true, mark_collision: bool = true) -> void:
 	var gs: int = grid_size
 
 	if update_geometry:
@@ -4191,5 +4670,9 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 	if immediate_collision:
 		_heightmap_shape.map_data = _collision_heights
 		_collision_dirty = false
-	elif update_geometry:
+		collision_sync_count += 1
+		_leveling_collision_drift = 0.0
+		_leveling_collision_age = 0.0
+		_leveling_pending_collision = false
+	elif update_geometry and mark_collision:
 		_collision_dirty = true

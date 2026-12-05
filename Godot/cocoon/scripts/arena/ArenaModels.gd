@@ -486,6 +486,7 @@ static func build_arena_architecture(root: Node3D) -> void:
 		sb.collision_layer = 1
 		sb.collision_mask = 0
 		sb.position = pos
+		sb.add_to_group("arena_walls")
 		root.add_child(sb)
 
 		var col: CollisionShape3D = CollisionShape3D.new()
@@ -584,3 +585,86 @@ static func build_pylon_placement_ghost(power_radius: float = 4.2) -> Node3D:
 	var ring_mi: MeshInstance3D = _add_torus(ghost, maxf(power_radius - 0.12, 0.5), power_radius, Vector3(0.0, 0.14, 0.0), holo_mat)
 	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return ghost
+
+
+static func build_fodder_bot(root: Node3D) -> Dictionary:
+	var pivot: Node3D = Node3D.new()
+	pivot.name = "BodyPivot"
+	root.add_child(pivot)
+
+	var chassis_mat: StandardMaterial3D = _make_pbr_mat(Color(0.16, 0.19, 0.23), 0.72, 0.42)
+	var trim_mat: StandardMaterial3D = _make_pbr_mat(Color(0.30, 0.34, 0.39), 0.80, 0.34)
+	var core_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.62, 0.22), 2.4)
+
+	_add_box(pivot, Vector3(0.56, 0.54, 0.56), Vector3(0.0, 0.62, 0.0), chassis_mat)
+	_add_box(pivot, Vector3(0.62, 0.10, 0.62), Vector3(0.0, 0.90, 0.0), trim_mat)
+	_add_sphere(pivot, 0.17, Vector3(0.0, 0.65, -0.26), core_mat, 12)
+
+	var legs: Array[Node3D] = []
+	for side: float in [-1.0, 1.0]:
+		var leg: Node3D = Node3D.new()
+		leg.position = Vector3(side * 0.19, 0.34, 0.0)
+		pivot.add_child(leg)
+		_add_box(leg, Vector3(0.14, 0.34, 0.18), Vector3(0.0, -0.17, 0.0), trim_mat)
+		legs.append(leg)
+
+	var bars: Dictionary = _attach_overhead_bars(root, 1.35, 0.85, false)
+	bars["pivot"] = pivot
+	bars["core_mat"] = core_mat
+	bars["legs"] = legs
+	return bars
+
+
+static func build_compact_arena_architecture(root: Node3D, half_size: float = 12.5) -> void:
+	var wall_mat: StandardMaterial3D = _make_pbr_mat(Color(0.14, 0.17, 0.20), 0.58, 0.54)
+	var rib_mat: StandardMaterial3D = _make_pbr_mat(Color(0.24, 0.28, 0.33), 0.78, 0.38)
+	var cyan_trim: StandardMaterial3D = _make_emissive_mat(Color(0.24, 0.88, 1.0), 1.9)
+	var beacon_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.52, 0.18), 2.2)
+
+	var wall_t: float = 0.8
+	var offset: float = half_size + wall_t * 0.5
+	var span: float = half_size * 2.0 + wall_t * 2.0
+	var wall_h: float = 4.4
+
+	var wall_specs: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 1.4, -offset), "size": Vector3(span, wall_h, wall_t), "along_x": true},
+		{"pos": Vector3(0.0, 1.4, offset), "size": Vector3(span, wall_h, wall_t), "along_x": true},
+		{"pos": Vector3(-offset, 1.4, 0.0), "size": Vector3(wall_t, wall_h, span), "along_x": false},
+		{"pos": Vector3(offset, 1.4, 0.0), "size": Vector3(wall_t, wall_h, span), "along_x": false},
+	]
+	for spec: Dictionary in wall_specs:
+		var pos: Vector3 = spec["pos"]
+		var sz: Vector3 = spec["size"]
+		var sb: StaticBody3D = StaticBody3D.new()
+		sb.collision_layer = 1
+		sb.collision_mask = 0
+		sb.position = pos
+		sb.add_to_group("arena_walls")
+		root.add_child(sb)
+
+		var col: CollisionShape3D = CollisionShape3D.new()
+		var bshape: BoxShape3D = BoxShape3D.new()
+		bshape.size = Vector3(sz.x, 9.0, sz.z)
+		col.shape = bshape
+		col.position = Vector3(0.0, 2.0, 0.0)
+		sb.add_child(col)
+
+		_add_box(sb, sz, Vector3.ZERO, wall_mat)
+		var trim_sz: Vector3 = Vector3(sz.x, 0.14, sz.z + 0.10) if spec["along_x"] else Vector3(sz.x + 0.10, 0.14, sz.z)
+		_add_box(sb, trim_sz, Vector3(0.0, sz.y * 0.45, 0.0), cyan_trim)
+
+		for rib_off: float in [-10.0, -5.0, 0.0, 5.0, 10.0]:
+			if absf(rib_off) >= half_size:
+				continue
+			var rib_pos: Vector3 = Vector3(rib_off, 0.0, 0.0) if spec["along_x"] else Vector3(0.0, 0.0, rib_off)
+			var rib_sz: Vector3 = Vector3(0.45, wall_h + 0.25, 1.15) if spec["along_x"] else Vector3(1.15, wall_h + 0.25, 0.45)
+			_add_box(sb, rib_sz, rib_pos, rib_mat)
+
+	for sx: float in [-1.0, 1.0]:
+		for sz_i: float in [-1.0, 1.0]:
+			var tower: Node3D = Node3D.new()
+			tower.position = Vector3(sx * offset, 0.0, sz_i * offset)
+			root.add_child(tower)
+			_add_box(tower, Vector3(1.8, 7.2, 1.8), Vector3(0.0, 2.8, 0.0), wall_mat)
+			_add_box(tower, Vector3(2.0, 0.35, 2.0), Vector3(0.0, 6.4, 0.0), rib_mat)
+			_add_box(tower, Vector3(1.1, 0.25, 1.1), Vector3(0.0, 6.8, 0.0), beacon_mat)
