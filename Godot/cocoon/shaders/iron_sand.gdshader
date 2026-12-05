@@ -14,8 +14,14 @@ uniform float construct_powered : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 absorb_hot_color : source_color = vec3(1.0, 0.30, 0.08);
 uniform vec3 absorb_core_color : source_color = vec3(1.0, 0.84, 0.28);
 uniform float absorb_glow_strength : hint_range(0.0, 8.0) = 3.8;
+// Unstable walls are cold fracturing (violet/ice), never heat. Tunable so the
+// look can be adjusted without touching the shader body.
+uniform vec3 unstable_core_color : source_color = vec3(0.36, 0.26, 1.0);
+uniform vec3 unstable_crack_color : source_color = vec3(0.72, 0.95, 1.0);
 uniform float chunk_absorbed_charge : hint_range(0.0, 1.0) = 0.0;
 uniform float chunk_sonic_glow : hint_range(0.0, 1.0) = 0.0;
+// Detached chunks keep the unstable look of the wall they were cut from.
+uniform float chunk_unstable : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 world_pos;
 
@@ -39,7 +45,8 @@ float value_noise(vec2 p) {
 void vertex() {
 	world_pos = use_local_grain ? VERTEX : (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	if (!use_local_grain && UV2.y > 0.5) {
-		VERTEX.xz += vec2(sin(TIME * 32.0 + world_pos.y * 9.0), cos(TIME * 29.0 + world_pos.x * 9.0)) * 0.025 * clamp(UV2.y, 0.0, 1.0);
+		// Unstable sand visibly shivers: a motion cue that heat does not have.
+		VERTEX.xz += vec2(sin(TIME * 32.0 + world_pos.y * 9.0), cos(TIME * 29.0 + world_pos.x * 9.0)) * 0.045 * clamp(UV2.y, 0.0, 1.0);
 	}
 	if (use_local_grain) {
 		// Let detached chunks fade below their baked charge as they cool.
@@ -48,7 +55,7 @@ void vertex() {
 }
 
 void fragment() {
-	float unstable = use_local_grain ? 0.0 : clamp(UV2.y, 0.0, 1.0);
+	float unstable = use_local_grain ? chunk_unstable : clamp(UV2.y, 0.0, 1.0);
 	float mag = clamp(COLOR.r, 0.0, 1.0);
 	float mag_edge = clamp(COLOR.g, 0.0, 1.0);
 	float slope_shade = clamp(COLOR.b, 0.0, 1.0);
@@ -66,10 +73,13 @@ void fragment() {
 	vec3 albedo_col = mix(base_loose, base_mag, mag);
 	albedo_col *= mix(0.88, 1.08, slope_shade);
 	if (absorbed > 0.001) {
-		albedo_col = mix(albedo_col, vec3(0.44, 0.14, 0.08), absorbed * 0.65);
+		// Molten crust: the surface itself goes dark and glows from the inside.
+		albedo_col = mix(albedo_col, vec3(0.13, 0.035, 0.015), absorbed * 0.88);
 	}
 
-	albedo_col = mix(albedo_col, vec3(0.32, 0.13, 0.24), unstable * 0.72);
+	// Unstable is cold fracturing, not heat. A blue-slate crust keeps the two
+	// states apart even when a wall is unstable AND red-hot at the same time.
+	albedo_col = mix(albedo_col, vec3(0.10, 0.12, 0.21), unstable * 0.70);
 	ALBEDO = clamp(albedo_col, vec3(0.0), vec3(1.0));
 	ROUGHNESS = mix(0.92, 0.36, mag);
 	METALLIC = mix(0.08, 0.78, mag);
@@ -81,7 +91,7 @@ void fragment() {
 
 	float em_factor = (fresnel * mag * em_rim_strength + mag_edge * em_edge_strength) * pulse;
 	vec3 em_emission = em_glow_color * em_factor;
-	em_emission *= mix(1.0, 0.15, unstable);
+	em_emission *= mix(1.0, 0.45, unstable);
 
 	// Flowing electric current on energized magnetized paths
 	float arc_wave = 0.5 + 0.5 * sin(world_pos.x * 3.0 - world_pos.z * 2.5 - TIME * 7.5);
@@ -97,7 +107,7 @@ void fragment() {
 	float ridge_b = 1.0 - abs(value_noise(world_pos.xz * 8.4 + vec2(-world_pos.y * 3.1, world_pos.y * 2.4)) * 2.0 - 1.0);
 	float crack = max(smoothstep(0.76, 0.94, ridge_a), smoothstep(0.80, 0.96, ridge_b) * 0.75);
 	float u_pulse = 0.68 + 0.32 * sin(TIME * 11.0 + world_pos.y * 5.0);
-	vec3 unstable_col = mix(vec3(1.0, 0.24, 0.58), vec3(1.0, 0.80, 0.20), crack);
-	vec3 unstable_emission = unstable_col * unstable * (fresnel * 2.1 + mag_edge * 1.4 + crack * 3.6) * u_pulse;
+	vec3 unstable_col = mix(unstable_core_color, unstable_crack_color, crack);
+	vec3 unstable_emission = unstable_col * unstable * (0.22 + fresnel * 1.5 + mag_edge * 0.8 + crack * 4.6) * u_pulse;
 	EMISSION = em_emission + power_emission + absorb_emission + sonic_emission + unstable_emission;
 }

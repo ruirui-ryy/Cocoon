@@ -37,6 +37,10 @@ const SCULPT_PREVIEW_SHADER: Shader = preload("res://shaders/sculpt_preview.gdsh
 @export var leveling_tick_interval: float = 0.10
 @export var leveling_collision_threshold: float = 0.04
 @export var leveling_bounds_half_extent: float = 0.0
+## High-density test arena rules: impacts destabilise AND heat magnetized walls,
+## severed chunks keep the unstable look they were cut from, and E pulls instead
+## of launching. Every other level leaves this off and keeps the legacy behaviour.
+@export var magnet_hazard_mode: bool = false
 
 var heights: PackedFloat32Array = PackedFloat32Array()
 var unstable: PackedFloat32Array = PackedFloat32Array()
@@ -3412,6 +3416,7 @@ func sever_magnetized_cluster(
 	var cell_area: float = CELL_SIZE * CELL_SIZE
 	var max_absorbed: float = 0.0
 	var absorbed_sum: float = 0.0
+	var any_unstable: bool = false
 
 	while q_head < q_tail:
 		var idx: int = _bfs_queue[q_head]
@@ -3427,6 +3432,8 @@ func sever_magnetized_cluster(
 		cell_count += 1
 		max_absorbed = maxf(max_absorbed, absorbed_energy[idx])
 		absorbed_sum += absorbed_energy[idx]
+		if unstable[idx] >= 0.5:
+			any_unstable = true
 		vol_m3 += cell_vol
 		com_accum += Vector3(vx, eff_cut_y + 0.5 * dh, vz) * cell_vol
 		if x < c_min_x: c_min_x = x
@@ -3703,7 +3710,7 @@ func sever_magnetized_cluster(
 				break
 
 	var chunk: MagnetSandChunk = MagnetSandChunk.new()
-	chunk.setup(self, chunk_mesh, hull_points, vol_m3, base_radius, maxf(com_local.y - eff_cut_y, 0.25), any_powered, chunk_absorbed)
+	chunk.setup(self, chunk_mesh, hull_points, vol_m3, base_radius, maxf(com_local.y - eff_cut_y, 0.25), any_powered, chunk_absorbed, any_unstable and magnet_hazard_mode)
 	if _chunks_root != null:
 		_chunks_root.add_child(chunk)
 	else:
@@ -3726,6 +3733,7 @@ func sever_magnetized_cluster(
 		"ok": true,
 		"chunk": chunk,
 		"absorbed_charge": chunk_absorbed,
+		"unstable": any_unstable,
 		"volume": vol_m3,
 		"cut_y": eff_cut_y,
 	}

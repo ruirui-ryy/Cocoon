@@ -12,6 +12,8 @@ var absorbed_energy: float = 0.0
 var launch_speed: float = 0.0
 var kinetic_multiplier: float = 1.0
 var is_sonic_launch: bool = false
+var is_unstable: bool = false
+var appearance_locked: bool = false
 var last_impact_info: Dictionary = {}
 
 var _pre_step_velocity: Vector3 = Vector3.ZERO
@@ -113,7 +115,8 @@ func setup(
 	radius_m: float,
 	bottom_offset: float,
 	powered: bool = false,
-	absorbed_charge: float = 0.0
+	absorbed_charge: float = 0.0,
+	unstable: bool = false
 ) -> void:
 	_sand_terrain = terrain
 	sand_volume = volume_m3
@@ -121,6 +124,7 @@ func setup(
 	local_bottom_offset = bottom_offset
 	is_powered_chunk = powered
 	absorbed_energy = clampf(absorbed_charge, 0.0, 1.0)
+	is_unstable = unstable
 	_hull_points = hull_points
 	for point: Vector3 in _hull_points:
 		_hull_radius = maxf(_hull_radius, point.length())
@@ -170,9 +174,10 @@ func _update_charge_visuals() -> void:
 	if _shader_mat != null:
 		_shader_mat.set_shader_parameter("chunk_absorbed_charge", absorbed_energy)
 		_shader_mat.set_shader_parameter("chunk_sonic_glow", 1.0 if sonic_glow else 0.0)
+		_shader_mat.set_shader_parameter("chunk_unstable", 1.0 if is_unstable else 0.0)
 	if not is_inside_tree():
 		return
-	if absorbed_energy >= 0.18 or sonic_glow:
+	if absorbed_energy >= 0.18 or sonic_glow or is_unstable:
 		if _trail_particles == null:
 			_trail_mat = StandardMaterial3D.new()
 			_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -193,7 +198,11 @@ func _update_charge_visuals() -> void:
 			_trail_particles.mesh = spark
 			_trail_particles.gravity = Vector3.ZERO
 			add_child(_trail_particles)
-		var trail_color: Color = Color(1.0, 0.45, 0.15) if absorbed_energy >= 0.25 else Color(0.45, 0.96, 1.0)
+		var trail_color: Color = Color(0.45, 0.96, 1.0)
+		if absorbed_energy >= 0.25:
+			trail_color = Color(1.0, 0.45, 0.15)
+		elif is_unstable:
+			trail_color = Color(0.55, 0.45, 1.0)
 		_trail_mat.albedo_color = trail_color
 		_trail_mat.emission = trail_color
 		_trail_particles.emitting = true
@@ -321,8 +330,14 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 			var normal := state.get_contact_local_normal(i)
 			if collider is Node3D and normal.dot(global_position - (collider as Node3D).global_position) < 0.0:
 				normal = -normal
-			ArenaCollisionPhysics.resolve_collision(self, collider, normal, state.get_contact_collider_position(i), _sand_terrain)
+			var report: Dictionary = ArenaCollisionPhysics.resolve_collision(self, collider, normal, state.get_contact_collider_position(i), _sand_terrain)
 			if _is_dissolved:
+				break
+			# In hazard mode a torn-off block that actually hurts something crumbles
+			# into sand. It has to happen here because launcher blocks run with
+			# persistent_physics_mode and never reach _on_body_entered.
+			if _hazard_mode() and float(report.get("damage_b", 0.0)) > 0.0:
+				call_deferred("dissolve_to_sand")
 				break
 		if _has_pending_vel_override:
 			state.linear_velocity = _pending_vel_override
@@ -336,7 +351,7 @@ func _physics_process(delta: float) -> void:
 	if global_position.y < -12.0:
 		queue_free()
 		return
-	if not _is_held and not _is_launched and absorbed_energy > 0.0:
+	if not _is_held and not _is_launched and not appearance_locked and absorbed_energy > 0.0:
 		var previous_charge: float = absorbed_energy
 		absorbed_energy = maxf(absorbed_energy - delta / 18.0, 0.0)
 		if (previous_charge >= 0.25 and absorbed_energy < 0.25) or (previous_charge >= 0.18 and absorbed_energy < 0.18):
@@ -442,3 +457,15 @@ func set_kinetic_launch_glow(active: bool) -> void:
 		_shader_mat.set_shader_parameter("chunk_sonic_glow", 1.0 if active else 0.0)
 	if _trail_particles != null:
 		_trail_particles.emitting = active
+
+
+func _hazard_mode() -> bool:
+	return _sand_terrain != null and is_instance_valid(_sand_terrain) and _sand_terrain.magnet_hazard_mode
+
+
+# Freeze the chunk's severed look (unstable cracks / absorbed heat) so a block torn
+# off a wall still reads as that wall while it flies.
+func lock_appearance() -> void:
+	appearance_locked = true
+	_update_charge_visuals()
+

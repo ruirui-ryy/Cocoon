@@ -7,6 +7,7 @@ signal reset_terrain_requested
 signal preset_ramps_requested
 signal god_mode_toggled(enabled: bool)
 signal auto_respawn_toggled(enabled: bool)
+signal magnet_hazard_toggled(enabled: bool)
 signal tuning_changed
 signal return_title_requested
 signal open_formal_arena_requested
@@ -40,6 +41,7 @@ var _banner := UI.label("")
 var _banner_time := 0.0
 var _tuning_dim := ColorRect.new()
 var _leveling: CheckBox
+var _hazard: CheckBox
 var _config_script: Script = ArenaPhysicsConfig
 var _sliders := {}
 var _values := {}
@@ -104,6 +106,8 @@ func _build_tuning(root: Control) -> void:
 	_check(modes, "无敌模式 (5分钟耐久测试)", god_mode_toggled.emit)
 	_check(modes, "自动补怪 (持续保持高密度)", auto_respawn_toggled.emit)
 	_leveling = _check(modes, "启用松砂重力流平", _toggle_leveling)
+	_hazard = _check(modes, "磁体危险规则 (撞击红热 · E 拉回)", magnet_hazard_toggled.emit)
+	_hazard.set_pressed_no_signal(true)
 	for group: String in GROUPS:
 		box.add_child(UI.label(group, 17, UI.AMBER))
 		for key: String in GROUPS[group]:

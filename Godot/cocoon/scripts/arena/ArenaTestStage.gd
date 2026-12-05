@@ -39,6 +39,9 @@ func _ready() -> void:
 	sand.power_network_enabled = true
 	sand.use_primary_power_source = false
 	sand.leveling_bounds_half_extent = ARENA_HALF_SIZE
+	# This is the only place the new magnet-hazard rules are switched on. The formal
+	# arena and the tutorials keep the legacy behaviour.
+	sand.magnet_hazard_mode = true
 	_apply_tuning_to_scene()
 	sand.set_height_profile(_initial_sand_profile)
 	_initial_sand_volume = float(sand.get_sand_volume_stats(ARENA_HALF_SIZE)["total_volume"])
@@ -59,6 +62,7 @@ func _ready() -> void:
 	hud.reset_terrain_requested.connect(reset_terrain_only)
 	hud.preset_ramps_requested.connect(spawn_preset_ramps)
 	hud.tuning_changed.connect(_apply_tuning_to_scene)
+	hud.magnet_hazard_toggled.connect(func(enabled: bool): sand.magnet_hazard_mode = enabled)
 	hud.god_mode_toggled.connect(_set_god_mode)
 	hud.auto_respawn_toggled.connect(func(enabled: bool): auto_respawn_enabled = enabled)
 	hud.panel_visibility_changed.connect(_set_tuning_open)

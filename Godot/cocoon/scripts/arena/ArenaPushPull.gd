@@ -1,6 +1,9 @@
 class_name ArenaPushPull
 extends RefCounted
 
+## Speed at which E drags a torn-off wall block back to the player (hazard mode).
+const WALL_PULL_SPEED: float = 17.0
+
 var _blast_cd: float = 0.0
 var _vm_flash_timer: float = 0.0
 var _vm_flash_state: int = 0
@@ -42,7 +45,10 @@ func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float) 
 	if sand != null and hit.get("collider") == sand:
 		var wall_pos := _find_magnetized_wall_pos(sand, hit.position)
 		if wall_pos.is_finite():
-			prompt = "[Q/E] 掰离不稳态磁墙并发射！" if sand.is_unstable_at_world_pos(wall_pos) else "[Q/E] 震荡磁墙进入不稳态"
+			if sand.is_unstable_at_world_pos(wall_pos):
+				prompt = "[Q] 掰离并发射 · [E] 拉回磁块" if sand.magnet_hazard_mode else "[Q/E] 掰离不稳态磁墙并发射！"
+			else:
+				prompt = "[Q/E] 震荡磁墙进入不稳态"
 	return {"consuming_tool": false, "vm_state": vm_state, "prompt": prompt}
 
 
@@ -96,14 +102,23 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, is_push:
 		var wall_pos := _find_magnetized_wall_pos(sand, hit.position)
 		if wall_pos.is_finite():
 			if sand.is_unstable_at_world_pos(wall_pos):
-				launched_chunk = _rip_and_launch_unstable_wall(player, sand, wall_pos, forward)
-				if launched_chunk != null:
-					wall_action = "launched"
-					_last_prompt = "[Q/E] 掰离发射磁块！"
+				# Hazard mode: Q tears the wall out and fires it, E drags the block
+				# back to the player instead. Everywhere else both keys launch.
+				if sand.magnet_hazard_mode and not is_push:
+					var pulled_chunk := _rip_and_pull_unstable_wall(player, sand, wall_pos, forward)
+					if pulled_chunk != null:
+						launched_chunk = pulled_chunk
+						wall_action = "pulled"
+						_last_prompt = "[E] 磁块拉回"
+				else:
+					launched_chunk = _rip_and_launch_unstable_wall(player, sand, wall_pos, forward)
+					if launched_chunk != null:
+						wall_action = "launched"
+						_last_prompt = "[Q] 磁块发射！" if sand.magnet_hazard_mode else "[Q/E] 磁块发射！"
 			elif sand.mark_magnetized_unstable_at_world_pos(wall_pos, 3.2) > 0:
 				wall_action = "unstable"
-				_last_prompt = "[Q/E] 磁墙进入不稳态！再按直接发射"
-				ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.6, Color(1.0, 0.36, 0.58))
+				_last_prompt = "[Q/E] 磁墙不稳态！Q 发射 · E 拉回" if sand.magnet_hazard_mode else "[Q/E] 磁墙进入不稳态！再按直接发射"
+				ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.6, Color(0.50, 0.42, 1.0))
 				ArenaVFX.spawn_armor_shatter(player.get_parent(), wall_pos, -forward + Vector3.UP * 0.4)
 				if sound != null:
 					sound.play_armor_break()
@@ -152,7 +167,11 @@ func _rip_and_launch_unstable_wall(player: Player, sand: SandTerrain, wall_pos: 
 	chunk.gravity_scale = 0.55
 	chunk.linear_damp = 0.04
 	chunk.continuous_cd = true
-	chunk.set_kinetic_launch_glow(true)
+	if sand.magnet_hazard_mode:
+		# Keep the unstable/red-hot look frozen while it flies.
+		chunk.lock_appearance()
+	else:
+		chunk.set_kinetic_launch_glow(true)
 	chunk.global_position += forward * 0.45 + Vector3.UP * 0.25
 	var aim_dir := (forward + Vector3.UP * (0.08 if absf(forward.y) < 0.35 else 0.0)).normalized()
 	var launch_spd := ArenaPhysicsConfig.wall_launch_speed + clampf(player.velocity.dot(forward), 0.0, 6.0)
@@ -160,7 +179,42 @@ func _rip_and_launch_unstable_wall(player: Player, sand: SandTerrain, wall_pos: 
 	var assist := BallisticAssist.solve_assist_velocity(chunk.global_position, aim_dir * launch_spd, g_eff, chunk, sand, player.get_tree(), ArenaPhysicsConfig.wall_launch_assist_deg, false)
 	chunk.linear_velocity = assist.velocity
 	chunk._pre_step_velocity = assist.velocity
-	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.6, Color(1.0, 0.42, 0.72))
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.6, Color(0.58, 0.46, 1.0))
+	player.sand_sliced.emit(wall_pos, chunk)
+	return chunk
+
+
+func _rip_and_pull_unstable_wall(player: Player, sand: SandTerrain, wall_pos: Vector3, forward: Vector3) -> MagnetSandChunk:
+	var radius := ArenaPhysicsConfig.chunk_peel_radius
+	var preview := sand.preview_sever_bounds(wall_pos, wall_pos.y - 1.15, radius)
+	var peak_h := float(preview.get("peak_h", wall_pos.y))
+	var cut_y := clampf(wall_pos.y - 1.15, 0.0, maxf(peak_h - 0.50, 0.0))
+	var to_player := player.global_position - wall_pos
+	to_player.y = 0.0
+	var pull_dir := to_player.normalized() if to_player.length_squared() > 0.001 else -forward
+	var result := sand.sever_magnetized_cluster(wall_pos, cut_y, pull_dir * 0.6, radius)
+	var chunk := result.get("chunk") as MagnetSandChunk
+	if chunk == null:
+		return null
+	# E tears the block out and drags it back. It stays a normal physics body (no
+	# launch state), so it will not detonate on contact.
+	chunk.persistent_physics_mode = false
+	chunk.gravity_scale = 0.35
+	chunk.linear_damp = 0.05
+	chunk.continuous_cd = true
+	chunk.lock_appearance()
+	chunk.global_position += pull_dir * 0.45 + Vector3.UP * 0.25
+	# Aim at the ground a couple of metres ahead instead of into the player's face.
+	var ground_target := player.global_position + forward * 2.4
+	var target_y := player.global_position.y + 0.4
+	if sand.is_within_bounds(ground_target):
+		target_y = sand.get_height_at_world_pos(ground_target) + 0.9
+	var catch_point := Vector3(ground_target.x, target_y, ground_target.z)
+	var to_catch := catch_point - chunk.global_position
+	if to_catch.length_squared() > 0.01:
+		chunk.linear_velocity = to_catch.normalized() * WALL_PULL_SPEED
+		chunk._pre_step_velocity = chunk.linear_velocity
+	ArenaVFX.spawn_shockwave_ring(player.get_parent(), wall_pos, 2.4, Color(0.72, 0.46, 1.0))
 	player.sand_sliced.emit(wall_pos, chunk)
 	return chunk
 
