@@ -24,6 +24,9 @@ var armor_intact: bool = true
 var current_state: State = State.APPROACH
 var last_launch_info: Dictionary = {}
 
+var _pre_step_velocity: Vector3 = Vector3.ZERO
+var _impulse_lock_timer: float = 0.0
+
 var _sand: SandTerrain
 var _player: Player
 var _sound: SoundManager
@@ -44,7 +47,6 @@ var _ramp_peak_y: float = 0.0
 var _ramp_last_normal: Vector3 = Vector3.UP
 var _launched_timer: float = 0.0
 var _launch_grace: float = 0.0
-var _launched_hit_ids: Dictionary = {}
 var _recovering_from_launch: bool = false
 var _charge_cooldown: float = 0.8
 var _hit_player_cooldown: float = 0.0
@@ -55,6 +57,78 @@ var _elec_dot_accum: float = 0.0
 var _elec_dot_timer: float = 0.0
 var _dead: bool = false
 var _hp_scale: float = 1.0
+
+
+func get_physics_mass() -> float:
+	return ArenaPhysicsConfig.jackal_mass
+
+
+func get_magnetic_response() -> float:
+	return ArenaPhysicsConfig.jackal_mag
+
+
+func get_collision_stiffness() -> float:
+	return ArenaPhysicsConfig.jackal_stiffness if armor_intact else ArenaPhysicsConfig.jackal_unarmored_stiffness
+
+
+func get_pre_collision_velocity() -> Vector3:
+	return _pre_step_velocity
+
+
+func is_armor_intact() -> bool:
+	return armor_intact
+
+
+func is_airborne() -> bool:
+	return not is_on_floor()
+
+
+func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push") -> void:
+	if _dead:
+		return
+	var dv: Vector3 = impulse / maxf(get_physics_mass(), 1.0)
+	velocity += dv
+	_pre_step_velocity = velocity
+	if dv.y > 1.0 or not is_on_floor():
+		floor_snap_length = 0.0
+	if dv.length() >= 1.5:
+		_impulse_lock_timer = maxf(_impulse_lock_timer, clampf(0.26 + dv.length() * 0.045, 0.28, 0.95))
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	if current_state == State.CHARGE and horizontal.length() > 1.0:
+		_charge_dir = horizontal.normalized()
+		_charge_cur_speed = horizontal.length()
+
+
+func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName = &"pull") -> void:
+	if _dead:
+		return
+	var dv: Vector3 = (force / maxf(get_physics_mass(), 1.0)) * delta
+	velocity += dv
+	_pre_step_velocity = velocity
+	if dv.length() >= 0.05:
+		_impulse_lock_timer = maxf(_impulse_lock_timer, 0.22)
+
+
+func apply_collision_momentum(new_vel: Vector3, impulse: Vector3, is_body_collision: bool) -> void:
+	if is_body_collision:
+		velocity = new_vel
+		if is_on_floor() and impulse.length() > 3.5:
+			velocity.y = maxf(velocity.y, clampf(impulse.length() * 0.22, 1.6, 4.0))
+			floor_snap_length = 0.0
+	else:
+		velocity = new_vel * 0.65
+	_pre_step_velocity = velocity
+	if impulse.length() >= 1.5:
+		_impulse_lock_timer = maxf(_impulse_lock_timer, 0.45)
+
+
+func break_armor_from_impact(_impact_pos: Vector3, _normal: Vector3) -> void:
+	_break_armor()
+	_enter_stunned(2.4)
+
+
+func enter_shocked_stun(dur: float = 2.0) -> void:
+	_enter_shocked(dur)
 
 
 func set_target(target: Player) -> void:
@@ -72,7 +146,7 @@ func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: floa
 
 func _ready() -> void:
 	collision_layer = 8
-	collision_mask = 7
+	collision_mask = 15
 	floor_max_angle = deg_to_rad(58.0)
 	floor_snap_length = 0.45
 	floor_stop_on_slope = false
@@ -126,6 +200,7 @@ func _physics_process(delta: float) -> void:
 	if _charge_cooldown > 0.0:
 		_charge_cooldown = maxf(_charge_cooldown - delta, 0.0)
 
+	_impulse_lock_timer = maxf(_impulse_lock_timer - delta, 0.0)
 	_handle_terrain_interaction(delta)
 	_update_ai(delta)
 	_move_body(delta)
@@ -166,7 +241,7 @@ func _handle_terrain_interaction(delta: float) -> void:
 			_peak_recent_y = terrain_y
 
 	# Collapse quicksand trap & passive floor electrocution
-	if current_state != State.STUNNED and current_state != State.SHOCKED and _sand.has_active_sand:
+	if current_state != State.STUNNED and current_state != State.SHOCKED and _sand.has_active_sand and _sand.active_collapse_intensity > 0.12:
 		if not _sand.is_magnetized_at_world_pos(global_position) and (_peak_recent_y - terrain_y) >= 0.38:
 			_enter_stunned(3.0)
 			take_damage(24.0, "流沙瘫痪", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
@@ -189,11 +264,25 @@ func _handle_terrain_interaction(delta: float) -> void:
 
 
 func _update_ai(delta: float) -> void:
+	var locked: bool = _impulse_lock_timer > 0.0 and current_state != State.LAUNCHED
+	if locked:
+		var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+		horizontal = horizontal.move_toward(Vector3.ZERO, (2.8 if is_on_floor() else 0.3) * delta)
+		velocity.x = horizontal.x
+		velocity.z = horizontal.z
+		if horizontal.length() > 1.0:
+			rotation.y = atan2(-horizontal.x, -horizontal.z)
+		if horizontal.length() >= 7.5:
+			_charge_dir = horizontal.normalized()
+			_charge_cur_speed = horizontal.length()
+			if _update_charge_ramp_state(delta):
+				return
 	match current_state:
 		State.STUNNED, State.SHOCKED:
 			_state_timer -= delta
-			velocity.x = move_toward(velocity.x, 0.0, 9.0 * delta)
-			velocity.z = move_toward(velocity.z, 0.0, 9.0 * delta)
+			if not locked:
+				velocity.x = move_toward(velocity.x, 0.0, 9.0 * delta)
+				velocity.z = move_toward(velocity.z, 0.0, 9.0 * delta)
 			if _body_pivot != null:
 				_body_pivot.rotation.z = sin(Time.get_ticks_msec() * 0.032) * (0.38 if current_state == State.SHOCKED else 0.24)
 			if current_state == State.SHOCKED and _accent_mat != null:
@@ -211,16 +300,18 @@ func _update_ai(delta: float) -> void:
 				return
 			_recovering_from_launch = false
 			_state_timer -= delta
-			velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
-			velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
+			if not locked:
+				velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
+				velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
 			if _state_timer <= 0.0:
 				_charge_cooldown = 0.7
 				_set_state(State.APPROACH)
 
 		State.WINDUP:
 			_state_timer -= delta
-			velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
-			velocity.z = move_toward(velocity.z, 0.0, 18.0 * delta)
+			if not locked:
+				velocity.x = move_toward(velocity.x, 0.0, 18.0 * delta)
+				velocity.z = move_toward(velocity.z, 0.0, 18.0 * delta)
 			if _body_pivot != null:
 				_body_pivot.position.y = -0.14
 				_body_pivot.rotation.x = 0.16
@@ -234,11 +325,12 @@ func _update_ai(delta: float) -> void:
 				_start_charge()
 
 		State.CHARGE:
-			_charge_cur_speed = move_toward(_charge_cur_speed, charge_speed, 58.0 * delta)
-			velocity.x = _charge_dir.x * _charge_cur_speed
-			velocity.z = _charge_dir.z * _charge_cur_speed
-			if _update_charge_ramp_state(delta):
-				return
+			if not locked:
+				_charge_cur_speed = move_toward(_charge_cur_speed, charge_speed, 58.0 * delta)
+				velocity.x = _charge_dir.x * _charge_cur_speed
+				velocity.z = _charge_dir.z * _charge_cur_speed
+				if _update_charge_ramp_state(delta):
+					return
 			_state_timer -= delta
 			if _state_timer <= 0.0:
 				if _body_pivot != null:
@@ -258,7 +350,7 @@ func _update_ai(delta: float) -> void:
 				_set_state(State.RECOVER)
 
 		State.APPROACH:
-			if _player == null or not is_instance_valid(_player):
+			if locked or _player == null or not is_instance_valid(_player):
 				return
 			var to_p: Vector3 = Vector3(_player.global_position.x - global_position.x, 0.0, _player.global_position.z - global_position.z)
 			var dist: float = to_p.length()
@@ -347,7 +439,6 @@ func _launch_from_ramp() -> void:
 	floor_snap_length = 0.0
 	_launched_timer = 2.6
 	_launch_grace = 0.16
-	_launched_hit_ids.clear()
 	_ramp_climb_active = false
 	_set_state(State.LAUNCHED)
 
@@ -357,148 +448,44 @@ func _launch_from_ramp() -> void:
 
 
 func _check_charge_impact() -> void:
-	if current_state != State.CHARGE or _dead:
-		return
-
-	var hit_wall: bool = false
-	var is_electrified: bool = false
-	var direct_pylon: Node = null
-	var probe: Vector3 = global_position + _charge_dir * 1.15
-
-	# Check raised magnetized terrain wall directly ahead
-	if _sand != null and is_instance_valid(_sand) and _sand.is_within_bounds(probe):
-		var cur_h: float = _sand.get_height_at_world_pos(global_position)
-		var ahead_h: float = _sand.get_height_at_world_pos(probe)
-		var n_probe: Vector3 = _sand.get_normal_at_world_pos(probe)
-		if _sand.is_magnetized_at_world_pos(probe) and n_probe.y < 0.58 and (ahead_h - cur_h >= 1.25 or ahead_h - global_position.y >= 1.25):
-			hit_wall = true
-			if _sand.is_powered_near_world_pos(probe, 1.6):
-				is_electrified = true
-
-	# Also inspect slide collisions against steep walls, MagnetSandChunks, or PowerPylons
+	var horizontal := Vector3(_pre_step_velocity.x, 0.0, _pre_step_velocity.z)
+	var touched_terrain: bool = false
 	for i: int in range(get_slide_collision_count()):
-		var col: KinematicCollision3D = get_slide_collision(i)
-		var collider: Object = col.get_collider()
-		var n: Vector3 = col.get_normal()
-		if collider is MagnetSandChunk:
-			hit_wall = true
-			if (collider as MagnetSandChunk).is_powered_chunk:
-				is_electrified = true
-		elif collider is MagnetConstruct:
-			var mc: MagnetConstruct = collider as MagnetConstruct
-			if mc.get_construct_kind() == MagnetConstruct.Kind.WALL or n.dot(_charge_dir) < -0.50:
-				hit_wall = true
-				if mc.is_powered or _sand.is_powered_near_world_pos(col.get_position(), 1.8):
-					is_electrified = true
-		elif collider is Node and (collider as Node).is_in_group("arena_pylons"):
-			hit_wall = true
-			is_electrified = true
-			direct_pylon = collider as Node
-		elif collider == _sand and n.y < 0.55 and n.dot(_charge_dir) < -0.75:
-			var cp: Vector3 = col.get_position()
-			if _sand.is_magnetized_at_world_pos(cp) or _sand.is_magnetized_at_world_pos(probe):
-				hit_wall = true
-				if _sand.is_powered_near_world_pos(cp, 1.6) or _sand.is_powered_near_world_pos(probe, 1.6):
-					is_electrified = true
+		var col := get_slide_collision(i)
+		var collider := col.get_collider() as Node
+		touched_terrain = touched_terrain or collider == _sand
+		_resolve_impact(collider, col.get_normal(), col.get_position())
+		if _dead:
+			return
 
-	if hit_wall:
-		_on_charge_slammed_wall(probe, is_electrified, direct_pylon)
+	if touched_terrain and is_instance_valid(_sand) and horizontal.length() >= ArenaPhysicsConfig.min_impact_speed:
+		var probe := global_position + horizontal.normalized() * 1.15
+		if _sand.is_within_bounds(probe) and _sand.is_magnetized_at_world_pos(probe):
+			var n_probe := _sand.get_normal_at_world_pos(probe)
+			var ahead_h := _sand.get_height_at_world_pos(probe)
+			var cur_h := _sand.get_height_at_world_pos(global_position)
+			if n_probe.y < 0.58 and ahead_h - cur_h >= 1.25:
+				_resolve_impact(_sand, n_probe, probe)
+
+
+func _resolve_impact(collider: Node, normal: Vector3, pos: Vector3) -> void:
+	var result := ArenaCollisionPhysics.resolve_collision(self, collider, normal, pos, _sand)
+	if float(result.get("damage_a", 0.0)) >= 40.0 and (normal.y < 0.65 or collider.has_method("get_physics_mass")):
+		if not _dead and current_state != State.STUNNED and current_state != State.SHOCKED:
+			_enter_stunned(2.2)
 
 
 func _check_launched_impacts() -> void:
-	if current_state != State.LAUNCHED or _dead:
+	if current_state != State.LAUNCHED or _dead or _launch_grace > 0.0 or velocity.y > 1.2:
 		return
-
-	var tree: SceneTree = get_tree()
-	if tree != null:
-		for e: Node in tree.get_nodes_in_group("arena_enemies"):
-			if not is_instance_valid(e) or not (e is Node3D) or e == self or e.is_queued_for_deletion() or e.get("_dead") == true:
-				continue
-			var id: int = e.get_instance_id()
-			if _launched_hit_ids.has(id):
-				continue
-			var en: Node3D = e as Node3D
-			var dist: float = global_position.distance_to(en.global_position)
-			if en is ArenaDrone:
-				if dist <= 2.15:
-					_launched_hit_ids[id] = true
-					(en as ArenaDrone).on_jackal_impact(velocity)
-					_break_armor()
-					ArenaVFX.spawn_shockwave_ring(get_parent(), global_position, 3.4, Color(1.0, 0.60, 0.20), 0.35)
-					_enter_stunned(2.6)
-					take_damage(80.0, "空中撞机坠毁", Vector3(-velocity.x * 0.25, 2.0, -velocity.z * 0.25), true, ArenaVFX.DamageType.PHYSICAL)
-					return
-			elif dist <= 1.85 and en.has_method("on_jackal_impact"):
-				_launched_hit_ids[id] = true
-				en.call("on_jackal_impact", velocity)
-				_break_armor()
-				_enter_stunned(2.5)
-				take_damage(65.0, "斜坡连锁撞杀", Vector3(-velocity.x * 0.2, 2.5, -velocity.z * 0.2), true, ArenaVFX.DamageType.PHYSICAL)
-				return
-
-		for p: Node in tree.get_nodes_in_group("arena_pylons"):
-			if not is_instance_valid(p) or not (p is Node3D) or p.is_queued_for_deletion():
-				continue
-			var pn: Node3D = p as Node3D
-			var d_flat: float = Vector2(global_position.x - pn.global_position.x, global_position.z - pn.global_position.z).length()
-			if d_flat <= 2.15 and global_position.y <= pn.global_position.y + 3.2:
-				if pn.has_method("trigger_roller_overload"):
-					pn.call("trigger_roller_overload", self)
-				_on_charge_slammed_wall(pn.global_position, true, pn)
-				return
-
-	if _launch_grace <= 0.0 and velocity.y <= 1.2:
-		var terrain_y: float = 0.0
-		var over_sand: bool = _sand != null and is_instance_valid(_sand) and _sand.is_within_bounds(global_position)
-		if over_sand:
-			terrain_y = _sand.get_height_at_world_pos(global_position)
-		if is_on_floor() or global_position.y <= terrain_y + 0.12:
-			_break_armor()
-			var rim_delta: float = BallisticAssist.get_pit_rim_delta(_sand, global_position, terrain_y) if over_sand else 0.0
-			if terrain_y <= -0.55 or rim_delta >= 0.70:
-				_enter_stunned(3.4)
-				take_damage(78.0, "斜坡抛坑摔杀", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
-			else:
-				_enter_stunned(2.2)
-				take_damage(42.0, "斜坡抛摔", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
-
-
-func _on_charge_slammed_wall(impact_pos: Vector3, is_electrified: bool, direct_pylon: Node = null) -> void:
-	var was_armored: bool = armor_intact
-	_break_armor()
-	velocity = -_charge_dir * 7.5 + Vector3(0.0, 3.8, 0.0)
-
-	if _sand != null and is_instance_valid(_sand):
-		_sand.absorb_energy_at_world_pos(impact_pos, 2.3, 1.0 if is_electrified else 0.85)
-
-	if is_electrified:
-		var source_pylon: Node = direct_pylon
-		if source_pylon == null and get_tree() != null:
-			var best_d2: float = 1e9
-			for p: Node in get_tree().get_nodes_in_group("arena_pylons"):
-				if p is Node3D and is_instance_valid(p) and not p.is_queued_for_deletion():
-					var d2: float = (p as Node3D).global_position.distance_squared_to(impact_pos)
-					if d2 < best_d2:
-						best_d2 = d2
-						source_pylon = p
-		if source_pylon != null and source_pylon.has_method("consume_use"):
-			source_pylon.call("consume_use", 1)
-
-		ArenaVFX.spawn_lightning_arc(get_parent(), impact_pos + Vector3(0.0, 1.2, 0.0), global_position + Vector3(0.0, 0.8, 0.0), Color(0.28, 0.94, 1.0), 0.35)
-		ArenaVFX.spawn_shockwave_ring(get_parent(), global_position, 4.2, Color(0.28, 0.94, 1.0), 0.35)
-		if _sound != null:
-			_sound.play_electric_zap()
-			if was_armored:
-				_sound.play_armor_break()
-		_enter_shocked(2.6)
-		take_damage(135.0, "高压电击秒杀", Vector3.ZERO, true, ArenaVFX.DamageType.ELECTRIC)
-	else:
-		ArenaVFX.spawn_shockwave_ring(get_parent(), impact_pos + Vector3(0.0, 0.6, 0.0), 2.8, Color(1.0, 0.62, 0.22), 0.3)
-		if _sound != null:
-			_sound.play_armor_break()
-			_sound.play_jackal_stun()
-		_enter_stunned(3.8)
-		take_damage(72.0, "磁墙撞杀", Vector3.ZERO, true, ArenaVFX.DamageType.PHYSICAL)
+	var over_sand := is_instance_valid(_sand) and _sand.is_within_bounds(global_position)
+	if over_sand and global_position.y <= _sand.get_height_at_world_pos(global_position) + 0.12:
+		_resolve_impact(_sand, _sand.get_normal_at_world_pos(global_position), global_position)
+	elif not is_on_floor():
+		return
+	if current_state == State.LAUNCHED and not _dead:
+		_state_timer = 0.5
+		_set_state(State.RECOVER)
 
 
 func _break_armor() -> void:
@@ -525,6 +512,8 @@ func _enter_shocked(dur: float) -> void:
 func _move_body(delta: float) -> void:
 	if current_state == State.LAUNCHED or not is_on_floor():
 		velocity.y -= gravity * delta
+	floor_snap_length = 0.0 if (velocity.y > 0.5 or _impulse_lock_timer > 0.0 or current_state == State.LAUNCHED) else 0.45
+	_pre_step_velocity = velocity
 	move_and_slide()
 
 
@@ -604,7 +593,7 @@ func on_jackal_impact(impact_vel: Vector3) -> void:
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
-	velocity += impulse
+	apply_magnetic_impulse(impulse * get_physics_mass())
 	_enter_stunned(2.0)
 
 
@@ -616,7 +605,7 @@ func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 
 		ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 2.15, 0.0), actual, dmg_type, actual >= 95.0)
 	hp = maxf(hp - actual, 0.0)
 	if knockback.length_squared() > 0.01:
-		velocity += knockback
+		apply_magnetic_impulse(knockback * get_physics_mass())
 	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), armor_intact)
 	if hp <= 0.0:
 		_die(kill_tag)

@@ -14,6 +14,11 @@ var kinetic_multiplier: float = 1.0
 var is_sonic_launch: bool = false
 var last_impact_info: Dictionary = {}
 
+var _pre_step_velocity: Vector3 = Vector3.ZERO
+var persistent_physics_mode: bool = false
+var _has_pending_vel_override: bool = false
+var _pending_vel_override: Vector3 = Vector3.ZERO
+
 var _sand_terrain: SandTerrain
 var _mesh_instance: MeshInstance3D
 var _collision_shape: CollisionShape3D
@@ -27,6 +32,69 @@ var _is_launched: bool = false
 var _flight_velocity: Vector3
 var _trail_particles: CPUParticles3D = null
 var _trail_mat: StandardMaterial3D = null
+
+
+func get_physics_mass() -> float:
+	return mass
+
+
+func get_magnetic_response() -> float:
+	return ArenaPhysicsConfig.chunk_mag
+
+
+func get_collision_stiffness() -> float:
+	return ArenaPhysicsConfig.chunk_stiffness
+
+
+func get_pre_collision_velocity() -> Vector3:
+	return _pre_step_velocity
+
+
+func is_armor_intact() -> bool:
+	return false
+
+
+func is_airborne() -> bool:
+	return not is_instance_valid(_sand_terrain) or not _sand_terrain.is_within_bounds(global_position) or global_position.y > _sand_terrain.get_height_at_world_pos(global_position) + local_bottom_offset + 0.45
+
+
+func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push") -> void:
+	if _is_dissolved:
+		return
+	sleeping = false
+	var dv: Vector3 = impulse / maxf(get_physics_mass(), 1.0)
+	linear_velocity += dv
+	_pre_step_velocity = linear_velocity
+	if _has_pending_vel_override:
+		_pending_vel_override += dv
+		_pre_step_velocity = _pending_vel_override
+
+
+func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName = &"pull") -> void:
+	if _is_dissolved:
+		return
+	sleeping = false
+	var dv: Vector3 = (force / maxf(get_physics_mass(), 1.0)) * delta
+	linear_velocity += dv
+	_pre_step_velocity = linear_velocity
+	if _has_pending_vel_override:
+		_pending_vel_override += dv
+		_pre_step_velocity = _pending_vel_override
+
+
+func apply_collision_momentum(new_vel: Vector3, _impulse: Vector3, is_body_collision: bool) -> void:
+	if is_body_collision and persistent_physics_mode and not _is_held and not _is_dissolved:
+		_pending_vel_override = new_vel
+		_has_pending_vel_override = true
+		_pre_step_velocity = new_vel
+
+
+func break_armor_from_impact(_impact_pos: Vector3, _normal: Vector3) -> void:
+	pass
+
+
+func enter_shocked_stun(_dur: float = 2.0) -> void:
+	pass
 
 
 func setup(
@@ -54,7 +122,7 @@ func setup(
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 4
-	mass = clampf(volume_m3 * 18.0, 12.0, 260.0)
+	mass = clampf(volume_m3 * 18.0, ArenaPhysicsConfig.chunk_min_mass, ArenaPhysicsConfig.chunk_max_mass)
 	linear_damp = 0.20
 	angular_damp = 0.30
 
@@ -136,6 +204,7 @@ func mark_launched(dmg_mult: float = 1.0, kinetic_mult: float = 1.0, sonic: bool
 	impact_damage_multiplier = maxf(dmg_mult, 0.1) * kinetic_multiplier
 	launch_speed = linear_velocity.length()
 	_flight_velocity = linear_velocity
+	_pre_step_velocity = linear_velocity
 	_is_launched = true
 	if is_sonic_launch or absorbed_energy >= 0.25:
 		gravity_scale = 0.45
@@ -150,7 +219,7 @@ func mark_launched(dmg_mult: float = 1.0, kinetic_mult: float = 1.0, sonic: bool
 
 
 func _on_body_entered(body: Node) -> void:
-	if _is_held or not _is_launched or _is_dissolved:
+	if persistent_physics_mode or _is_held or not _is_launched or _is_dissolved:
 		return
 	# Consume the throw immediately, then handle the impact outside the physics callback.
 	_is_launched = false
@@ -184,7 +253,21 @@ func _resolve_impact(body: Node, impact_velocity: Vector3) -> void:
 
 	if is_sonic_launch and absorbed_energy < 0.25 and fx_parent != null:
 		ArenaVFX.spawn_shockwave_ring(fx_parent, impact_pos, 3.2, Color(0.38, 0.96, 1.0), 0.28)
-	if absorbed_energy >= 0.25 and fx_parent != null:
+	if absorbed_energy >= 0.25:
+		trigger_absorbed_blast(impact_pos, body)
+	else:
+		dissolve_to_sand()
+
+
+func trigger_absorbed_blast(impact_pos: Vector3, direct_body: Node = null) -> void:
+	if _is_dissolved or absorbed_energy < 0.25:
+		return
+	var tree: SceneTree = get_tree()
+	var scene: Node = tree.current_scene if tree != null else null
+	var fx_parent: Node = scene if scene != null else get_parent()
+	var has_direct_hit := is_instance_valid(direct_body) and direct_body.has_method("on_chunk_impact")
+	last_impact_info["aoe_hits"] = 0
+	if fx_parent != null:
 		var blast_r: float = lerpf(4.8, 6.8, absorbed_energy) + (1.2 if is_sonic_launch else 0.0)
 		var blast_dmg: float = lerpf(78.0, 128.0, absorbed_energy) * impact_damage_multiplier
 		ArenaVFX.spawn_shockwave_ring(fx_parent, impact_pos, blast_r, Color(1.0, 0.36, 0.14), 0.42)
@@ -201,7 +284,7 @@ func _resolve_impact(body: Node, impact_velocity: Vector3) -> void:
 			for e: Node in tree.get_nodes_in_group("arena_enemies"):
 				if not is_instance_valid(e) or not (e is Node3D) or e.is_queued_for_deletion():
 					continue
-				if e == body and has_direct_hit:
+				if e == direct_body and has_direct_hit:
 					continue
 				var e3: Node3D = e as Node3D
 				if e3.global_position.distance_to(impact_pos) <= blast_r:
@@ -215,10 +298,28 @@ func _resolve_impact(body: Node, impact_velocity: Vector3) -> void:
 						e3.call("take_damage", splash_dmg, kill_tag, Vector3.ZERO, true, ArenaVFX.DamageType.EXPLOSIVE)
 					last_impact_info["aoe_hits"] = int(last_impact_info["aoe_hits"]) + 1
 			for p: Node in tree.get_nodes_in_group("arena_pylons"):
-				if p != body and is_instance_valid(p) and p is Node3D and not p.is_queued_for_deletion():
+				if p != direct_body and is_instance_valid(p) and p is Node3D and not p.is_queued_for_deletion():
 					if (p as Node3D).global_position.distance_to(impact_pos) <= blast_r * 0.8 and p.has_method("trigger_roller_overload"):
 						p.call("trigger_roller_overload", self)
 	dissolve_to_sand()
+
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if persistent_physics_mode and not _is_held and not _is_dissolved:
+		for i: int in range(state.get_contact_count()):
+			var collider := state.get_contact_collider_object(i) as Node
+			if collider == null or not (collider.is_in_group("arena_enemies") or collider.is_in_group("arena_pylons")):
+				continue
+			var normal := state.get_contact_local_normal(i)
+			if collider is Node3D and normal.dot(global_position - (collider as Node3D).global_position) < 0.0:
+				normal = -normal
+			ArenaCollisionPhysics.resolve_collision(self, collider, normal, state.get_contact_collider_position(i), _sand_terrain)
+			if _is_dissolved:
+				break
+		if _has_pending_vel_override:
+			state.linear_velocity = _pending_vel_override
+			_has_pending_vel_override = false
+	_pre_step_velocity = state.linear_velocity
 
 
 func _physics_process(delta: float) -> void:
@@ -234,7 +335,7 @@ func _physics_process(delta: float) -> void:
 			_update_charge_visuals()
 		elif _shader_mat != null:
 			_shader_mat.set_shader_parameter("chunk_absorbed_charge", absorbed_energy)
-	if _is_launched:
+	if _is_launched and not persistent_physics_mode:
 		_flight_velocity = linear_velocity
 		if absorbed_energy >= 0.25 and get_tree() != null:
 			for enemy: Node in get_tree().get_nodes_in_group("arena_enemies"):

@@ -6,12 +6,16 @@ signal player_hit(target: Player, damage: float, knockback: Vector3)
 
 enum State { ORBIT, LOCK_ON, FIRE }
 
+@export var arena_half_extent: float = 21.5
 @export var max_hp: float = 85.0
 @export var orbit_speed: float = 6.2
 @export var hover_height: float = 4.6
 
 var hp: float = 85.0
 var current_state: State = State.ORBIT
+
+var _pre_step_velocity: Vector3 = Vector3.ZERO
+var _impulse_lock_timer: float = 0.0
 
 var _sand: SandTerrain
 var _player: Player
@@ -36,6 +40,68 @@ var _dart_mesh_res: BoxMesh
 var _dead: bool = false
 
 
+func get_physics_mass() -> float:
+	return ArenaPhysicsConfig.drone_mass
+
+
+func get_magnetic_response() -> float:
+	return ArenaPhysicsConfig.drone_mag
+
+
+func get_collision_stiffness() -> float:
+	return ArenaPhysicsConfig.drone_stiffness
+
+
+func get_pre_collision_velocity() -> Vector3:
+	return _pre_step_velocity
+
+
+func is_armor_intact() -> bool:
+	return false
+
+
+func is_airborne() -> bool:
+	return true
+
+
+func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push") -> void:
+	if _dead:
+		return
+	var dv: Vector3 = impulse / maxf(get_physics_mass(), 1.0)
+	velocity += dv
+	_pre_step_velocity = velocity
+	if dv.length() >= 1.5:
+		_impulse_lock_timer = maxf(_impulse_lock_timer, clampf(0.26 + dv.length() * 0.045, 0.28, 0.95))
+
+
+func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName = &"pull") -> void:
+	if _dead:
+		return
+	var dv: Vector3 = (force / maxf(get_physics_mass(), 1.0)) * delta
+	velocity += dv
+	_pre_step_velocity = velocity
+	if dv.length() >= 0.05:
+		_impulse_lock_timer = maxf(_impulse_lock_timer, 0.22)
+
+
+func apply_collision_momentum(new_vel: Vector3, impulse: Vector3, is_body_collision: bool) -> void:
+	if is_body_collision:
+		velocity = new_vel
+	else:
+		velocity = new_vel * 0.65
+	_pre_step_velocity = velocity
+	if impulse.length() >= 1.5:
+		_impulse_lock_timer = maxf(_impulse_lock_timer, 0.45)
+
+
+func break_armor_from_impact(_impact_pos: Vector3, _normal: Vector3) -> void:
+	pass
+
+
+func enter_shocked_stun(dur: float = 2.0) -> void:
+	_impulse_lock_timer = maxf(_impulse_lock_timer, dur)
+
+
 func set_target(target: Player) -> void:
 	_player = target
 
@@ -53,7 +119,7 @@ func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult: floa
 
 func _ready() -> void:
 	collision_layer = 8
-	collision_mask = 3
+	collision_mask = 15
 
 	var col: CollisionShape3D = CollisionShape3D.new()
 	var sp: SphereShape3D = SphereShape3D.new()
@@ -112,11 +178,31 @@ func _physics_process(delta: float) -> void:
 		_iris_ring.rotate_z(-3.0 * delta)
 
 	_update_flight(delta)
+	if _dead:
+		return
 	_update_attack_state(delta)
 	_step_darts(delta)
 
 
 func _update_flight(delta: float) -> void:
+	_impulse_lock_timer = maxf(_impulse_lock_timer - delta, 0.0)
+	if _impulse_lock_timer > 0.0:
+		velocity.y -= 14.0 * delta
+		velocity = velocity.move_toward(Vector3.ZERO, 0.4 * delta)
+	else:
+		_update_hover(delta)
+	_pre_step_velocity = velocity
+	move_and_slide()
+	global_position.x = clampf(global_position.x, -arena_half_extent, arena_half_extent)
+	global_position.z = clampf(global_position.z, -arena_half_extent, arena_half_extent)
+	for i: int in range(get_slide_collision_count()):
+		var col := get_slide_collision(i)
+		ArenaCollisionPhysics.resolve_collision(self, col.get_collider() as Node, col.get_normal(), col.get_position(), _sand)
+		if _dead:
+			return
+
+
+func _update_hover(delta: float) -> void:
 	var floor_y: float = 0.0
 	if _sand != null and is_instance_valid(_sand) and _sand.is_within_bounds(global_position):
 		floor_y = _sand.get_height_at_world_pos(global_position)
@@ -141,9 +227,6 @@ func _update_flight(delta: float) -> void:
 			rotation.y = lerp_angle(rotation.y, look_yaw, 8.0 * delta)
 
 	velocity = velocity.lerp(desired_vel, clampf(5.0 * delta, 0.0, 1.0))
-	move_and_slide()
-	global_position.x = clampf(global_position.x, -21.5, 21.5)
-	global_position.z = clampf(global_position.z, -21.5, 21.5)
 
 
 func _update_attack_state(delta: float) -> void:
@@ -335,7 +418,7 @@ func on_jackal_impact(jackal_vel: Vector3) -> void:
 
 
 func apply_blast_launch(impulse: Vector3) -> void:
-	velocity += impulse * 0.75
+	apply_magnetic_impulse(impulse * get_physics_mass() * 0.75)
 
 
 func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, _ignore_armor: bool = false, dmg_type: int = ArenaVFX.DamageType.PHYSICAL, show_number: bool = true) -> void:
@@ -345,7 +428,7 @@ func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 
 		ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 1.35, 0.0), amount, dmg_type, amount >= 95.0)
 	hp = maxf(hp - amount, 0.0)
 	if knockback.length_squared() > 0.01:
-		velocity += knockback
+		apply_magnetic_impulse(knockback * get_physics_mass())
 	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), false)
 	if hp <= 0.0:
 		_die(kill_tag)
