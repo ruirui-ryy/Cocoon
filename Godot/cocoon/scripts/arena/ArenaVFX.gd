@@ -151,7 +151,7 @@ static func get_damage_color(dmg_type: int) -> Color:
 		DamageType.EXPLOSIVE:
 			return UI.DANGER
 		_:
-			return UI.AMBER
+			return UI.TEXT
 
 
 static func spawn_damage_number(parent: Node, pos: Vector3, amount: float, dmg_type: int = DamageType.PHYSICAL, big_hit: bool = false) -> Label3D:

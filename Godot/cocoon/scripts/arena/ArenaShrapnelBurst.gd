@@ -121,11 +121,17 @@ func _setup(forward: Vector3, aim_point: Vector3, volume: float, radius: float, 
 		shard.material_override = _shard_material
 		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(shard)
+		# The trail lives under a holder that is rotated once, so the cone's +Y
+		# axis always maps onto the shard's local +Z (straight behind it).
+		var holder: Node3D = Node3D.new()
+		holder.name = "Trail"
+		holder.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+		root.add_child(holder)
 		var streak: MeshInstance3D = MeshInstance3D.new()
 		streak.mesh = _streak_mesh
 		streak.material_override = _streak_material
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(streak)
+		holder.add_child(streak)
 		add_child(root)
 		root.global_position = global_position
 		var pellet := {
@@ -212,14 +218,16 @@ func _place_tracer(pellet: Dictionary) -> void:
 	var shard := pellet["shard"] as MeshInstance3D
 	if shard != null and is_instance_valid(shard):
 		shard.rotation.z = float(pellet["roll"])
+		# Stretch the lump along the flight axis so it reads as a slug.
+		shard.scale = Vector3(1.0, 1.0, 1.85)
 	var streak := pellet["streak"] as MeshInstance3D
 	if streak != null and is_instance_valid(streak):
-		# Local -Z is the travel direction, so the streak extends backwards. Keep
-		# it short: a long rod pointing away from the camera reads as a light
-		# beam and swallows the shard itself.
-		var length: float = clampf(speed * 0.030, 0.45, 1.05)
-		streak.scale = Vector3(1.0, 1.0, length)
-		streak.position = Vector3(0.0, 0.0, length * 0.5)
+		# The cone is built along +Y inside a holder rotated -90 degrees about X,
+		# so +Y maps onto local +Z: the tail always trails straight behind the
+		# shard, along its own trajectory.
+		var length: float = clampf(speed * 0.075, 1.15, 2.6)
+		streak.scale = Vector3(1.0, length, 1.0)
+		streak.position = Vector3(0.0, -length * 0.55, 0.0)
 
 
 func _physics_process(delta: float) -> void:

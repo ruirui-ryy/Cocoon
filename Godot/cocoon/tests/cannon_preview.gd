@@ -27,6 +27,13 @@ func _ready() -> void:
 		return
 
 	# 1) Stowed: nothing should be in frame.
+	# Freeze the player: the arena's sand leveling otherwise slides the camera
+	# around at 10 m/s and every frame becomes a different shot.
+	_player.set_physics_process(false)
+	# Park the camera on open sand: the arena spawn can put it inside a chunk.
+	_player.global_position = Vector3(0.0, 1.2, 12.0)
+	_player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
 	await _shot("cannon_park.png", 0.0)
 
 	# 2) Deployment swing: grab two frames on the way in, one settled.
@@ -45,14 +52,12 @@ func _ready() -> void:
 	await _shot("shrapnel_a.png", 0.06)
 	await _shot("shrapnel_b.png", 0.10)
 	await _shot("shrapnel_c.png", 0.17)
-	await _shot("shrapnel_b.png", 0.09)
-	await _shot("shrapnel_c.png", 0.16)
 
-	# 4) Shrapnel fan, red-hot block.
+	# 4) Red-hot block fired off to the side, so the trail direction is obvious.
 	_player.trigger_shoulder_recoil(1.0)
-	var origin2: Vector3 = camera.global_position - camera.global_transform.basis.z * 4.2 + camera.global_transform.basis.x * 2.6
+	var origin2: Vector3 = camera.global_position - camera.global_transform.basis.z * 5.0 + camera.global_transform.basis.x * 3.4
 	ArenaShrapnelBurst.burst(_stage, _sand, origin2, forward, aim, 2.4, 1.0, 0.85, false, 0.6, _player)
-	await _shot("shrapnel_hot.png", 0.10)
+	await _shot("shrapnel_side.png", 0.10)
 
 	await get_tree().create_timer(0.3).timeout
 	get_tree().quit(0)
