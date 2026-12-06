@@ -1,0 +1,130 @@
+﻿[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/playground/MovementPlayground.gd" id="1_playground"]
+[ext_resource type="Script" path="res://scripts/SandTerrain.gd" id="2_sand"]
+[ext_resource type="PackedScene" path="res://scenes/Player.tscn" id="3_player"]
+[ext_resource type="Script" path="res://scripts/SoundManager.gd" id="4_sound"]
+[ext_resource type="Script" path="res://scripts/playground/MovementPlaygroundHUD.gd" id="5_hud"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.08, 0.17, 0.29, 1)
+sky_horizon_color = Color(0.54, 0.67, 0.74, 1)
+ground_horizon_color = Color(0.54, 0.58, 0.60, 1)
+ground_bottom_color = Color(0.15, 0.15, 0.18, 1)
+sun_angle_max = 18.0
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.65, 0.79, 0.89, 1)
+ambient_light_energy = 0.72
+tonemap_mode = 2
+glow_enabled = true
+
+[sub_resource type="StandardMaterial3D" id="DeckMaterial"]
+albedo_color = Color(0.22, 0.32, 0.38, 1)
+metallic = 0.38
+roughness = 0.64
+
+[node name="MovementPlayground" type="Node3D"]
+script = ExtResource("1_playground")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-48, -32, 0)
+light_color = Color(1, 0.9, 0.77, 1)
+light_energy = 1.1
+shadow_enabled = true
+
+[node name="SandTerrain" type="StaticBody3D" parent="."]
+collision_layer = 2
+script = ExtResource("2_sand")
+grid_size = 128
+minimum_height = -6.0
+maximum_height = 18.0
+power_network_enabled = false
+
+[node name="DropInDeck" type="CSGBox3D" parent="."]
+position = Vector3(-5, 9, 26.5)
+size = Vector3(16, 0.8, 5)
+material = SubResource("DeckMaterial")
+use_collision = true
+
+[node name="DeckLip" type="CSGBox3D" parent="."]
+position = Vector3(-5, 9.1, 23.95)
+rotation_degrees = Vector3(-23, 0, 0)
+size = Vector3(16, 0.2, 1.15)
+material = SubResource("DeckMaterial")
+use_collision = true
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+position = Vector3(-5, 10.3, 25.5)
+lift_enabled = false
+
+[node name="ZoneSigns" type="Node3D" parent="."]
+
+[node name="SlopeLab" type="Label3D" parent="ZoneSigns"]
+position = Vector3(-5, 11.8, 16)
+billboard = 1
+pixel_size = 0.014
+font_size = 44
+outline_size = 12
+modulate = Color(0.68, 0.96, 1, 1)
+text = "F1  斜坡实验区 · Slope Lab"
+
+[node name="MagnetizedLane" type="Label3D" parent="ZoneSigns"]
+position = Vector3(-9.5, 9.5, 17)
+billboard = 1
+pixel_size = 0.012
+font_size = 35
+outline_size = 10
+modulate = Color(0.60, 0.93, 1, 1)
+text = "磁化铁砂"
+
+[node name="LooseLane" type="Label3D" parent="ZoneSigns"]
+position = Vector3(-0.5, 9.5, 17)
+billboard = 1
+pixel_size = 0.012
+font_size = 35
+outline_size = 10
+modulate = Color(1, 0.78, 0.58, 1)
+text = "散沙"
+
+[node name="RollerWaves" type="Label3D" parent="ZoneSigns"]
+position = Vector3(-22, 5, 9)
+billboard = 1
+pixel_size = 0.014
+font_size = 44
+outline_size = 12
+modulate = Color(0.68, 0.96, 1, 1)
+text = "F2  波浪丘 · Roller Waves"
+
+[node name="MagnetizedBowl" type="Label3D" parent="ZoneSigns"]
+position = Vector3(18, 5, 14)
+billboard = 1
+pixel_size = 0.014
+font_size = 44
+outline_size = 12
+modulate = Color(0.68, 0.96, 1, 1)
+text = "F3  磁化碗池 · Magnetized Bowl"
+
+[node name="FreeSculptPit" type="Label3D" parent="ZoneSigns"]
+position = Vector3(17.5, 3.5, -21)
+billboard = 1
+pixel_size = 0.014
+font_size = 44
+outline_size = 12
+modulate = Color(1, 0.78, 0.58, 1)
+text = "F4  自由塑形区 · Free Sculpt Pit"
+
+[node name="SoundManager" type="Node" parent="."]
+script = ExtResource("4_sound")
+
+[node name="MovementPlaygroundHUD" type="CanvasLayer" parent="."]
+script = ExtResource("5_hud")

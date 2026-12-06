@@ -5,6 +5,7 @@ const SAMPLE_RATE: int = 22050
 
 var _magnetize_player: AudioStreamPlayer
 var _avalanche_player: AudioStreamPlayer
+var _vacuum_player: AudioStreamPlayer
 var _slide_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _sfx_cursor: int = 0
@@ -25,6 +26,7 @@ var _mag_target_db: float = -60.0
 var _mag_target_pitch: float = 1.0
 var _aval_target_db: float = -60.0
 var _aval_target_pitch: float = 1.0
+var _vacuum_target_db: float = -60.0
 var _slide_target_db: float = -60.0
 var _slide_target_pitch: float = 1.0
 
@@ -40,6 +42,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_update_loop_player(_magnetize_player, _mag_target_db, _mag_target_pitch, delta, 16.0)
 	_update_loop_player(_avalanche_player, _aval_target_db, _aval_target_pitch, delta, 10.0)
+	_update_loop_player(_vacuum_player, _vacuum_target_db, 1.45, delta, 24.0)
 	_update_loop_player(_slide_player, _slide_target_db, _slide_target_pitch, delta, 14.0)
 
 
@@ -67,6 +70,14 @@ func set_slide_loop(intensity: float, speed_norm: float) -> void:
 		_slide_target_pitch = lerpf(0.85, 1.38, clampf(speed_norm, 0.0, 1.0))
 	else:
 		_slide_target_db = -60.0
+
+
+func set_vacuum_loop(active: bool) -> void:
+	_vacuum_target_db = -17.0 if active else -60.0
+
+
+func play_deploy() -> void:
+	_play_oneshot(_clip_jump, -9.0, 0.72)
 
 
 func play_demagnetize() -> void:
@@ -113,6 +124,11 @@ func _setup_players() -> void:
 	_avalanche_player.stream = _clip_avalanche_loop
 	_avalanche_player.volume_db = -60.0
 	add_child(_avalanche_player)
+
+	_vacuum_player = AudioStreamPlayer.new()
+	_vacuum_player.stream = _clip_avalanche_loop
+	_vacuum_player.volume_db = -60.0
+	add_child(_vacuum_player)
 
 	_slide_player = AudioStreamPlayer.new()
 	_slide_player.stream = _clip_slide_loop

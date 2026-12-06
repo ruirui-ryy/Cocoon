@@ -15,6 +15,8 @@ const LIFT_MAX_STRETCH_RATE: float = 3.8
 const MAX_SURFACE_RISE_SPEED: float = 14.5
 const LIFT_EXPAND_PAD: int = 6
 
+const ERUPT_DURATION := 0.24
+const SCULPT_PREVIEW_SHADER: Shader = preload("res://shaders/sculpt_preview.gdshader")
 const IRON_SAND_SHADER: Shader = preload("res://shaders/iron_sand.gdshader")
 
 @export var grid_size: int = 64
@@ -71,6 +73,33 @@ var _lift_beam_mesh: ImmediateMesh = ImmediateMesh.new()
 var _lift_beam_material: StandardMaterial3D = StandardMaterial3D.new()
 var _lift_beam_instance: MeshInstance3D
 
+var _vacuum_beam_mesh: ImmediateMesh = ImmediateMesh.new()
+var _vacuum_beam_mat: StandardMaterial3D = StandardMaterial3D.new()
+var _vacuum_beam_instance: MeshInstance3D
+var _vacuum_particles: CPUParticles3D
+
+var _preview_active: bool = false
+var _preview_profile: PackedFloat32Array = PackedFloat32Array()
+var _preview_add: PackedFloat32Array = PackedFloat32Array()
+var _preview_target_h: PackedFloat32Array = PackedFloat32Array()
+var _preview_min_x: int = 0
+var _preview_max_x: int = -1
+var _preview_min_z: int = 0
+var _preview_max_z: int = -1
+var _preview_mesh: ArrayMesh = ArrayMesh.new()
+var _preview_mat: ShaderMaterial
+var _preview_mesh_inst: MeshInstance3D
+
+var _erupt_active: bool = false
+var _erupt_elapsed: float = 0.0
+var _erupt_indices: PackedInt32Array = PackedInt32Array()
+var _erupt_start_h: PackedFloat32Array = PackedFloat32Array()
+var _erupt_delta_h: PackedFloat32Array = PackedFloat32Array()
+var _erupt_min_x: int = 0
+var _erupt_max_x: int = -1
+var _erupt_min_z: int = 0
+var _erupt_max_z: int = -1
+
 var _vertex_count: int = 4096
 var _lift_active: bool = false
 var _lift_min_x: int = 64
@@ -113,9 +142,9 @@ var _last_brush_radius: float = -1.0
 var _last_brush_mode: int = -1
 var _last_brush_mesh_version: int = -1
 
-@onready var terrain_mesh: MeshInstance3D = $TerrainMesh
-@onready var terrain_collision: CollisionShape3D = $TerrainCollision
-@onready var brush_indicator: MeshInstance3D = $BrushIndicator
+@onready var terrain_mesh: MeshInstance3D = get_node_or_null("TerrainMesh")
+@onready var terrain_collision: CollisionShape3D = get_node_or_null("TerrainCollision")
+@onready var brush_indicator: MeshInstance3D = get_node_or_null("BrushIndicator")
 
 
 func _ready() -> void:
@@ -143,6 +172,7 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_step_sculpt_eruption(delta)
 	step_simulation(delta)
 
 
@@ -187,6 +217,9 @@ func step_simulation(delta: float = 1.0 / 60.0) -> void:
 
 
 func _allocate_buffers() -> void:
+	_preview_profile.resize(_vertex_count)
+	_preview_add.resize(_vertex_count)
+	_preview_target_h.resize(_vertex_count)
 	heights.resize(_vertex_count)
 	heights.fill(0.0)
 	magnetized.resize(_vertex_count)
@@ -271,6 +304,18 @@ func _allocate_buffers() -> void:
 
 
 func _setup_visuals_and_collision() -> void:
+	if brush_indicator == null:
+		brush_indicator = MeshInstance3D.new()
+		brush_indicator.name = "BrushIndicator"
+		add_child(brush_indicator)
+	if terrain_collision == null:
+		terrain_collision = CollisionShape3D.new()
+		terrain_collision.name = "TerrainCollision"
+		add_child(terrain_collision)
+	if terrain_mesh == null:
+		terrain_mesh = MeshInstance3D.new()
+		terrain_mesh.name = "TerrainMesh"
+		add_child(terrain_mesh)
 	var sand_mat: ShaderMaterial = ShaderMaterial.new()
 	sand_mat.shader = IRON_SAND_SHADER
 	terrain_mesh.mesh = _array_mesh
@@ -306,6 +351,27 @@ func _setup_visuals_and_collision() -> void:
 	_lift_beam_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_lift_beam_instance.visible = false
 	add_child(_lift_beam_instance)
+
+	_preview_mat = ShaderMaterial.new()
+	_preview_mat.shader = SCULPT_PREVIEW_SHADER
+	_preview_mesh_inst = MeshInstance3D.new()
+	_preview_mesh_inst.name = "SculptPreview"
+	_preview_mesh_inst.mesh = _preview_mesh
+	_preview_mesh_inst.material_override = _preview_mat
+	_preview_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_preview_mesh_inst.hide()
+	add_child(_preview_mesh_inst)
+
+	_vacuum_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_vacuum_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_vacuum_beam_mat.albedo_color = Color(1.0, 0.57, 0.28, 0.65)
+	_vacuum_beam_instance = MeshInstance3D.new()
+	_vacuum_beam_instance.name = "VacuumBeam"
+	_vacuum_beam_instance.mesh = _vacuum_beam_mesh
+	_vacuum_beam_instance.material_override = _vacuum_beam_mat
+	_vacuum_beam_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vacuum_beam_instance.hide()
+	add_child(_vacuum_beam_instance)
 
 
 func _setup_particles() -> void:
@@ -381,6 +447,21 @@ func _setup_particles() -> void:
 	_demagnetize_particles.mesh = demag_mesh
 	add_child(_demagnetize_particles)
 
+	_vacuum_particles = CPUParticles3D.new()
+	_vacuum_particles.name = "VacuumParticles"
+	_vacuum_particles.emitting = false
+	_vacuum_particles.amount = 48
+	_vacuum_particles.gravity = Vector3.ZERO
+	_vacuum_particles.spread = 5.0
+	_vacuum_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	var grain: BoxMesh = BoxMesh.new()
+	grain.size = Vector3(0.06, 0.06, 0.06)
+	var grain_mat: StandardMaterial3D = StandardMaterial3D.new()
+	grain_mat.albedo_color = Color(0.91, 0.48, 0.29)
+	grain.material = grain_mat
+	_vacuum_particles.mesh = grain
+	add_child(_vacuum_particles)
+
 
 func apply_brush_raise(world_pos: Vector3, radius: float, delta: float, raise_speed: float = 5.4) -> void:
 	var local_pos: Vector3 = to_local(world_pos)
@@ -417,6 +498,51 @@ func apply_brush_raise(world_pos: Vector3, radius: float, delta: float, raise_sp
 		is_dirty = true
 		has_active_sand = true
 		_power_dirty = true
+
+
+func apply_vacuum_suction(world_pos: Vector3, radius: float, delta: float, dig_speed: float = 4.8) -> Dictionary:
+	if radius <= 0.0 or delta <= 0.0:
+		return {"modified": false, "demagnetized_count": 0, "volume_removed": 0.0}
+	var local_pos: Vector3 = to_local(world_pos)
+	var bounds: Rect2i = _get_brush_grid_bounds(local_pos.x, local_pos.z, radius)
+	var r_sq: float = radius * radius
+	var modified: bool = false
+	var demag_count: int = 0
+	var vol_removed: float = 0.0
+	var cell_area: float = CELL_SIZE * CELL_SIZE
+
+	for z: int in range(bounds.position.y, bounds.end.y + 1):
+		var dz: float = float(z) * CELL_SIZE - _half_span - local_pos.z
+		for x: int in range(bounds.position.x, bounds.end.x + 1):
+			var dx: float = float(x) * CELL_SIZE - _half_span - local_pos.x
+			var dist_sq: float = dx * dx + dz * dz
+			if dist_sq > r_sq:
+				continue
+
+			var idx: int = z * grid_size + x
+			if magnetized[idx] > 0.0:
+				magnetized[idx] = 0.0
+				_height_velocity[idx] = 0.0
+				demag_count += 1
+				modified = true
+
+			var dist: float = sqrt(dist_sq)
+			var t: float = clampf(1.0 - dist / maxf(radius, 0.001), 0.0, 1.0)
+			var falloff: float = t * t * (3.0 - 2.0 * t)
+			var old_h: float = heights[idx]
+			var new_h: float = clampf(old_h - maxf(dig_speed, 0.0) * falloff * delta, minimum_height, maximum_height)
+			if new_h < old_h - 0.0001:
+				heights[idx] = new_h
+				vol_removed += (old_h - new_h) * cell_area
+				modified = true
+
+	if modified:
+		_mark_active_rect(bounds.position.x - 1, bounds.end.x + 1, bounds.position.y - 1, bounds.end.y + 1)
+		_mark_mesh_dirty_rect(bounds.position.x, bounds.end.x, bounds.position.y, bounds.end.y)
+		is_dirty = true
+		has_active_sand = true
+		_power_dirty = true
+	return {"modified": modified, "demagnetized_count": demag_count, "volume_removed": vol_removed}
 
 
 func apply_brush_demagnetize(world_pos: Vector3, radius: float) -> int:
@@ -502,27 +628,48 @@ func set_height_profile(elevation: Callable) -> void:
 func reset_terrain() -> void:
 	heights.fill(0.0)
 	magnetized.fill(0.0)
-	powered.fill(0)
-	_prev_powered.fill(0)
+	_finish_terrain_preset(false)
+
+
+func set_terrain_preset(elevation: Callable, magnetize_fn: Callable = Callable()) -> void:
+	var has_magnetization: bool = magnetize_fn.is_valid()
+	for z: int in range(grid_size):
+		for x: int in range(grid_size):
+			var world: Vector3 = to_global(Vector3(x * CELL_SIZE - _half_span, 0.0, z * CELL_SIZE - _half_span))
+			var idx: int = z * grid_size + x
+			heights[idx] = clampf(elevation.call(world.x, world.z), minimum_height, maximum_height)
+			magnetized[idx] = 1.0 if has_magnetization and bool(magnetize_fn.call(world.x, world.z)) else 0.0
+	_finish_terrain_preset(power_network_enabled)
+
+
+func _finish_terrain_preset(recompute_power: bool) -> void:
+	clear_sculpt_preview()
+	_clear_sculpt_eruption()
+	end_magnetic_lift()
+	update_vacuum_visual(false, Vector3.ZERO, Vector3.ZERO, 0.0)
+	update_brush_indicator(false, Vector3.ZERO, 0.0, 0)
 	_delta_heights.fill(0.0)
 	_height_velocity.fill(0.0)
-	end_magnetic_lift()
+	_just_raised = false
 	_clear_active_rect()
-	_clear_mesh_dirty_rect()
 	has_active_sand = false
 	active_collapse_intensity = 0.0
-	is_dirty = false
 	_power_dirty = false
-	_collision_dirty = false
 	_collision_cooldown = 0
-	if _magnetize_particles != null:
-		_magnetize_particles.emitting = false
-	if _avalanche_particles != null:
-		_avalanche_particles.emitting = false
-	if is_gate_powered:
-		is_gate_powered = false
-		power_circuit_changed.emit(false)
+	_magnetize_particles.emitting = false
+	_avalanche_particles.emitting = false
+	_demagnetize_particles.emitting = false
+	if recompute_power:
+		_recompute_power_network()
+	else:
+		powered.fill(0)
+		_prev_powered.fill(0)
+		if is_gate_powered:
+			is_gate_powered = false
+			power_circuit_changed.emit(false)
 	_rebuild_mesh_region(0, grid_size - 1, 0, grid_size - 1, true)
+	_clear_mesh_dirty_rect()
+	is_dirty = false
 
 
 func is_within_bounds(world_pos: Vector3) -> bool:
@@ -571,6 +718,15 @@ func get_normal_at_world_pos(world_pos: Vector3) -> Vector3:
 	var span_x: float = float(maxi(xp - xm, 1)) * CELL_SIZE
 	var span_z: float = float(maxi(zp - zm, 1)) * CELL_SIZE
 	return Vector3((h_l - h_r) / span_x, 1.0, (h_d - h_u) / span_z).normalized()
+
+
+func get_smooth_normal_at_world_pos(world_pos: Vector3, sample_radius: float = 0.55) -> Vector3:
+	var x_offset: Vector3 = Vector3.RIGHT * sample_radius
+	var z_offset: Vector3 = Vector3.BACK * sample_radius
+	var normal: Vector3 = get_normal_at_world_pos(world_pos) * 2.0
+	normal += get_normal_at_world_pos(world_pos + x_offset) + get_normal_at_world_pos(world_pos - x_offset)
+	normal += get_normal_at_world_pos(world_pos + z_offset) + get_normal_at_world_pos(world_pos - z_offset)
+	return Vector3.UP if normal.is_zero_approx() else normal.normalized()
 
 
 func get_surface_velocity_at_world_pos(world_pos: Vector3) -> Vector3:
@@ -1103,6 +1259,50 @@ func apply_magnetic_lift_step(lift_delta: float, delta: float = 1.0 / 60.0) -> f
 	has_active_sand = true
 	_power_dirty = true
 	return _lift_peak_height
+
+
+func update_vacuum_visual(active: bool, target_world: Vector3, nozzle_world: Vector3, radius: float) -> void:
+	if not active or _vacuum_beam_instance == null or _vacuum_particles == null:
+		if _vacuum_beam_instance != null:
+			_vacuum_beam_instance.visible = false
+		if _vacuum_particles != null:
+			_vacuum_particles.emitting = false
+		return
+	if not is_inside_tree():
+		return
+
+	_vacuum_beam_mesh.clear_surfaces()
+	_vacuum_beam_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
+	var start_world: Vector3 = target_world + Vector3.UP * 0.12
+	var end_local: Vector3 = to_local(nozzle_world)
+	var base_ring_r: float = clampf(radius * 0.65, 0.75, 2.2)
+	var t_spin: float = Time.get_ticks_msec() * 0.007
+	for s: int in range(8):
+		var start_angle: float = TAU * float(s) / 8.0 + t_spin
+		var previous: Vector3 = to_local(start_world + Vector3(cos(start_angle), 0.0, sin(start_angle)) * base_ring_r)
+		for k: int in range(1, 7):
+			var t: float = float(k) / 6.0
+			var r: float = base_ring_r * pow(1.0 - t, 1.35)
+			var ang: float = start_angle + t * 2.4
+			var center: Vector3 = start_world.lerp(nozzle_world, t) + Vector3.UP * (sin(t * PI) * 0.25)
+			var point: Vector3 = end_local if k == 6 else to_local(center + Vector3(cos(ang), 0.0, sin(ang)) * r)
+			_vacuum_beam_mesh.surface_add_vertex(previous)
+			_vacuum_beam_mesh.surface_add_vertex(point)
+			previous = point
+	_vacuum_beam_mesh.surface_end()
+	_vacuum_beam_instance.visible = true
+
+	var start_p: Vector3 = target_world + Vector3(0.0, 0.16, 0.0)
+	var to_nozzle: Vector3 = nozzle_world - start_p
+	var dist: float = maxf(to_nozzle.length(), 0.6)
+	_vacuum_particles.global_position = start_p
+	_vacuum_particles.direction = (global_transform.basis.inverse() * to_nozzle).normalized()
+	_vacuum_particles.emission_sphere_radius = clampf(radius * 0.55, 0.55, 1.9)
+	var speed: float = clampf(dist * 3.1, 7.0, 26.0)
+	_vacuum_particles.initial_velocity_min = speed * 0.85
+	_vacuum_particles.initial_velocity_max = speed * 1.15
+	_vacuum_particles.lifetime = clampf(dist / speed, 0.16, 0.42)
+	_vacuum_particles.emitting = true
 
 
 func update_lift_visual(active: bool, anchor_world: Vector3, target_y: float) -> void:
@@ -1657,3 +1857,452 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 		_collision_dirty = false
 	else:
 		_collision_dirty = true
+
+
+func begin_sculpt_preview() -> void:
+	clear_sculpt_preview()
+	_preview_active = true
+
+
+func clear_sculpt_preview() -> void:
+	_preview_active = false
+	_clear_preview_buffers_only()
+	_preview_mesh.clear_surfaces()
+	if _preview_mesh_inst != null:
+		_preview_mesh_inst.hide()
+
+
+
+func get_preview_add_at_world_pos(world_pos: Vector3) -> float:
+	if not _preview_active or not is_within_bounds(world_pos):
+		return 0.0
+	var local_pos: Vector3 = to_local(world_pos)
+	var gx: float = clampf((local_pos.x + _half_span) / CELL_SIZE, 0.0, float(grid_size - 1))
+	var gz: float = clampf((local_pos.z + _half_span) / CELL_SIZE, 0.0, float(grid_size - 1))
+	var x0: int = int(floor(gx))
+	var z0: int = int(floor(gz))
+	var x1: int = mini(x0 + 1, grid_size - 1)
+	var z1: int = mini(z0 + 1, grid_size - 1)
+	var tx: float = gx - float(x0)
+	var tz: float = gz - float(z0)
+	var a00: float = _preview_add[z0 * grid_size + x0]
+	var a10: float = _preview_add[z0 * grid_size + x1]
+	var a01: float = _preview_add[z1 * grid_size + x0]
+	var a11: float = _preview_add[z1 * grid_size + x1]
+	return lerpf(lerpf(a00, a10, tx), lerpf(a01, a11, tx), tz)
+
+
+func _clear_preview_buffers_only() -> void:
+	var gs: int = grid_size
+	if _preview_max_x >= _preview_min_x and _preview_max_z >= _preview_min_z:
+		var x0: int = clampi(_preview_min_x, 0, gs - 1)
+		var x1: int = clampi(_preview_max_x, 0, gs - 1)
+		var z0: int = clampi(_preview_min_z, 0, gs - 1)
+		var z1: int = clampi(_preview_max_z, 0, gs - 1)
+		for z: int in range(z0, z1 + 1):
+			var row: int = z * gs
+			for x: int in range(x0, x1 + 1):
+				var idx: int = row + x
+				_preview_profile[idx] = 0.0
+				_preview_add[idx] = 0.0
+	_preview_min_x = gs
+	_preview_max_x = -1
+	_preview_min_z = gs
+	_preview_max_z = -1
+
+
+func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_thickness: float = 0.85, pillar_radius: float = 1.45) -> Dictionary:
+	if points.is_empty():
+		clear_sculpt_preview()
+		return {"ok": false, "peak_add": 0.0, "is_pillar": false, "cell_count": 0}
+	if not _preview_active:
+		begin_sculpt_preview()
+	_clear_preview_buffers_only()
+
+	var total_len: float = 0.0
+	for i: int in range(points.size() - 1):
+		var segment: Vector3 = points[i + 1] - points[i]
+		total_len += Vector2(segment.x, segment.z).length()
+
+	var is_pillar: bool = total_len < 0.75
+	var gs: int = grid_size
+	var peak_add: float = 0.0
+	var touched: int = 0
+	if is_pillar:
+		var loc: Vector3 = to_local(points[0])
+		var r: float = clampf(pillar_radius, 1.0, 2.5)
+		var base_y: float = _vector_base_height(points[0])
+		var target_h: float = clampf(base_y + clampf(wall_height, 0.8, 5.5), minimum_height, maximum_height)
+		var bounds: Rect2i = _get_brush_grid_bounds(loc.x, loc.z, r)
+		_preview_min_x = mini(_preview_min_x, bounds.position.x)
+		_preview_max_x = maxi(_preview_max_x, bounds.end.x)
+		_preview_min_z = mini(_preview_min_z, bounds.position.y)
+		_preview_max_z = maxi(_preview_max_z, bounds.end.y)
+		for z: int in range(bounds.position.y, bounds.end.y + 1):
+			var vz: float = float(z) * CELL_SIZE - _half_span
+			var row: int = z * gs
+			for x: int in range(bounds.position.x, bounds.end.x + 1):
+				var vx: float = float(x) * CELL_SIZE - _half_span
+				var idx: int = row + x
+				var dist: float = Vector2(vx - loc.x, vz - loc.z).length()
+				if dist > r:
+					continue
+				var w: float = clampf((1.0 - dist / r) / 0.50, 0.0, 1.0)
+				var add_h: float = clampf(maxf(target_h - heights[idx], 0.0) * w, 0.0, maxf(maximum_height - heights[idx], 0.0))
+				_preview_profile[idx] = w
+				_preview_add[idx] = add_h
+				_preview_target_h[idx] = heights[idx] + add_h
+				if add_h > 0.02:
+					touched += 1
+					peak_add = maxf(peak_add, add_h)
+	else:
+		var sm_pts: PackedVector3Array = smooth_polyline_xz(points, 1)
+		var pts_xz: PackedVector2Array = PackedVector2Array()
+		var pt_bases: PackedFloat32Array = PackedFloat32Array()
+		for p: Vector3 in sm_pts:
+			pts_xz.append(_vector_local_xz(p))
+			pt_bases.append(_vector_base_height(p))
+		var crest_hw: float = maxf(half_thickness * 0.48, 0.25)
+		var outer_hw: float = maxf(half_thickness * 1.45, crest_hw + 0.35)
+		var clamped_rise: float = clampf(wall_height, 0.8, 5.5)
+		var bounds: Rect2i = _vector_grid_bounds(pts_xz, outer_hw + CELL_SIZE)
+		_preview_min_x = mini(_preview_min_x, bounds.position.x)
+		_preview_max_x = maxi(_preview_max_x, bounds.end.x)
+		_preview_min_z = mini(_preview_min_z, bounds.position.y)
+		_preview_max_z = maxi(_preview_max_z, bounds.end.y)
+		for z: int in range(bounds.position.y, bounds.end.y + 1):
+			var vz: float = float(z) * CELL_SIZE - _half_span
+			var row: int = z * gs
+			for x: int in range(bounds.position.x, bounds.end.x + 1):
+				var vx: float = float(x) * CELL_SIZE - _half_span
+				var idx: int = row + x
+				var db: Vector2 = _nearest_polyline_dist_and_base(Vector2(vx, vz), pts_xz, pt_bases)
+				if db.x >= outer_hw:
+					continue
+				var w: float = clampf((outer_hw - db.x) / maxf(outer_hw - crest_hw, 0.05), 0.0, 1.0)
+				var target_h: float = clampf(db.y + clamped_rise, minimum_height, maximum_height)
+				var add_h: float = clampf(maxf(target_h - heights[idx], 0.0) * w, 0.0, maxf(maximum_height - heights[idx], 0.0))
+				_preview_profile[idx] = w
+				_preview_add[idx] = add_h
+				_preview_target_h[idx] = heights[idx] + add_h
+				if add_h > 0.02:
+					touched += 1
+					peak_add = maxf(peak_add, add_h)
+
+	_rebuild_sculpt_preview_mesh()
+	return {"ok": touched > 0, "peak_add": peak_add, "is_pillar": is_pillar, "cell_count": touched}
+
+
+func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world: float, half_width: float = 1.65) -> Dictionary:
+	var a_xz: Vector2 = _vector_local_xz(point_a)
+	var b_xz: Vector2 = _vector_local_xz(point_b)
+	var ab: Vector2 = b_xz - a_xz
+	var span: float = ab.length()
+	if span < 0.75:
+		return preview_sculpt_wall(PackedVector3Array([point_a]), maxf(target_top_y_world - point_a.y, 1.8), 0.85, 1.45)
+	if not _preview_active:
+		begin_sculpt_preview()
+	_clear_preview_buffers_only()
+
+	var dir: Vector2 = ab / span
+	var perp: Vector2 = Vector2(-dir.y, dir.x)
+	var base_y: float = _vector_base_height(point_a)
+	var local_top_y: float = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
+	var hw: float = clampf(half_width, 0.8, 3.2)
+	var outer_lat: float = hw + 0.55
+	var flat_lat: float = hw * 0.78
+	var crest_start: float = maxf(span - 0.35, span * 0.86)
+	var crest_end: float = span + 0.30
+	var back_drop: float = 0.75
+	var bounds: Rect2i = _vector_grid_bounds(PackedVector2Array([a_xz, b_xz]), outer_lat + back_drop + 0.8)
+	var gs: int = grid_size
+	var peak_add: float = 0.0
+	var touched: int = 0
+	_preview_min_x = mini(_preview_min_x, bounds.position.x)
+	_preview_max_x = maxi(_preview_max_x, bounds.end.x)
+	_preview_min_z = mini(_preview_min_z, bounds.position.y)
+	_preview_max_z = maxi(_preview_max_z, bounds.end.y)
+	for z: int in range(bounds.position.y, bounds.end.y + 1):
+		var vz: float = float(z) * CELL_SIZE - _half_span
+		var row: int = z * gs
+		for x: int in range(bounds.position.x, bounds.end.x + 1):
+			var vx: float = float(x) * CELL_SIZE - _half_span
+			var idx: int = row + x
+			var rel: Vector2 = Vector2(vx, vz) - a_xz
+			var u: float = rel.dot(dir)
+			var v: float = absf(rel.dot(perp))
+			if u <= 0.0 or u >= crest_end + back_drop or v >= outer_lat:
+				continue
+			var long_w: float
+			if u < crest_start:
+				long_w = clampf(u / maxf(crest_start, 0.05), 0.0, 1.0)
+			elif u <= crest_end:
+				long_w = 1.0
+			else:
+				long_w = 1.0 - clampf((u - crest_end) / back_drop, 0.0, 1.0)
+			var lat_w: float = clampf((outer_lat - v) / maxf(outer_lat - flat_lat, 0.05), 0.0, 1.0)
+			var w: float = long_w * lat_w
+			var desired_y: float = lerpf(base_y, local_top_y, w)
+			var add_h: float = clampf(desired_y - heights[idx], 0.0, maxf(maximum_height - heights[idx], 0.0))
+			_preview_profile[idx] = w
+			_preview_add[idx] = add_h
+			_preview_target_h[idx] = heights[idx] + add_h
+			if add_h > 0.02:
+				touched += 1
+				peak_add = maxf(peak_add, add_h)
+
+	_rebuild_sculpt_preview_mesh()
+	return {"ok": touched > 0, "peak_add": peak_add, "rise": local_top_y - base_y, "span": span, "cell_count": touched}
+
+
+func _rebuild_sculpt_preview_mesh() -> void:
+	if _preview_mesh_inst == null or _preview_max_x < _preview_min_x or _preview_max_z < _preview_min_z:
+		if _preview_mesh != null:
+			_preview_mesh.clear_surfaces()
+		if _preview_mesh_inst != null:
+			_preview_mesh_inst.visible = false
+		return
+
+	var gs: int = grid_size
+	var px0: int = maxi(_preview_min_x - 1, 0)
+	var px1: int = mini(_preview_max_x + 1, gs - 1)
+	var pz0: int = maxi(_preview_min_z - 1, 0)
+	var pz1: int = mini(_preview_max_z + 1, gs - 1)
+	var w: int = px1 - px0 + 1
+	var h: int = pz1 - pz0 + 1
+	if w < 2 or h < 2:
+		_preview_mesh.clear_surfaces()
+		_preview_mesh_inst.visible = false
+		return
+
+	var remap: PackedInt32Array = PackedInt32Array()
+	remap.resize(w * h)
+	remap.fill(-1)
+
+	var verts: PackedVector3Array = PackedVector3Array()
+	var norms: PackedVector3Array = PackedVector3Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	var tris: PackedInt32Array = PackedInt32Array()
+	var two_cell: float = CELL_SIZE * 2.0
+
+	for lz: int in range(h - 1):
+		var gz: int = pz0 + lz
+		var row: int = gz * gs
+		for lx: int in range(w - 1):
+			var gx: int = px0 + lx
+			var i00: int = row + gx
+			var i10: int = i00 + 1
+			var i01: int = i00 + gs
+			var i11: int = i01 + 1
+			var max_corner: float = maxf(
+				maxf(_preview_add[i00], _preview_add[i10]),
+				maxf(_preview_add[i01], _preview_add[i11])
+			)
+			if max_corner <= 0.02:
+				continue
+
+			var corners_gx: Array[int] = [gx, gx + 1, gx, gx + 1]
+			var corners_gz: Array[int] = [gz, gz, gz + 1, gz + 1]
+			var corners_local: Array[int] = [
+				lz * w + lx,
+				lz * w + (lx + 1),
+				(lz + 1) * w + lx,
+				(lz + 1) * w + (lx + 1),
+			]
+			var v_idx: Array[int] = [0, 0, 0, 0]
+			for c: int in range(4):
+				var li: int = corners_local[c]
+				var mapped: int = remap[li]
+				if mapped == -1:
+					var cx: int = corners_gx[c]
+					var cz: int = corners_gz[c]
+					var g_idx: int = cz * gs + cx
+					var xm: int = maxi(cx - 1, 0)
+					var xp: int = mini(cx + 1, gs - 1)
+					var zm: int = maxi(cz - 1, 0)
+					var zp: int = mini(cz + 1, gs - 1)
+					var hl: float = heights[cz * gs + xm] + _preview_add[cz * gs + xm]
+					var hr: float = heights[cz * gs + xp] + _preview_add[cz * gs + xp]
+					var hd: float = heights[zm * gs + cx] + _preview_add[zm * gs + cx]
+					var hu: float = heights[zp * gs + cx] + _preview_add[zp * gs + cx]
+					var n: Vector3 = Vector3(hl - hr, two_cell, hd - hu).normalized()
+					var vx: float = float(cx) * CELL_SIZE - _half_span
+					var vz: float = float(cz) * CELL_SIZE - _half_span
+					var vy: float = heights[g_idx] + _preview_add[g_idx] + 0.015
+					mapped = verts.size()
+					remap[li] = mapped
+					verts.append(Vector3(vx, vy, vz))
+					norms.append(n)
+					uvs.append(Vector2(_preview_profile[g_idx], _preview_add[g_idx]))
+				v_idx[c] = mapped
+
+			# Clockwise winding matching SandTerrain (+Y normal)
+			tris.append(v_idx[0])
+			tris.append(v_idx[1])
+			tris.append(v_idx[3])
+			tris.append(v_idx[0])
+			tris.append(v_idx[3])
+			tris.append(v_idx[2])
+
+	_preview_mesh.clear_surfaces()
+	if tris.is_empty():
+		_preview_mesh_inst.visible = false
+		return
+
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = tris
+	_preview_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_preview_mesh_inst.visible = true
+
+
+func clamp_world_pos_to_bounds(world_pos: Vector3, margin: float = 0.25) -> Vector3:
+	var local_pos: Vector3 = to_local(world_pos)
+	var limit: float = maxf(_half_span - maxf(margin, 0.0), 0.0)
+	local_pos.x = clampf(local_pos.x, -limit, limit)
+	local_pos.z = clampf(local_pos.z, -limit, limit)
+	return to_global(local_pos)
+
+
+static func smooth_polyline_xz(points: PackedVector3Array, iterations: int = 1) -> PackedVector3Array:
+	var smoothed: PackedVector3Array = points.duplicate()
+	if points.size() < 3:
+		return smoothed
+	for iteration: int in range(iterations):
+		var next_points: PackedVector3Array = PackedVector3Array()
+		next_points.append(smoothed[0])
+		for i: int in range(smoothed.size() - 1):
+			next_points.append(smoothed[i].lerp(smoothed[i + 1], 0.25))
+			next_points.append(smoothed[i].lerp(smoothed[i + 1], 0.75))
+		next_points.append(smoothed[-1])
+		smoothed = next_points
+	return smoothed
+
+
+func _vector_local_xz(world_pos: Vector3) -> Vector2:
+	var local_pos: Vector3 = to_local(world_pos)
+	return Vector2(local_pos.x, local_pos.z)
+
+
+func _vector_base_height(world_pos: Vector3) -> float:
+	return clampf(get_height_at_world_pos(world_pos) - global_position.y, minimum_height, maximum_height)
+
+
+func _vector_grid_bounds(pts_xz: PackedVector2Array, padding: float) -> Rect2i:
+	var lower: Vector2 = pts_xz[0]
+	var upper: Vector2 = lower
+	for point: Vector2 in pts_xz:
+		lower = lower.min(point)
+		upper = upper.max(point)
+	var min_x: int = clampi(floori((lower.x - padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
+	var max_x: int = clampi(ceili((upper.x + padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
+	var min_z: int = clampi(floori((lower.y - padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
+	var max_z: int = clampi(ceili((upper.y + padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
+	return Rect2i(min_x, min_z, max_x - min_x, max_z - min_z)
+
+
+func _nearest_polyline_dist_and_base(p: Vector2, pts_xz: PackedVector2Array, pt_bases: PackedFloat32Array) -> Vector2:
+	if pts_xz.is_empty():
+		return Vector2(INF, 0.0)
+	if pts_xz.size() == 1:
+		return Vector2(p.distance_to(pts_xz[0]), pt_bases[0])
+
+	var nearest_squared: float = INF
+	var base_y: float = pt_bases[0]
+	for i: int in range(pts_xz.size() - 1):
+		var segment: Vector2 = pts_xz[i + 1] - pts_xz[i]
+		var length_squared: float = segment.length_squared()
+		var offset: Vector2 = p - pts_xz[i]
+		var t: float = clampf(offset.dot(segment) / length_squared, 0.0, 1.0) if length_squared > 0.0 else 0.0
+		var dist_squared: float = (offset - segment * t).length_squared()
+		if dist_squared < nearest_squared:
+			nearest_squared = dist_squared
+			base_y = lerpf(pt_bases[i], pt_bases[i + 1], t)
+	return Vector2(sqrt(nearest_squared), base_y)
+
+
+func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
+	if not _preview_active or _preview_max_x < _preview_min_x:
+		clear_sculpt_preview()
+		return {"ok": false, "cell_count": 0, "peak_add": 0.0}
+
+	# Finish the previous stroke before queuing the new target heights.
+	if _erupt_active:
+		_step_sculpt_eruption(ERUPT_DURATION)
+	_erupt_min_x = _preview_min_x
+	_erupt_max_x = _preview_max_x
+	_erupt_min_z = _preview_min_z
+	_erupt_max_z = _preview_max_z
+	var peak_add: float = 0.0
+	for z: int in range(_erupt_min_z, _erupt_max_z + 1):
+		for x: int in range(_erupt_min_x, _erupt_max_x + 1):
+			var idx: int = z * grid_size + x
+			if _preview_add[idx] <= 0.02:
+				continue
+			var add: float = _preview_target_h[idx] - heights[idx]
+			if add <= 0.02:
+				continue
+			magnetized[idx] = 1.0
+			_erupt_indices.append(idx)
+			_erupt_start_h.append(heights[idx])
+			_erupt_delta_h.append(add)
+			peak_add = maxf(peak_add, add)
+
+	var cell_count: int = _erupt_indices.size()
+	clear_sculpt_preview()
+	if cell_count == 0:
+		return {"ok": false, "cell_count": 0, "peak_add": 0.0}
+
+	_erupt_active = true
+	_power_dirty = true
+	if immediate:
+		_step_sculpt_eruption(ERUPT_DURATION)
+		if power_network_enabled:
+			_recompute_power_network()
+		_power_dirty = false
+		_rebuild_mesh_region(_mesh_dirty_min_x, _mesh_dirty_max_x, _mesh_dirty_min_z, _mesh_dirty_max_z, true)
+		_clear_mesh_dirty_rect()
+		is_dirty = false
+	return {"ok": true, "cell_count": cell_count, "peak_add": peak_add}
+
+
+func _step_sculpt_eruption(delta: float) -> void:
+	if not _erupt_active:
+		return
+
+	_erupt_elapsed = minf(_erupt_elapsed + delta, ERUPT_DURATION)
+	var progress: float = 1.0 - pow(1.0 - _erupt_elapsed / ERUPT_DURATION, 3.0)
+	for i: int in range(_erupt_indices.size()):
+		var idx: int = _erupt_indices[i]
+		if magnetized[idx] < 0.5:
+			# Vacuum can interrupt the rise at individual cells.
+			_erupt_delta_h[i] = 0.0
+			continue
+		var target: float = minf(_erupt_start_h[i] + _erupt_delta_h[i] * progress, maximum_height)
+		var rise: float = maxf(target - heights[idx], 0.0)
+		heights[idx] += rise
+		_height_velocity[idx] = minf(rise / maxf(delta, 0.001), MAX_SURFACE_RISE_SPEED)
+
+	_just_raised = true
+	_mark_mesh_dirty_rect(_erupt_min_x, _erupt_max_x, _erupt_min_z, _erupt_max_z)
+	_mark_active_rect(_erupt_min_x - 1, _erupt_max_x + 1, _erupt_min_z - 1, _erupt_max_z + 1)
+	is_dirty = true
+	has_active_sand = true
+	_collision_cooldown = 0
+	if _erupt_elapsed >= ERUPT_DURATION:
+		_clear_sculpt_eruption()
+
+
+func _clear_sculpt_eruption() -> void:
+	_erupt_active = false
+	_erupt_elapsed = 0.0
+	_erupt_indices.clear()
+	_erupt_start_h.clear()
+	_erupt_delta_h.clear()
+	_erupt_min_x = grid_size
+	_erupt_max_x = -1
+	_erupt_min_z = grid_size
+	_erupt_max_z = -1

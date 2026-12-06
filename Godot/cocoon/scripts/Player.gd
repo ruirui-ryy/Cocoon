@@ -1,6 +1,13 @@
 class_name Player
 extends CharacterBody3D
 
+const MovementConfigScript = preload("res://scripts/movement/MovementConfig.gd")
+const MovementSolverScript = preload("res://scripts/movement/MovementSolver.gd")
+
+const LIFT_PROMPT := "[按住 E 上下拖动] 磁力拔高 / 压塌摊宽（质量守恒）"
+
+enum SculptShape { WALL, RAMP, FINE_BRUSH }
+
 signal brush_radius_changed(new_radius: float)
 signal mouse_capture_changed(is_captured: bool)
 signal target_prompt_changed(prompt_text: String)
@@ -10,26 +17,17 @@ signal jumped(from_position: Vector3, horizontal_speed: float)
 signal sand_raised(at_position: Vector3)
 signal sand_demagnetized(at_position: Vector3)
 signal sand_lifted(anchor: Vector3, peak_height: float)
+signal sculpt_shape_changed(new_shape: int)
 
 @export var move_speed: float = 6.8
 @export var sprint_speed: float = 10.5
-@export var max_slide_speed: float = 21.0
-@export var jump_velocity: float = 7.4
-@export_range(0.0, 0.25, 0.01) var coyote_time: float = 0.10
-@export_range(0.0, 0.25, 0.01) var jump_buffer_time: float = 0.12
-@export var gravity: float = 18.0
 @export var mouse_sensitivity: float = 0.0022
-
-@export var ground_accel: float = 38.0
-@export var ground_friction: float = 26.0
-@export var overspeed_friction: float = 14.0
-@export var slide_friction_coeff: float = 0.22
-@export var air_accel: float = 11.0
-@export var air_drag: float = 0.35
 
 @export var min_brush_radius: float = 1.5
 @export var max_brush_radius: float = 6.0
 @export var brush_radius_step: float = 0.25
+@export var fine_brush_radius: float = 1.6
+@export var legacy_controls: bool = false
 @export var ray_length: float = 28.0
 @export var interact_length: float = 16.0
 
@@ -39,6 +37,8 @@ signal sand_lifted(anchor: Vector3, peak_height: float)
 @export var lift_drag_sensitivity: float = 6.2
 
 var brush_radius: float = 3.0
+var sculpt_shape: int = SculptShape.RAMP
+var movement_config = MovementConfigScript.new()
 var _pitch: float = -0.18
 var _spawn_position: Vector3 = Vector3(0.0, 1.2, 11.0)
 var _spawn_yaw: float = 0.0
@@ -51,11 +51,27 @@ var _is_crouching: bool = false
 var _was_on_floor: bool = false
 var _coyote_remaining: float = 0.0
 var _jump_buffer_remaining: float = 0.0
-var _pre_move_vy: float = 0.0
-var _last_uphill_vy: float = 0.0
+var _just_jumped: bool = false
+var _was_sliding: bool = false
+var _smoothed_normal: Vector3 = Vector3.UP
+var _slide_kick_cooldown: float = 0.0
+var _slope_deg: float = 0.0
+var _surface_kind: String = "air"
+var _accel_signed: float = 0.0
+var _peak_speed: float = 0.0
+var _carve_roll: float = 0.0
+var _controls_paused: bool = false
+var _primary_lockout: bool = false
+var _vector_press_pending: bool = false
+var _vacuum_lockout: bool = false
+var _sculpt_dragging: bool = false
+var _sculpt_points: PackedVector3Array = PackedVector3Array()
+var _sculpt_tip: Vector3
+var _sculpt_ledge_y: float = -INF
+var _preview_dirty: bool = false
 var _demag_sfx_cooldown: float = 0.0
 var _base_head_y: float = 1.6
-var _crouch_head_y: float = 1.12
+var _crouch_head_y: float = 1.08
 var _is_magnetic_lifting: bool = false
 var _lift_anchor_world: Vector3 = Vector3.ZERO
 var _lift_last_y: float = 0.0
@@ -75,13 +91,12 @@ func _ready() -> void:
 	if not sand_terrain_path.is_empty():
 		_sand_terrain = get_node_or_null(sand_terrain_path) as SandTerrain
 
-	floor_max_angle = deg_to_rad(55.0)
+	floor_max_angle = deg_to_rad(movement_config.floor_max_angle_deg)
 	floor_snap_length = 0.25
 	floor_stop_on_slope = false
-	floor_constant_speed = true
+	floor_constant_speed = false
 
-	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_CAPTURED)
-	mouse_capture_changed.emit(true)
+	set_mouse_captured(true)
 	brush_radius_changed.emit(brush_radius)
 
 
@@ -94,16 +109,22 @@ func set_sound_manager(sound_mgr: SoundManager) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _controls_paused:
+		return
+
 	if event.is_action_pressed("ui_cancel"):
 		_toggle_mouse_capture()
 		return
 
-	if event is InputEventMouseButton and event.pressed:
-		var mb: InputEventMouseButton = event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
-			DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_CAPTURED)
-			mouse_capture_changed.emit(true)
-			return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if not event.pressed:
+			_primary_lockout = false
+		elif DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
+			_primary_lockout = true
+			set_mouse_captured(true)
+		elif brush_enabled and not legacy_controls and not _primary_lockout:
+			_vector_press_pending = true
+		return
 
 	if event is InputEventMouseMotion and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
@@ -112,60 +133,128 @@ func _unhandled_input(event: InputEvent) -> void:
 		head.rotation.x = _pitch
 		return
 
-	if brush_enabled and event.is_action_pressed("brush_increase"):
-		_adjust_brush_radius(brush_radius_step)
-	elif brush_enabled and event.is_action_pressed("brush_decrease"):
-		_adjust_brush_radius(-brush_radius_step)
-	elif event.is_action_pressed("reset_terrain"):
+	if event.is_action_pressed("reset_terrain"):
 		reset_requested.emit()
+		return
+	if not brush_enabled or DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
+		return
+	if event.is_action_pressed("brush_increase") or event.is_action_pressed("brush_decrease"):
+		var step: int = 1 if event.is_action_pressed("brush_increase") else -1
+		if legacy_controls:
+			_adjust_brush_radius(step * brush_radius_step)
+		else:
+			set_sculpt_shape(posmod(sculpt_shape + step, SculptShape.size()))
+	elif event is InputEventKey and event.pressed and not event.echo and not legacy_controls:
+		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+		match key:
+			KEY_1: set_sculpt_shape(SculptShape.WALL)
+			KEY_2: set_sculpt_shape(SculptShape.RAMP)
+			KEY_3: set_sculpt_shape(SculptShape.FINE_BRUSH)
 
 
 func _physics_process(delta: float) -> void:
 	if _demag_sfx_cooldown > 0.0:
 		_demag_sfx_cooldown = maxf(_demag_sfx_cooldown - delta, 0.0)
 
-	_handle_sand_safety_and_surface_momentum(delta)
 	_handle_movement(delta)
 	_handle_interaction_and_sculpting(delta)
 	_update_camera_feel(delta)
 
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
+	_peak_speed = maxf(_peak_speed, velocity.length())
 	speed_changed.emit(horiz_speed, _is_sliding)
 
 	if _sound_manager != null:
 		var slide_intensity: float = 0.0
 		if is_on_floor() and (_is_sliding or horiz_speed > 11.0):
 			slide_intensity = clampf((horiz_speed - 3.5) / 14.0, 0.0, 1.0)
-		_sound_manager.set_slide_loop(slide_intensity, horiz_speed / max_slide_speed)
+		_sound_manager.set_slide_loop(slide_intensity, horiz_speed / movement_config.slide_max_speed_safety)
 
 	if global_position.y < -8.0:
 		respawn()
 
 
 func respawn() -> void:
-	global_position = _spawn_position
-	rotation.y = _spawn_yaw
-	velocity = Vector3.ZERO
-	_is_sliding = false
-	_is_crouching = false
-	_was_on_floor = false
-	_coyote_remaining = 0.0
-	_jump_buffer_remaining = 0.0
-	_last_uphill_vy = 0.0
-	_end_magnetic_lift()
+	teleport_to(_spawn_position, _spawn_yaw)
 
 
 func set_checkpoint(checkpoint_position: Vector3) -> void:
 	_spawn_position = checkpoint_position
 
 
+func teleport_to(pos: Vector3, yaw_rad: float) -> void:
+	global_position = pos
+	rotation.y = yaw_rad
+	velocity = Vector3.ZERO
+	_is_sliding = false
+	_was_sliding = false
+	_is_crouching = false
+	_was_on_floor = false
+	_just_jumped = false
+	_coyote_remaining = 0.0
+	_jump_buffer_remaining = 0.0
+	_slide_kick_cooldown = 0.0
+	_smoothed_normal = Vector3.UP
+	_slope_deg = 0.0
+	_surface_kind = "air"
+	_accel_signed = 0.0
+	_carve_roll = 0.0
+	floor_snap_length = 0.25
+	_end_magnetic_lift()
+	cancel_sculpting()
+
+
+func get_movement_telemetry() -> Dictionary:
+	return {
+		"speed_3d": velocity.length(),
+		"horiz_speed": Vector2(velocity.x, velocity.z).length(),
+		"vert_speed": velocity.y,
+		"peak_speed": _peak_speed,
+		"slope_deg": _slope_deg,
+		"surface_kind": _surface_kind,
+		"is_sliding": _is_sliding,
+		"on_floor": _was_on_floor,
+		"accel_signed": _accel_signed,
+		"sculpt_shape": sculpt_shape,
+	}
+
+
+func reset_peak_speed() -> void:
+	_peak_speed = velocity.length()
+
+
+func set_sculpt_shape(shape: int) -> void:
+	if shape < 0 or shape >= SculptShape.size() or shape == sculpt_shape:
+		return
+	sculpt_shape = shape
+	if _sculpt_dragging:
+		if shape == SculptShape.FINE_BRUSH:
+			_cancel_vector_drag()
+		else:
+			_preview_dirty = true
+	sculpt_shape_changed.emit(sculpt_shape)
+
+
+func set_controls_paused(paused: bool) -> void:
+	_controls_paused = paused
+	if paused:
+		_jump_buffer_remaining = 0.0
+		_end_magnetic_lift()
+		cancel_sculpting()
+
+
+func set_mouse_captured(captured: bool) -> void:
+	if captured and Input.is_action_pressed("sculpt_raise"):
+		_primary_lockout = true
+	if not captured:
+		_end_magnetic_lift()
+		cancel_sculpting()
+	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_CAPTURED if captured else DisplayServer.MOUSE_MODE_VISIBLE)
+	mouse_capture_changed.emit(captured)
+
+
 func _toggle_mouse_capture() -> void:
-	if DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
-		DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_VISIBLE)
-		mouse_capture_changed.emit(false)
-	else:
-		DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_CAPTURED)
-		mouse_capture_changed.emit(true)
+	set_mouse_captured(DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED)
 
 
 func _adjust_brush_radius(delta_r: float) -> void:
@@ -176,147 +265,154 @@ func _adjust_brush_radius(delta_r: float) -> void:
 
 
 func _handle_movement(delta: float) -> void:
-	var on_floor_now: bool = _was_on_floor
-	var jump_pressed: bool = Input.is_action_just_pressed("jump")
-	_jump_buffer_remaining = jump_buffer_time if jump_pressed else maxf(_jump_buffer_remaining - delta, 0.0)
-	var input_dir: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var cfg = movement_config
+	floor_max_angle = deg_to_rad(cfg.floor_max_angle_deg)
+	var on_floor_now: bool = _was_on_floor and is_on_floor()
+	var jump_pressed: bool = not _controls_paused and Input.is_action_just_pressed("jump")
+	_jump_buffer_remaining = cfg.jump_buffer_time if jump_pressed else maxf(_jump_buffer_remaining - delta, 0.0)
+	_slide_kick_cooldown = maxf(_slide_kick_cooldown - delta, 0.0)
+	_just_jumped = false
+
+	var input_dir: Vector2 = Vector2.ZERO if _controls_paused else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
-	var crouch_held: bool = Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL)
-	var current_speed: float = sprint_speed if Input.is_key_pressed(KEY_SHIFT) else move_speed
-	_is_crouching = crouch_held
+	var shift_held: bool = not _controls_paused and Input.is_key_pressed(KEY_SHIFT)
+	var slide_held: bool = not _controls_paused and (Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
+	var run_speed_override: float = -1.0
+	if legacy_controls:
+		run_speed_override = sprint_speed if shift_held else move_speed
 
-	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
-	var horiz_speed: float = horiz_vel.length()
-
-	var floor_normal: Vector3 = Vector3.UP
-	var slope_gravity: Vector3 = Vector3.ZERO
-	var slope_angle_deg: float = 0.0
+	var floor_normal: Vector3 = get_floor_normal() if on_floor_now else Vector3.UP
+	var sand_floor: bool = on_floor_now and (_surface_kind == "magnetized" or _surface_kind == "loose")
+	var on_magnetized: bool = sand_floor and _sand_terrain.is_magnetized_at_world_pos(global_position)
 	if on_floor_now:
-		floor_normal = get_floor_normal()
-		slope_angle_deg = rad_to_deg(acos(clampf(floor_normal.y, -1.0, 1.0)))
-		var g_vec: Vector3 = Vector3(0.0, -gravity, 0.0)
-		slope_gravity = g_vec - floor_normal * g_vec.dot(floor_normal)
+		var sampled: Vector3 = _sample_ground_normal(floor_normal, sand_floor)
+		_smoothed_normal = _smoothed_normal.slerp(sampled, 1.0 - exp(-cfg.normal_smooth_rate * delta)).normalized()
 
-	var critical_slide_deg: float = rad_to_deg(atan(slide_friction_coeff))
-	var full_speed: float = velocity.length() if on_floor_now else horiz_speed
-	_is_sliding = on_floor_now and crouch_held and (full_speed > 2.2 or slope_angle_deg > critical_slide_deg)
+	var n: Vector3 = _smoothed_normal
+	var solver_basis: Quaternion = Quaternion.IDENTITY
+	var solver_velocity: Vector3 = velocity
+	if on_floor_now:
+		# Evaluate forces on the smoothed slope and travel along the physical contact plane.
+		solver_basis = Quaternion(floor_normal, n)
+		solver_velocity = solver_basis * MovementSolverScript.project_onto_plane(velocity, floor_normal)
+	var tangent: Vector3 = MovementSolverScript.project_onto_plane(solver_velocity, n)
+	var tangent_speed: float = tangent.length()
+	_slope_deg = MovementSolverScript.slope_angle_deg(n) if on_floor_now else 0.0
+	var mu: float = cfg.slide_friction_magnetized if on_magnetized else cfg.slide_friction_loose
+	_is_sliding = on_floor_now and cfg.enable_gravity_slide and slide_held and (tangent_speed > cfg.slide_min_speed or _slope_deg > rad_to_deg(atan(mu)))
+	_is_crouching = on_floor_now and slide_held
+	_carve_roll = 0.0
 
-	if not on_floor_now:
-		velocity.y -= gravity * delta
-		if move_dir != Vector3.ZERO:
-			var desired: Vector3 = move_dir * current_speed
-			var delta_v: Vector3 = desired - horiz_vel
-			var proj: float = horiz_vel.dot(move_dir)
-			# Allow air steering without stripping existing overspeed momentum
-			if proj < current_speed:
-				var max_add: float = minf(air_accel * delta, current_speed - proj)
-				horiz_vel += move_dir * maxf(max_add, 0.0)
-			var side: Vector3 = delta_v - move_dir * delta_v.dot(move_dir)
-			horiz_vel += side.limit_length(air_accel * 0.55 * delta)
-		else:
-			horiz_vel = horiz_vel.move_toward(Vector3.ZERO, air_drag * delta)
-		velocity.x = horiz_vel.x
-		velocity.z = horiz_vel.z
+	if _is_sliding:
+		var steer: Vector3 = MovementSolverScript.project_onto_plane(move_dir, n)
+		if not _was_sliding and _slide_kick_cooldown <= 0.0:
+			var forward: Vector3 = steer.normalized() if not steer.is_zero_approx() else tangent.normalized()
+			if not forward.is_zero_approx():
+				solver_velocity = tangent + forward * cfg.slide_entry_boost
+				_slide_kick_cooldown = cfg.slide_entry_cooldown
+		var slide: Dictionary = MovementSolverScript.step_gravity_slide(solver_velocity, n, move_dir, on_magnetized, cfg, delta)
+		velocity = slide.velocity
+		_accel_signed = slide.accel_signed
+		var right: Vector3 = velocity.normalized().cross(n)
+		_carve_roll = -deg_to_rad(4.5) * clampf(steer.dot(right), -1.0, 1.0)
+	elif on_floor_now:
+		velocity = MovementSolverScript.step_ground_run(solver_velocity, n, move_dir, slide_held, cfg, delta, run_speed_override)
+		_accel_signed = (velocity.length() - tangent_speed) / maxf(delta, 0.0001)
 	else:
-		if _is_sliding:
-			# True inclined-plane Newtonian mechanics with floor_constant_speed=true:
-			# dv/dt = g*sin(theta) along slope dir - mu*g*cos(theta) kinetic friction
-			var g_sin: float = slope_gravity.length()
-			if g_sin > 0.001:
-				var slope_xz: Vector3 = Vector3(slope_gravity.x, 0.0, slope_gravity.z)
-				if slope_xz.length_squared() > 0.0001:
-					horiz_vel += slope_xz.normalized() * (g_sin * delta)
-
-			var friction_decel: float = slide_friction_coeff * gravity * floor_normal.y
-			horiz_vel = horiz_vel.move_toward(Vector3.ZERO, friction_decel * delta)
-
-			# Energy-conserving lateral carving only (cannot add forward speed)
-			var speed_before_steer: float = horiz_vel.length()
-			if move_dir != Vector3.ZERO and speed_before_steer > 0.5:
-				var fwd: Vector3 = horiz_vel / speed_before_steer
-				var lateral: Vector3 = move_dir - fwd * move_dir.dot(fwd)
-				horiz_vel = (horiz_vel + lateral * (3.2 * delta)).normalized() * speed_before_steer
-
-			if horiz_vel.length() > max_slide_speed:
-				horiz_vel = horiz_vel.normalized() * max_slide_speed
-
-			velocity.x = horiz_vel.x
-			velocity.z = horiz_vel.z
-			if velocity.y < 0.0:
-				velocity.y = 0.0
-		else:
-			var run_speed_cap: float = current_speed * 0.5 if crouch_held else current_speed
-			if slope_angle_deg > 15.0:
-				var g_xz: Vector3 = Vector3(slope_gravity.x, 0.0, slope_gravity.z)
-				if move_dir == Vector3.ZERO or move_dir.dot(g_xz) > 0.0:
-					horiz_vel += g_xz * 0.65 * delta
-				else:
-					horiz_vel += g_xz * 0.45 * delta
-
-			if move_dir != Vector3.ZERO:
-				var target_vel: Vector3 = move_dir * run_speed_cap
-				if horiz_speed <= run_speed_cap:
-					horiz_vel = horiz_vel.move_toward(target_vel, ground_accel * delta)
-				else:
-					var steer: Vector3 = move_dir * ground_accel * delta
-					horiz_vel = (horiz_vel + steer).limit_length(maxf(horiz_speed - overspeed_friction * 0.35 * delta, run_speed_cap))
-			else:
-				var decel: float = overspeed_friction if horiz_speed > run_speed_cap else ground_friction
-				horiz_vel = horiz_vel.move_toward(Vector3.ZERO, decel * delta)
-
-			velocity.x = horiz_vel.x
-			velocity.z = horiz_vel.z
+		velocity = MovementSolverScript.step_air(velocity, move_dir, cfg, delta, run_speed_override)
+		_accel_signed = 0.0
 
 	if on_floor_now:
-		if horiz_speed >= 2.0:
-			var real_vy: float = maxf(get_real_velocity().y, 0.0)
-			_last_uphill_vy = maxf(real_vy, _last_uphill_vy * maxf(1.0 - 12.0 * delta, 0.0))
-		else:
-			_last_uphill_vy = 0.0
+		velocity = solver_basis.inverse() * velocity
 
 	if (jump_pressed or _jump_buffer_remaining > 0.0) and (on_floor_now or _coyote_remaining > 0.0):
-		var ramp_boost: float = minf(_last_uphill_vy * 0.72, 8.2) if _last_uphill_vy > 0.5 else 0.0
-		velocity.y = jump_velocity + ramp_boost
-		_last_uphill_vy = 0.0
+		velocity.y = maxf(velocity.y, 0.0) + cfg.jump_velocity
+		_is_sliding = false
 		_coyote_remaining = 0.0
 		_jump_buffer_remaining = 0.0
-		_is_sliding = false
+		_just_jumped = true
 		jumped.emit(global_position, Vector2(velocity.x, velocity.z).length())
 		if _sound_manager != null:
 			_sound_manager.play_jump()
 
-	if velocity.y > 0.0:
+	var ground_gravity: Vector3 = MovementSolverScript.project_onto_plane(Vector3.DOWN * cfg.gravity, n)
+	floor_snap_length = 0.25
+	if _just_jumped:
 		floor_snap_length = 0.0
-	elif on_floor_now and slope_angle_deg > 5.0 and Vector3(slope_gravity.x, 0.0, slope_gravity.z).dot(Vector3(velocity.x, 0.0, velocity.z)) > 0.0:
-		var tan_slope: float = sqrt(maxf(1.0 - floor_normal.y * floor_normal.y, 0.0)) / maxf(floor_normal.y, 0.25)
-		floor_snap_length = clampf(Vector2(velocity.x, velocity.z).length() * delta * tan_slope * 1.65 + 0.15, 0.30, 0.95)
-	else:
-		floor_snap_length = 0.25
+	elif _is_sliding and ground_gravity.dot(velocity) > 0.0:
+		tangent_speed = velocity.length()
+		var tan_slope: float = tan(deg_to_rad(_slope_deg))
+		floor_snap_length = clampf(tangent_speed * delta * tan_slope * 1.65 + 0.18, 0.25, 1.05)
 
-	_pre_move_vy = velocity.y
+	var lifted_by_sand: bool = _handle_sand_safety_and_surface_momentum(delta)
+	if lifted_by_sand:
+		floor_snap_length = 0.0
+	var pre_move_vy: float = velocity.y
+	var pre_tangent_speed: float = velocity.length()
 	move_and_slide()
+	if on_floor_now and not _just_jumped and not lifted_by_sand and not is_on_floor():
+		apply_floor_snap()
 
-	# Arm coyote time when ground contact ends without an upward launch, or launch off uphill lips.
-	if on_floor_now and not is_on_floor() and _pre_move_vy <= 0.0:
-		if _last_uphill_vy > 2.0:
-			velocity.y = maxf(velocity.y, minf(_last_uphill_vy * 0.88, 11.5))
-			_last_uphill_vy = 0.0
-			_coyote_remaining = 0.0
-		else:
-			_coyote_remaining = coyote_time
+	var landed: bool = is_on_floor() and not on_floor_now
+	if is_on_floor():
+		var new_floor_normal: Vector3 = get_floor_normal()
+		var new_sand_floor: bool = _has_sand_floor()
+		if landed:
+			_smoothed_normal = _sample_ground_normal(new_floor_normal, new_sand_floor)
+			_slope_deg = MovementSolverScript.slope_angle_deg(_smoothed_normal)
+			if pre_move_vy < -3.0 and _sound_manager != null:
+				_sound_manager.play_land(-pre_move_vy)
+		elif not is_on_wall() and not _just_jumped and not lifted_by_sand:
+			# CharacterBody3D can zero Y after a floor collision. Reconstruct the
+			# tangent from the remaining XZ motion before measuring seam losses.
+			if is_zero_approx(velocity.y):
+				velocity.y = -velocity.dot(new_floor_normal) / new_floor_normal.y
+				velocity = velocity.limit_length(pre_tangent_speed)
+			if _is_sliding:
+				velocity = MovementSolverScript.preserve_seam_momentum(pre_tangent_speed, velocity, new_floor_normal, floor_normal)
+		_surface_kind = "ground"
+		if new_sand_floor:
+			_surface_kind = "magnetized" if _sand_terrain.is_magnetized_at_world_pos(global_position) else "loose"
+		_coyote_remaining = cfg.coyote_time
 	else:
-		_coyote_remaining = maxf(_coyote_remaining - delta, 0.0)
+		_surface_kind = "air"
+		_slope_deg = 0.0
+		_is_sliding = false
+		if on_floor_now and not _just_jumped:
+			_coyote_remaining = cfg.coyote_time
+		else:
+			_coyote_remaining = maxf(_coyote_remaining - delta, 0.0)
 
-	if not _was_on_floor and is_on_floor() and _pre_move_vy < -3.0:
-		var impact: float = absf(_pre_move_vy)
-		if _sound_manager != null:
-			_sound_manager.play_land(impact)
+	_was_sliding = _is_sliding
 	_was_on_floor = is_on_floor()
 
 
-func _handle_sand_safety_and_surface_momentum(delta: float) -> void:
+func _has_sand_floor() -> bool:
 	if _sand_terrain == null or not _sand_terrain.is_within_bounds(global_position):
-		return
+		return false
+	for i: int in range(get_slide_collision_count()):
+		var contact: KinematicCollision3D = get_slide_collision(i)
+		for j: int in range(contact.get_collision_count()):
+			if contact.get_normal(j).dot(Vector3.UP) >= cos(floor_max_angle):
+				return contact.get_collider(j) == _sand_terrain
+	# Snap contacts may be absent from the slide collision list.
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		global_position + Vector3.UP * 0.25, global_position + Vector3.DOWN * 0.45, collision_mask, [get_rid()]
+	)
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	return hit.get("collider") == _sand_terrain
+
+
+func _sample_ground_normal(floor_normal: Vector3, sand_floor: bool) -> Vector3:
+	if not sand_floor:
+		return floor_normal
+	var terrain_normal: Vector3 = _sand_terrain.get_smooth_normal_at_world_pos(global_position, 0.55)
+	return floor_normal.slerp(terrain_normal, 0.55).normalized()
+
+
+func _handle_sand_safety_and_surface_momentum(delta: float) -> bool:
+	if _sand_terrain == null or not _sand_terrain.is_within_bounds(global_position):
+		return false
 
 	var terrain_y: float = _sand_terrain.get_height_at_world_pos(global_position)
 	var surf_vel: Vector3 = _sand_terrain.get_surface_velocity_at_world_pos(global_position)
@@ -326,154 +422,253 @@ func _handle_sand_safety_and_surface_momentum(delta: float) -> void:
 		velocity.y = maxf(velocity.y, 0.0)
 
 	# Rising magnetized sand imparts capped Newtonian upward momentum
-	if surf_vel.y > 0.6 and global_position.y <= terrain_y + 0.35:
+	var lifted: bool = surf_vel.y > 0.6 and global_position.y <= terrain_y + 0.35
+	if lifted:
 		velocity.y = maxf(velocity.y, minf(surf_vel.y, 14.5))
 
 	# Collapsing loose sand pushes standing entities downslope
 	if (surf_vel.x != 0.0 or surf_vel.z != 0.0) and global_position.y <= terrain_y + 0.45:
 		velocity.x += surf_vel.x * 3.5 * delta
 		velocity.z += surf_vel.z * 3.5 * delta
+	return lifted
 
 
 func _handle_interaction_and_sculpting(delta: float) -> void:
 	if _sand_terrain == null:
 		return
+	var primary_pressed: bool = _vector_press_pending
+	_vector_press_pending = false
+	var primary: bool = Input.is_action_pressed("sculpt_raise")
+	var secondary: bool = Input.is_action_pressed("sculpt_demagnetize")
+	if not primary:
+		_primary_lockout = false
+	if not secondary:
+		_vacuum_lockout = false
 
-	if DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
+	if _controls_paused or DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
 		_end_magnetic_lift()
 		_clear_highlight()
 		_set_prompt("")
-		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
-		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
 		return
-
-	if _is_magnetic_lifting:
-		if Input.is_action_pressed("interact"):
-			var d_pitch: float = _pitch - _lift_last_pitch
-			_lift_last_pitch = _pitch
-			var drag_dy: float = d_pitch * lift_drag_sensitivity
-			_lift_last_y = clampf(_lift_last_y + drag_dy, _lift_anchor_world.y - 2.5, _lift_anchor_world.y + 7.0)
-
-			if absf(drag_dy) > 0.002:
-				var peak_h: float = _sand_terrain.apply_magnetic_lift_step(drag_dy, delta)
-				if drag_dy > 0.0:
-					sand_lifted.emit(_lift_anchor_world, peak_h)
-				if _sound_manager != null:
-					_sound_manager.set_magnetize_loop(true, clampf(absf(drag_dy) * 12.0, 0.35, 1.0), clampf(peak_h / 6.0, 0.0, 1.0))
-			else:
-				if _sound_manager != null:
-					_sound_manager.set_magnetize_loop(false)
-
-			_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
-			_sand_terrain.update_lift_visual(true, _lift_anchor_world, _lift_last_y)
-			_set_prompt("[按住 E 上下拖动] 磁力拔高 / 压扁摊宽（质量守恒）")
-			return
-		else:
-			_end_magnetic_lift()
-			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
 
 	var origin: Vector3 = camera.global_position
-	var forward: Vector3 = -camera.global_transform.basis.z
-	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, origin + forward * ray_length)
-	query.exclude = [get_rid()]
-	query.collision_mask = 3
-
+	var forward: Vector3 = -camera.global_basis.z
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		origin, origin + forward * ray_length, collision_mask, [get_rid()]
+	)
 	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		_clear_highlight()
-		_set_prompt("")
-		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
-		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
-		return
-
 	var collider: Object = hit.get("collider")
 	var hit_pos: Vector3 = hit.get("position", Vector3.ZERO)
-	var hit_dist: float = origin.distance_to(hit_pos)
+	var on_sand: bool = collider == _sand_terrain
 
-	if collider is RustyBlock and hit_dist <= interact_length:
+	if _sculpt_dragging and (secondary or Input.is_action_just_pressed("sculpt_demagnetize")):
+		_cancel_vector_drag()
+		_primary_lockout = primary
+		_vacuum_lockout = true
+		return
+
+	if _sculpt_dragging:
+		if on_sand or (sculpt_shape == SculptShape.RAMP and _is_sculpt_ledge(collider)):
+			_update_sculpt_tip(hit_pos)
+		_update_vector_preview()
+		if not primary:
+			_commit_vector_drag()
+		return
+
+	if _handle_magnetic_lift(on_sand, hit_pos, delta):
+		_stop_brush_effects()
+		return
+
+	if collider is RustyBlock and origin.distance_to(hit_pos) <= interact_length:
 		var block: RustyBlock = collider as RustyBlock
 		_set_highlighted_block(block)
-		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
-		if _sound_manager != null:
-			_sound_manager.set_magnetize_loop(false)
 		if Input.is_action_just_pressed("interact"):
 			block.pulverize(_sand_terrain)
 			_clear_highlight()
-			_set_prompt("")
 			if _sound_manager != null:
 				_sound_manager.play_pulverize()
+	else:
+		_clear_highlight()
+		_set_prompt(LIFT_PROMPT if on_sand and lift_enabled and _sand_terrain.get_height_at_world_pos(hit_pos) > 0.12 else "")
+
+	if not on_sand or not brush_enabled:
+		_stop_brush_effects()
 		return
 
-	_clear_highlight()
-
-	if collider == _sand_terrain:
-		var mound_h: float = _sand_terrain.get_height_at_world_pos(hit_pos)
-		if lift_enabled and mound_h > 0.12:
-			_set_prompt("[按住 E 上下拖动] 磁力拔高 / 压扁摊宽（质量守恒）")
-			if Input.is_action_just_pressed("interact"):
-				var res: Dictionary = _sand_terrain.begin_magnetic_lift(hit_pos)
-				if res.get("ok", false):
-					_is_magnetic_lifting = true
-					_lift_anchor_world = res.get("anchor", hit_pos)
-					_lift_last_pitch = _pitch
-					_lift_last_y = _lift_anchor_world.y + 0.6
-					_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
-					_sand_terrain.update_lift_visual(true, _lift_anchor_world, _lift_last_y)
-					_set_prompt("[按住 E 上下拖动] 磁力拔高 / 压扁摊宽（质量守恒）")
-					return
-		else:
-			_set_prompt("")
-
-		if not brush_enabled:
-			_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
+	var brush_mode: int = 0
+	var indicator_radius: float = brush_radius if legacy_controls else fine_brush_radius
+	var vacuum_active: bool = not legacy_controls and secondary and not _vacuum_lockout
+	var raising: bool = primary and not _primary_lockout and (legacy_controls or sculpt_shape == SculptShape.FINE_BRUSH)
+	if vacuum_active:
+		var vacuum_radius: float = clampf(brush_radius * 0.85, 2.0, 3.8)
+		var result: Dictionary = _sand_terrain.apply_vacuum_suction(hit_pos, vacuum_radius, delta, 4.8)
+		var nozzle: Vector3 = origin + camera.global_basis * Vector3(0.25, -0.24, -0.45)
+		_sand_terrain.update_vacuum_visual(true, hit_pos, nozzle, vacuum_radius)
+		indicator_radius = vacuum_radius
+		brush_mode = 2
+		_emit_demagnetized(hit_pos, result.demagnetized_count)
+	else:
+		_sand_terrain.update_vacuum_visual(false, Vector3.ZERO, Vector3.ZERO, 0.0)
+		if raising:
+			brush_mode = 1
+			var raise_rate: float = 5.4 if legacy_controls else 4.6
+			_sand_terrain.apply_brush_raise(hit_pos, indicator_radius, delta, raise_rate)
+			sand_raised.emit(hit_pos)
+		elif legacy_controls and secondary:
+			brush_mode = 2
+			_emit_demagnetized(hit_pos, _sand_terrain.apply_brush_demagnetize(hit_pos, brush_radius))
+		elif primary_pressed and sculpt_shape != SculptShape.FINE_BRUSH and not secondary:
+			_begin_vector_drag(hit_pos)
+			if not primary:
+				_commit_vector_drag()
 			return
 
-		var raising: bool = Input.is_action_pressed("sculpt_raise")
-		var demagnetizing: bool = Input.is_action_pressed("sculpt_demagnetize")
-		var mode: int = 0
+	_sand_terrain.update_brush_indicator(true, hit_pos, indicator_radius, brush_mode)
+	if _sound_manager != null:
+		var height_factor: float = clampf(_sand_terrain.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
+		_sound_manager.set_magnetize_loop(brush_mode == 1, 1.0, height_factor)
+		_sound_manager.set_vacuum_loop(vacuum_active)
 
-		if raising:
-			mode = 1
-			_sand_terrain.apply_brush_raise(hit_pos, brush_radius, delta)
-			sand_raised.emit(hit_pos)
-			if _sound_manager != null:
-				var h_norm: float = clampf(_sand_terrain.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
-				_sound_manager.set_magnetize_loop(true, 1.0, h_norm)
-		elif demagnetizing:
-			mode = 2
-			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
-			var count: int = _sand_terrain.apply_brush_demagnetize(hit_pos, brush_radius)
-			if count > 0:
-				sand_demagnetized.emit(hit_pos)
-			if count > 0 and _demag_sfx_cooldown <= 0.0:
-				_demag_sfx_cooldown = 0.14
-				if _sound_manager != null:
-					_sound_manager.play_demagnetize()
-		else:
-			if _sound_manager != null:
-				_sound_manager.set_magnetize_loop(false)
 
-		_sand_terrain.update_brush_indicator(true, hit_pos, brush_radius, mode)
+func _handle_magnetic_lift(on_sand: bool, hit_pos: Vector3, delta: float) -> bool:
+	if not lift_enabled or not Input.is_action_pressed("interact"):
+		if _is_magnetic_lifting:
+			_end_magnetic_lift()
+		return false
+	if not _is_magnetic_lifting:
+		if not on_sand or not Input.is_action_just_pressed("interact") or _sand_terrain.get_height_at_world_pos(hit_pos) <= 0.12:
+			return false
+		var result: Dictionary = _sand_terrain.begin_magnetic_lift(hit_pos)
+		if not result.get("ok", false):
+			return false
+		_is_magnetic_lifting = true
+		_lift_anchor_world = result.get("anchor", hit_pos)
+		_lift_last_pitch = _pitch
+		_lift_last_y = _lift_anchor_world.y + 0.6
+
+	var drag_dy: float = (_pitch - _lift_last_pitch) * lift_drag_sensitivity
+	_lift_last_pitch = _pitch
+	_lift_last_y = clampf(_lift_last_y + drag_dy, _lift_anchor_world.y - 2.5, _lift_anchor_world.y + 7.0)
+	var moving: bool = absf(drag_dy) > 0.002
+	var peak: float = _sand_terrain.get_height_at_world_pos(_lift_anchor_world)
+	if moving:
+		peak = _sand_terrain.apply_magnetic_lift_step(drag_dy, delta)
+		if drag_dy > 0.0:
+			sand_lifted.emit(_lift_anchor_world, peak)
+	if _sound_manager != null:
+		_sound_manager.set_magnetize_loop(moving, clampf(absf(drag_dy) * 12.0, 0.35, 1.0), clampf(peak / 6.0, 0.0, 1.0))
+	_sand_terrain.update_lift_visual(true, _lift_anchor_world, _lift_last_y)
+	_clear_highlight()
+	_set_prompt(LIFT_PROMPT)
+	return true
+
+
+func _begin_vector_drag(hit_pos: Vector3) -> void:
+	_stop_brush_effects()
+	_sculpt_dragging = true
+	_sculpt_tip = _sand_terrain.clamp_world_pos_to_bounds(hit_pos)
+	_sculpt_points = PackedVector3Array([_sculpt_tip])
+	_sculpt_ledge_y = -INF
+	_preview_dirty = true
+	_sand_terrain.begin_sculpt_preview()
+	_update_vector_preview()
+
+
+func _update_sculpt_tip(target: Vector3) -> void:
+	var next: Vector3 = _sand_terrain.clamp_world_pos_to_bounds(target)
+	if _sculpt_tip.distance_squared_to(next) <= 0.0064 and not _preview_dirty:
+		return
+	_sculpt_tip = next
+	_sculpt_ledge_y = -INF
+	if sculpt_shape == SculptShape.RAMP:
+		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+			next + Vector3.UP * 4.0, next + Vector3.DOWN * 0.15,
+			collision_mask, [get_rid(), _sand_terrain.get_rid()]
+		)
+		var ledge: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+		if not ledge.is_empty() and _is_sculpt_ledge(ledge.collider) and ledge.normal.y >= 0.65:
+			_sculpt_ledge_y = ledge.position.y
 	else:
-		_set_prompt("")
-		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
+		var last: Vector3 = _sculpt_points[-1]
+		var step: Vector2 = Vector2(next.x - last.x, next.z - last.z)
+		if step.length_squared() >= 0.16 and _sculpt_points.size() < 64:
+			_sculpt_points.append(next)
+	_preview_dirty = true
+
+
+func _is_sculpt_ledge(collider: Object) -> bool:
+	return collider != _sand_terrain and (collider is StaticBody3D or collider is CSGShape3D)
+
+
+func _update_vector_preview() -> void:
+	if not _preview_dirty:
+		return
+	_preview_dirty = false
+	if sculpt_shape == SculptShape.WALL:
+		var points: PackedVector3Array = _sculpt_points.duplicate()
+		if not points[-1].is_equal_approx(_sculpt_tip):
+			points.append(_sculpt_tip)
+		_sand_terrain.preview_sculpt_wall(points, 3.0)
+	else:
+		var anchor: Vector3 = _sculpt_points[0]
+		var span: float = Vector2(_sculpt_tip.x - anchor.x, _sculpt_tip.z - anchor.z).length()
+		var top: float = _sculpt_ledge_y
+		if not is_finite(top):
+			top = maxf(_sculpt_tip.y + 0.85, anchor.y + clampf(span * 0.55, 1.8, 5.0))
+		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top)
+
+
+func _commit_vector_drag() -> void:
+	var result: Dictionary = _sand_terrain.commit_sculpt_preview(false)
+	_cancel_vector_drag()
+	if result.ok:
+		sand_raised.emit(_sculpt_tip)
 		if _sound_manager != null:
+			_sound_manager.play_deploy()
+
+
+func cancel_sculpting() -> void:
+	_vector_press_pending = false
+	_cancel_vector_drag()
+	_stop_brush_effects()
+	_primary_lockout = Input.is_action_pressed("sculpt_raise")
+	_vacuum_lockout = Input.is_action_pressed("sculpt_demagnetize")
+
+
+func _cancel_vector_drag() -> void:
+	_sculpt_dragging = false
+	_sculpt_points.clear()
+	_preview_dirty = false
+	if _sand_terrain != null:
+		_sand_terrain.clear_sculpt_preview()
+
+
+func _stop_brush_effects() -> void:
+	if _sand_terrain != null:
+		_sand_terrain.update_brush_indicator(false, Vector3.ZERO, brush_radius, 0)
+		_sand_terrain.update_vacuum_visual(false, Vector3.ZERO, Vector3.ZERO, 0.0)
+	if _sound_manager != null:
+		_sound_manager.set_vacuum_loop(false)
+		if not _is_magnetic_lifting:
 			_sound_manager.set_magnetize_loop(false)
 
 
-func _update_camera_feel(delta: float) -> void:
-	var target_eye_y: float = _crouch_head_y if (_is_sliding or _is_crouching) else _base_head_y
-	head.position.y = lerpf(head.position.y, target_eye_y, clampf(12.0 * delta, 0.0, 1.0))
+func _emit_demagnetized(hit_pos: Vector3, count: int) -> void:
+	if count <= 0:
+		return
+	sand_demagnetized.emit(hit_pos)
+	if _sound_manager != null and _demag_sfx_cooldown <= 0.0:
+		_demag_sfx_cooldown = 0.14
+		_sound_manager.play_demagnetize()
 
-	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
-	var fov_t: float = clampf((horiz_speed - 9.0) / 11.0, 0.0, 1.0)
-	var target_fov: float = lerpf(75.0, 88.0, fov_t)
-	camera.fov = lerpf(camera.fov, target_fov, clampf(8.0 * delta, 0.0, 1.0))
-	camera.position = Vector3.ZERO
+
+func _update_camera_feel(delta: float) -> void:
+	var target_eye_y: float = _crouch_head_y if _is_crouching else _base_head_y
+	head.position.y = lerpf(head.position.y, target_eye_y, 1.0 - exp(-12.0 * delta))
+	var target_fov: float = lerpf(75.0, 94.0, clampf((velocity.length() - 10.0) / 22.0, 0.0, 1.0))
+	var camera_weight: float = 1.0 - exp(-8.0 * delta)
+	camera.fov = lerpf(camera.fov, target_fov, camera_weight)
+	camera.rotation.z = lerpf(camera.rotation.z, _carve_roll, camera_weight)
 
 
 func _end_magnetic_lift() -> void:

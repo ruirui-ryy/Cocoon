@@ -119,6 +119,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.5, 0.6, 1.5)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0.6, -8.5)
 
 [node name="Player" parent="." unique_id=1358362832 instance=ExtResource("3_player")]
+legacy_controls = true
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 11)
 sand_terrain_path = NodePath("../SandTerrain")
 

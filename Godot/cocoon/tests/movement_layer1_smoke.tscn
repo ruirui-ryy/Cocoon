@@ -1,0 +1,6 @@
+﻿[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/movement_layer1_smoke.gd" id="1_test"]
+
+[node name="MovementLayer1Smoke" type="Node"]
+script = ExtResource("1_test")

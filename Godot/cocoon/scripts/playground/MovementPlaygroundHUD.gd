@@ -1,0 +1,296 @@
+extends CanvasLayer
+
+signal terrain_reset_requested
+signal zone_requested(zone: int)
+
+const ACCENT := Color(0.45, 0.93, 1.0)
+const TEXT := Color(0.89, 0.95, 0.97)
+const MUTED := Color(0.66, 0.77, 0.82)
+const SURFACES := {
+	"magnetized": "磁化铁砂",
+	"loose": "散沙",
+	"ground": "普通地面",
+	"air": "腾空",
+}
+const SCULPT_LABELS := ["[1] 磁墙", "[2] 磁坡", "[3] 细笔刷"]
+const ZONES := ["斜坡实验区", "波浪丘", "磁化碗池", "自由塑形区"]
+const PARAMETERS := [
+	[&"gravity", "重力 (m/s²)", 5.0, 40.0, 0.5, 1],
+	[&"slide_friction_magnetized", "磁化滑动摩擦", 0.0, 0.25, 0.005, 3],
+	[&"slide_friction_loose", "散沙滑动摩擦", 0.0, 0.40, 0.005, 3],
+	[&"slide_air_drag_quad", "二次风阻", 0.0, 0.025, 0.0005, 4],
+	[&"slide_carve_rate", "转向速率 (rad/s)", 0.0, 6.0, 0.05, 2],
+	[&"slide_entry_boost", "入滑推力 (m/s)", 0.0, 5.0, 0.1, 1],
+	[&"slide_max_speed_safety", "滑行限速 (m/s)", 15.0, 65.0, 1.0, 0],
+	[&"run_speed", "跑步速度 (m/s)", 3.0, 16.0, 0.25, 2],
+]
+
+var _player: Player
+var _root: Control
+var _drawer: PanelContainer
+var _crosshair: Label
+var _speed: Label
+var _speed_bar: ProgressBar
+var _readout: Label
+var _state: Label
+var _tools: Array[Label] = []
+var _slide_toggle: CheckBox
+var _sliders: Dictionary = {}
+var _values: Dictionary = {}
+
+
+func _ready() -> void:
+	_root = Control.new()
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_root)
+
+	_build_telemetry()
+	_build_crosshair()
+	_build_sculpt_bar()
+	_build_drawer()
+	set_drawer_open(false)
+
+
+func bind_player(player: Player) -> void:
+	_player = player
+	_player.sculpt_shape_changed.connect(_set_active_tool)
+	_player.mouse_capture_changed.connect(_on_mouse_capture_changed)
+	_set_active_tool(_player.sculpt_shape)
+	_on_mouse_capture_changed(DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED)
+	_sync_parameters()
+
+
+func _process(_delta: float) -> void:
+	if _player == null:
+		return
+	var data: Dictionary = _player.get_movement_telemetry()
+	_speed.text = "%.1f m/s" % data.speed_3d
+	_speed_bar.max_value = _player.movement_config.slide_max_speed_safety
+	_speed_bar.value = data.speed_3d
+	_state.text = "SLIDE" if data.is_sliding else ("RUN" if data.on_floor else "AIR")
+	_state.add_theme_color_override("font_color", ACCENT if data.is_sliding else MUTED)
+	_readout.text = "水平 %5.1f    垂直 %+5.1f m/s\n峰值 %5.1f m/s    坡度 %4.1f°\n%s    %+5.1f m/s²" % [
+		data.horiz_speed, data.vert_speed, data.peak_speed, data.slope_deg,
+		SURFACES.get(data.surface_kind, SURFACES.ground), data.accel_signed,
+	]
+
+
+func is_drawer_open() -> bool:
+	return _drawer.visible
+
+
+func set_drawer_open(open: bool) -> void:
+	_drawer.visible = open
+
+
+func _build_telemetry() -> void:
+	var panel: PanelContainer = _panel()
+	panel.position = Vector2(18, 18)
+	panel.custom_minimum_size.x = 270
+	var content: VBoxContainer = VBoxContainer.new()
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_theme_constant_override("separation", 7)
+	panel.add_child(content)
+
+	var row: HBoxContainer = HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(row)
+	_speed = _label(row, "0.0 m/s", 32, ACCENT)
+	_speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_state = _label(row, "AIR", 16, MUTED)
+	_state.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+	_speed_bar = ProgressBar.new()
+	_speed_bar.show_percentage = false
+	_speed_bar.custom_minimum_size.y = 6
+	_speed_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_speed_bar.add_theme_stylebox_override("background", _style(Color(0.17, 0.25, 0.29), 0, 3))
+	_speed_bar.add_theme_stylebox_override("fill", _style(ACCENT, 0, 3))
+	content.add_child(_speed_bar)
+
+	_readout = _label(content, "", 16)
+	_readout.add_theme_constant_override("line_spacing", 5)
+	_label(content, "F1–F4 传区  ·  Backspace 清峰值", 13, MUTED)
+
+
+func _build_crosshair() -> void:
+	_crosshair = _label(_root, "+", 20, Color(0.87, 0.97, 1.0, 0.85))
+	_crosshair.add_theme_color_override("font_outline_color", Color(0.03, 0.06, 0.08, 0.8))
+	_crosshair.add_theme_constant_override("outline_size", 3)
+	_crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_crosshair.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_crosshair.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_crosshair.grow_vertical = Control.GROW_DIRECTION_BOTH
+
+
+func _build_sculpt_bar() -> void:
+	var panel: PanelContainer = _panel()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_left = 18.0
+	panel.offset_right = -18.0
+	panel.offset_bottom = -18.0
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+	var content: VBoxContainer = VBoxContainer.new()
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_theme_constant_override("separation", 6)
+	panel.add_child(content)
+	var tools: HBoxContainer = HBoxContainer.new()
+	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tools.alignment = BoxContainer.ALIGNMENT_CENTER
+	tools.add_theme_constant_override("separation", 8)
+	content.add_child(tools)
+	for tool: String in SCULPT_LABELS:
+		var tile: PanelContainer = PanelContainer.new()
+		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tools.add_child(tile)
+		_tools.append(_label(tile, tool, 17))
+
+	var controls: Label = _label(content, "LMB 预览/塑形 · 滚轮/1–3 切换 · RMB 吸砂消磁 · C/Ctrl/Shift 滑行 · Space 跳 · F1–F4 传区 · Tab 调参", 14, MUTED)
+	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func _build_drawer() -> void:
+	_drawer = _panel()
+	_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_drawer.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_drawer.offset_left = -393.0
+	_drawer.offset_right = -18.0
+	_drawer.offset_top = 18.0
+	_drawer.offset_bottom = -124.0
+
+	var layout: VBoxContainer = VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 8)
+	_drawer.add_child(layout)
+	_label(layout, "运动调参   Tab", 23, ACCENT)
+
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(scroll)
+	var content: VBoxContainer = VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation", 8)
+	scroll.add_child(content)
+
+	_slide_toggle = CheckBox.new()
+	_slide_toggle.text = "Layer 1 · 重力滑行 Gravity Slide"
+	_slide_toggle.toggled.connect(_set_gravity_slide)
+	content.add_child(_slide_toggle)
+	_label(content, "Layer 2 · 自然腾跃（计划）\nLayer 3 · 落地动量转换（计划）\nLayer 4 · 磁力曲线（计划）\nLayer 5 · 墙面跑酷（计划）\nLayer 6 · 倾斜转弯（计划）", 13, MUTED)
+
+	content.add_child(HSeparator.new())
+	for parameter: Array in PARAMETERS:
+		_add_parameter_slider(content, parameter)
+
+	layout.add_child(HSeparator.new())
+	var buttons: GridContainer = GridContainer.new()
+	buttons.columns = 2
+	layout.add_child(buttons)
+	_button(buttons, "恢复默认", _reset_defaults)
+	_button(buttons, "R 重置地形", func() -> void: terrain_reset_requested.emit())
+	for zone: int in range(ZONES.size()):
+		_button(buttons, "F%d %s" % [zone + 1, ZONES[zone]], zone_requested.emit.bind(zone))
+
+
+func _add_parameter_slider(parent: VBoxContainer, parameter: Array) -> void:
+	var key: StringName = parameter[0]
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	parent.add_child(row)
+	var caption: Label = _label(row, parameter[1], 14)
+	caption.custom_minimum_size.x = 120
+
+	var slider: HSlider = HSlider.new()
+	slider.min_value = parameter[2]
+	slider.max_value = parameter[3]
+	slider.step = parameter[4]
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value_changed.connect(_set_parameter.bind(key, int(parameter[5])))
+	row.add_child(slider)
+	_sliders[key] = slider
+	var value: Label = _label(row, "", 14, ACCENT)
+	value.custom_minimum_size.x = 54
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_values[key] = value
+
+
+func _set_parameter(value: float, key: StringName, decimals: int) -> void:
+	if _player != null:
+		_player.movement_config.set(key, value)
+	var label: Label = _values[key]
+	label.text = String.num(value, decimals).pad_decimals(decimals)
+
+
+func _set_gravity_slide(enabled: bool) -> void:
+	if _player != null:
+		_player.movement_config.enable_gravity_slide = enabled
+
+
+func _sync_parameters() -> void:
+	_slide_toggle.set_pressed_no_signal(_player.movement_config.enable_gravity_slide)
+	for parameter: Array in PARAMETERS:
+		var key: StringName = parameter[0]
+		var value: float = _player.movement_config.get(key)
+		var slider: HSlider = _sliders[key]
+		var label: Label = _values[key]
+		slider.set_value_no_signal(value)
+		label.text = String.num(value, parameter[5]).pad_decimals(parameter[5])
+
+
+func _reset_defaults() -> void:
+	if _player != null:
+		_player.movement_config.reset_defaults()
+		_sync_parameters()
+
+
+func _set_active_tool(shape: int) -> void:
+	for i: int in range(_tools.size()):
+		var active: bool = i == shape
+		var tool: Label = _tools[i]
+		tool.add_theme_color_override("font_color", Color(0.05, 0.17, 0.21) if active else TEXT)
+		tool.get_parent().add_theme_stylebox_override("panel", _style(ACCENT if active else Color(0.14, 0.23, 0.28), 7, 4))
+
+
+func _on_mouse_capture_changed(captured: bool) -> void:
+	_crosshair.visible = captured and not is_drawer_open()
+
+
+func _panel() -> PanelContainer:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _style(Color(0.042, 0.077, 0.106, 0.94), 13, 8))
+	_root.add_child(panel)
+	return panel
+
+
+func _label(parent: Control, value: String, font_size: int, color: Color = TEXT) -> Label:
+	var label: Label = Label.new()
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.text = value
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	parent.add_child(label)
+	return label
+
+
+func _button(parent: Control, caption: String, action: Callable) -> void:
+	var button: Button = Button.new()
+	button.text = caption
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.pressed.connect(action)
+	parent.add_child(button)
+
+
+func _style(background: Color, padding: int, radius: int) -> StyleBoxFlat:
+	var box: StyleBoxFlat = StyleBoxFlat.new()
+	box.bg_color = background
+	box.set_corner_radius_all(radius)
+	box.content_margin_left = padding
+	box.content_margin_right = padding
+	box.content_margin_top = padding
+	box.content_margin_bottom = padding
+	return box

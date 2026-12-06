@@ -1,0 +1,277 @@
+extends Node
+
+const MovementConfigScript = preload("res://scripts/movement/MovementConfig.gd")
+const MovementSolverScript = preload("res://scripts/movement/MovementSolver.gd")
+const MovementPlaygroundScript = preload("res://scripts/playground/MovementPlayground.gd")
+const MovementPlaygroundHUDScript = preload("res://scripts/playground/MovementPlaygroundHUD.gd")
+const PLAYGROUND: PackedScene = preload("res://scenes/playground/MovementPlayground.tscn")
+
+const PHYSICS_DELTA := 1.0 / 60.0
+var _failures: int = 0
+
+
+func _ready() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	_test_solver()
+	var sand: SandTerrain = SandTerrain.new()
+	sand.grid_size = 32
+	sand.power_network_enabled = false
+	add_child(sand)
+	await _test_sculpting(sand)
+	sand.free()
+
+	var playground: MovementPlaygroundScript = PLAYGROUND.instantiate()
+	add_child(playground)
+	await _test_playground(playground)
+	playground.queue_free()
+	await get_tree().process_frame
+	await _test_halfpipe()
+	if _failures == 0:
+		print("[movement_l1_smoke] all checks passed")
+	else:
+		printerr("[movement_l1_smoke] %d check(s) failed" % _failures)
+	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _test_solver() -> void:
+	var cfg = MovementConfigScript.new()
+	var slope: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(25.0))
+	var downhill: Vector3 = MovementSolverScript.project_onto_plane(Vector3.DOWN, slope).normalized()
+	var down: Vector3 = _slide(downhill * 8.0, slope, Vector3.ZERO, true, cfg, 60)
+	var up: Vector3 = _slide(-downhill * 8.0, slope, Vector3.ZERO, true, cfg, 36)
+	_check(down.length() > 11.0, "25-degree magnetized downhill: expected >11.0 m/s, got %.4f" % down.length())
+	_check(up.length() < 6.0, "25-degree magnetized uphill: expected <6.0 m/s, got %.4f" % up.length())
+	_check(absf(down.dot(slope)) < 0.0001, "slide velocity must be tangent to the slope")
+
+	for degrees: float in [0.0, 8.0]:
+		var normal: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(degrees))
+		var start: Vector3 = MovementSolverScript.project_onto_plane(Vector3.BACK, normal).normalized() * 10.0
+		var magnetized: float = _slide(start, normal, Vector3.ZERO, true, cfg, 60).length()
+		var loose: float = _slide(start, normal, Vector3.ZERO, false, cfg, 60).length()
+		_check(magnetized > loose, "%.0f-degree test: magnetized speed %.4f must exceed loose speed %.4f" % [degrees, magnetized, loose])
+
+	# Remove all speed losses to isolate the effect of steering.
+	cfg.slide_friction_magnetized = 0.0
+	cfg.slide_air_drag_quad = 0.0
+	cfg.slide_carve_scrub = 0.0
+	var start: Vector3 = Vector3.FORWARD * 10.0
+	var carved: Vector3 = _slide(start, Vector3.UP, Vector3.RIGHT, true, cfg, 24)
+	var heading_change: float = rad_to_deg(start.angle_to(carved))
+	_check(heading_change > 10.0, "carving: expected >10 degrees of heading change, got %.4f" % heading_change)
+	_check(carved.length() <= start.length() + 0.001, "carving added speed: %.4f -> %.4f" % [start.length(), carved.length()])
+
+	cfg.reset_defaults()
+	var carryover: Vector3 = MovementSolverScript.step_ground_run(start * 2.0, Vector3.UP, Vector3.FORWARD, false, cfg, PHYSICS_DELTA)
+	_check(carryover.length() < 20.0 and carryover.length() > cfg.run_speed, "run solver should bleed slide overspeed gradually")
+
+	var in_air: Vector3 = MovementSolverScript.step_air(start * 2.0, Vector3.RIGHT, cfg, PHYSICS_DELTA)
+	_check(is_equal_approx(Vector2(in_air.x, in_air.z).length(), 20.0) and in_air.x > 0.0 and in_air.y < 0.0, "air steering should redirect overspeed while falling")
+	var reversing: Vector3 = MovementSolverScript.step_air(Vector3.FORWARD, Vector3.BACK, cfg, 0.1)
+	_check(reversing.z > 0.0, "air countersteering should reverse momentum at low speed")
+
+	var facet: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(5.0))
+	var clipped: Vector3 = MovementSolverScript.project_onto_plane(start, facet)
+	var restored: Vector3 = MovementSolverScript.preserve_seam_momentum(start.length(), clipped, facet, Vector3.UP)
+	_check(is_equal_approx(restored.length(), start.length()) and absf(restored.dot(facet)) < 0.0001, "seam restoration should recover minor clipping without leaving the tangent plane")
+
+
+func _slide(start: Vector3, normal: Vector3, steer: Vector3, magnetized: bool, cfg, frames: int) -> Vector3:
+	var velocity: Vector3 = start
+	for i: int in range(frames):
+		var result: Dictionary = MovementSolverScript.step_gravity_slide(velocity, normal, steer, magnetized, cfg, PHYSICS_DELTA)
+		velocity = result.velocity
+	return velocity
+
+
+func _test_sculpting(sand: SandTerrain) -> void:
+	var wall_point := Vector3(-4.0, 0.0, 0.0)
+	sand.begin_sculpt_preview()
+	var wall: Dictionary = sand.preview_sculpt_wall(PackedVector3Array([wall_point, wall_point + Vector3.BACK * 4.0]), 2.8)
+	_check(wall.ok and sand.get_preview_add_at_world_pos(wall_point) > 1.0, "wall preview should show a raised profile")
+	_check(is_zero_approx(sand.get_height_at_world_pos(wall_point)), "preview must leave terrain unchanged")
+	_check(sand.commit_sculpt_preview(true).ok and sand.get_height_at_world_pos(wall_point) > 1.0 and sand.is_magnetized_at_world_pos(wall_point), "wall commit should raise and magnetize cells")
+
+	var ramp_start := Vector3(2.0, 0.0, -4.0)
+	var ramp_end := Vector3(2.0, 0.0, 3.0)
+	var ramp: Dictionary = sand.preview_sculpt_ramp(ramp_start, ramp_end, 3.5)
+	_check(ramp.ok and sand.commit_sculpt_preview(true).ok, "ramp preview and commit should succeed")
+	var start_height: float = sand.get_height_at_world_pos(ramp_start + Vector3.BACK)
+	var mid_height: float = sand.get_height_at_world_pos(ramp_start.lerp(ramp_end, 0.55))
+	var crest_height: float = sand.get_height_at_world_pos(ramp_end)
+	_check(start_height < mid_height and mid_height < crest_height and sand.is_magnetized_at_world_pos(ramp_end), "ramp should rise to a magnetized crest")
+
+	var normal: Vector3 = sand.get_smooth_normal_at_world_pos(ramp_start.lerp(ramp_end, 0.5))
+	_check(normal.is_normalized() and normal.y > 0.0 and normal.z < -0.1, "expected a normalized upward slope normal, got %s" % normal)
+
+	var brush := Vector3(5.0, 0.0, -4.0)
+	sand.apply_brush_raise(brush, 1.6, 0.2, 4.6)
+	var raised: float = sand.get_height_at_world_pos(brush)
+	_check(raised > 0.4 and sand.is_magnetized_at_world_pos(brush), "fine brush should raise and magnetize cells")
+	sand.update_vacuum_visual(true, brush, brush + Vector3.UP * 2.0, 2.5)
+	var dig: Dictionary = sand.apply_vacuum_suction(brush, 2.5, 0.2)
+	sand.update_vacuum_visual(false, Vector3.ZERO, Vector3.ZERO, 0.0)
+	_check(dig.modified and dig.demagnetized_count > 0 and dig.volume_removed > 0.0, "vacuum should report soil removal and demagnetization")
+	_check(sand.get_height_at_world_pos(brush) < raised and not sand.is_magnetized_at_world_pos(brush), "vacuum should lower and demagnetize the brush cells")
+
+	sand.set_terrain_preset(func(_x: float, _z: float) -> float: return 0.0)
+	var eruption_point := Vector3(5.25, 0.0, -4.25)
+	sand.preview_sculpt_wall(PackedVector3Array([eruption_point]), 3.0)
+	_check(sand.commit_sculpt_preview(false).ok, "animated wall commit should enqueue an eruption")
+	await _physics_frames(4)
+	var animating: float = sand.get_height_at_world_pos(eruption_point)
+	_check(animating > 0.0 and animating < 3.0, "animated wall should pass through intermediate heights")
+	sand.preview_sculpt_wall(PackedVector3Array([eruption_point]), 2.0)
+	var target: float = animating + sand.get_preview_add_at_world_pos(eruption_point)
+	_check(sand.commit_sculpt_preview(false).ok, "overlapping stroke should commit during an eruption")
+	await _physics_frames(20)
+	_check(is_equal_approx(sand.get_height_at_world_pos(eruption_point), target), "overlapping eruption should reach its preview target")
+
+	sand.preview_sculpt_wall(PackedVector3Array([brush]), 2.0)
+	sand.commit_sculpt_preview(false)
+	sand.set_terrain_preset(func(_x: float, _z: float) -> float: return 0.0)
+	_check(is_zero_approx(sand.get_preview_add_at_world_pos(brush)) and is_zero_approx(sand.get_height_at_world_pos(brush)), "preset should discard a queued eruption and clear preview")
+
+
+func _test_playground(playground: MovementPlaygroundScript) -> void:
+	var sand: SandTerrain = playground.get_node_or_null("SandTerrain")
+	var player: Player = playground.get_node_or_null("Player")
+	_check(sand != null and player != null and playground.has_node("MovementPlaygroundHUD"), "playground should instantiate terrain, player and HUD")
+	if sand == null or player == null:
+		return
+
+	for property: String in MovementConfigScript.DEFAULTS:
+		var default: Variant = MovementConfigScript.DEFAULTS[property]
+		player.movement_config.set(property, not default if default is bool else default + 1.0)
+	player.movement_config.reset_defaults()
+	for property: String in MovementConfigScript.DEFAULTS:
+		_check(player.movement_config.get(property) == MovementConfigScript.DEFAULTS[property], "reset_defaults failed to restore %s" % property)
+
+	var loose_lane := Vector3(-2.0, 0.0, 14.0)
+	var magnetic_lane := Vector3(-9.0, 0.0, loose_lane.z)
+	var pit := Vector3(17.5, 0.0, -14.0)
+	_check(sand.grid_size == 128 and not player.lift_enabled, "playground scene should use the 128 grid and disable E lift")
+	_check(sand.is_magnetized_at_world_pos(magnetic_lane) and not sand.is_magnetized_at_world_pos(loose_lane), "slope lab should provide two different surfaces")
+	_check(is_equal_approx(sand.get_height_at_world_pos(magnetic_lane), sand.get_height_at_world_pos(loose_lane)), "both slope lanes should have the same profile")
+	sand.apply_brush_raise(pit, 1.6, 0.5)
+	playground.reset_playground_terrain()
+	_check(is_zero_approx(sand.get_height_at_world_pos(pit)) and not sand.is_magnetized_at_world_pos(pit), "reset should restore the flat loose sculpt pit")
+
+	for zone: int in range(4):
+		playground.teleport_to_zone(zone)
+		_check(player.global_position.distance_to(MovementPlaygroundScript.ZONE_SPAWNS[zone]) <= 10.0, "zone %d should move the player to its spawn" % (zone + 1))
+		_check(player.velocity.is_zero_approx(), "teleport should clear momentum")
+
+	playground.teleport_to_zone(0)
+	await _physics_frames(35)
+	var telemetry: Dictionary = player.get_movement_telemetry()
+	_check(telemetry.on_floor and telemetry.surface_kind == "ground", "drop-in spawn should settle on the static deck")
+	player.teleport_to(Vector3(-9.0, sand.get_height_at_world_pos(magnetic_lane) + 0.7, magnetic_lane.z), 0.0)
+	await _physics_frames(35)
+	telemetry = player.get_movement_telemetry()
+	_check(telemetry.on_floor and telemetry.surface_kind == "magnetized", "left lane should register a magnetized floor contact")
+
+	var loose_speed: float = await _test_drop_in(player, -2.0, "loose")
+	var magnetized_speed: float = await _test_drop_in(player, -9.0, "magnetized")
+	_check(magnetized_speed > loose_speed, "player should carry more speed down the magnetic lane (%.2f vs %.2f m/s)" % [magnetized_speed, loose_speed])
+
+	_key_event(KEY_SPACE, true)
+	await _physics_frames(3)
+	_key_event(KEY_SPACE, false)
+	telemetry = player.get_movement_telemetry()
+	_check(not telemetry.on_floor and not telemetry.is_sliding and telemetry.vert_speed > 1.0, "jump should leave the downhill slide without sticking to the floor")
+
+	var hud: MovementPlaygroundHUDScript = playground.get_node("MovementPlaygroundHUD")
+	_key_event(KEY_TAB, true)
+	_key_event(KEY_TAB, false)
+	_check(hud.is_drawer_open(), "Tab should open the tuning drawer")
+	_key_event(KEY_F2, true)
+	_key_event(KEY_F2, false)
+	_check(is_equal_approx(player.global_position.x, MovementPlaygroundScript.ZONE_SPAWNS[1].x), "F2 should teleport with the tuning drawer open")
+	_key_event(KEY_TAB, true)
+	_key_event(KEY_TAB, false)
+	_check(not hud.is_drawer_open(), "Tab should close the tuning drawer")
+	await _physics_frames(65)
+
+
+func _test_drop_in(player: Player, x: float, surface: String) -> float:
+	player.teleport_to(Vector3(x, 10.3, 26.0), 0.0)
+	await _physics_frames(35)
+	Input.action_press("move_forward")
+	await _physics_frames(18)
+	_key_event(KEY_C, true)
+	var slide_frames: int = 0
+	for i: int in range(58):
+		await get_tree().physics_frame
+		var data: Dictionary = player.get_movement_telemetry()
+		if data.is_sliding and data.surface_kind == surface:
+			slide_frames += 1
+	_key_event(KEY_C, false)
+	Input.action_release("move_forward")
+	var speed: float = player.get_movement_telemetry().speed_3d
+	_check(slide_frames >= 40 and speed > 10.0, "deck drop-in should sustain a %s slide (got %d frames, %.2f m/s)" % [surface, slide_frames, speed])
+	return speed
+
+
+func _test_halfpipe() -> void:
+	var scene: PackedScene = load("res://scenes/tutorial/07_HalfPipe.tscn")
+	var room: Node3D = scene.instantiate()
+	add_child(room)
+	# Check the landing without letting the tutorial change the test scene.
+	room.set_physics_process(false)
+	var player: Player = room.get_node("Player")
+	_check(player.legacy_controls and player.lift_enabled, "HalfPipe should preserve its tutorial controls")
+	await _physics_frames(24)
+	Input.action_press("move_forward")
+	await _physics_frames(18)
+	_key_event(KEY_C, true)
+	var jumped: bool = false
+	var landed: bool = false
+	var closest_z: float = player.global_position.z
+	var height_at_edge: float = -INF
+	for i: int in range(220):
+		await get_tree().physics_frame
+		var pos: Vector3 = player.global_position
+		closest_z = minf(closest_z, pos.z)
+		if not jumped and pos.z <= -7.6:
+			_key_event(KEY_SPACE, true)
+			jumped = true
+		elif jumped:
+			_key_event(KEY_SPACE, false)
+		if pos.z <= -15.95:
+			height_at_edge = maxf(height_at_edge, pos.y)
+		if pos.z < -16.2 and pos.y >= 3.2 and player.is_on_floor():
+			landed = true
+			break
+	_key_event(KEY_C, false)
+	_key_event(KEY_SPACE, false)
+	Input.action_release("move_forward")
+	_check(landed, "HalfPipe tutorial jump should reach the goal deck (closest z %.2f, edge height %.2f)" % [closest_z, height_at_edge])
+	player.set_controls_paused(true)
+	player.velocity = Vector3.ZERO
+	# Let the jump, landing and slide audio finish before tearing down the scene.
+	await _physics_frames(65)
+	room.queue_free()
+	await get_tree().process_frame
+
+
+func _key_event(key: Key, pressed: bool) -> void:
+	var event: InputEventKey = InputEventKey.new()
+	event.keycode = key
+	event.physical_keycode = key
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _physics_frames(count: int) -> void:
+	for i: int in range(count):
+		await get_tree().physics_frame
+
+
+func _check(condition: bool, detail: String) -> void:
+	if not condition:
+		_failures += 1
+		printerr("[movement_l1_smoke] " + detail)

@@ -1,0 +1,65 @@
+﻿extends RefCounted
+
+const DEFAULTS := {
+	"enable_gravity_slide": true,
+	"enable_natural_launch": false,
+	"enable_landing_conversion": false,
+	"enable_magnetic_curve": false,
+	"enable_wall_parkour": false,
+	"enable_banked_turn": false,
+	"gravity": 20.0,
+	"run_speed": 9.5,
+	"ground_accel": 42.0,
+	"ground_friction": 28.0,
+	"overspeed_run_friction": 6.0,
+	"slide_friction_loose": 0.14,
+	"slide_friction_magnetized": 0.045,
+	"slide_air_drag_quad": 0.0045,
+	"slide_max_speed_safety": 42.0,
+	"slide_min_speed": 1.6,
+	"slide_carve_rate": 2.35,
+	"slide_carve_scrub": 0.06,
+	"slide_entry_boost": 1.4,
+	"slide_entry_cooldown": 0.55,
+	"normal_smooth_rate": 18.0,
+	"jump_velocity": 7.6,
+	"coyote_time": 0.12,
+	"jump_buffer_time": 0.12,
+	"air_accel": 12.0,
+	"air_drag": 0.12,
+	"floor_max_angle_deg": 52.0,
+}
+
+var enable_gravity_slide: bool = DEFAULTS.enable_gravity_slide
+var enable_natural_launch: bool = DEFAULTS.enable_natural_launch
+var enable_landing_conversion: bool = DEFAULTS.enable_landing_conversion
+var enable_magnetic_curve: bool = DEFAULTS.enable_magnetic_curve
+var enable_wall_parkour: bool = DEFAULTS.enable_wall_parkour
+var enable_banked_turn: bool = DEFAULTS.enable_banked_turn
+
+var gravity: float = DEFAULTS.gravity
+var run_speed: float = DEFAULTS.run_speed
+var ground_accel: float = DEFAULTS.ground_accel
+var ground_friction: float = DEFAULTS.ground_friction
+var overspeed_run_friction: float = DEFAULTS.overspeed_run_friction
+var slide_friction_loose: float = DEFAULTS.slide_friction_loose
+var slide_friction_magnetized: float = DEFAULTS.slide_friction_magnetized
+var slide_air_drag_quad: float = DEFAULTS.slide_air_drag_quad
+var slide_max_speed_safety: float = DEFAULTS.slide_max_speed_safety
+var slide_min_speed: float = DEFAULTS.slide_min_speed
+var slide_carve_rate: float = DEFAULTS.slide_carve_rate
+var slide_carve_scrub: float = DEFAULTS.slide_carve_scrub
+var slide_entry_boost: float = DEFAULTS.slide_entry_boost
+var slide_entry_cooldown: float = DEFAULTS.slide_entry_cooldown
+var normal_smooth_rate: float = DEFAULTS.normal_smooth_rate
+var jump_velocity: float = DEFAULTS.jump_velocity
+var coyote_time: float = DEFAULTS.coyote_time
+var jump_buffer_time: float = DEFAULTS.jump_buffer_time
+var air_accel: float = DEFAULTS.air_accel
+var air_drag: float = DEFAULTS.air_drag
+var floor_max_angle_deg: float = DEFAULTS.floor_max_angle_deg
+
+
+func reset_defaults() -> void:
+	for property: String in DEFAULTS:
+		set(property, DEFAULTS[property])

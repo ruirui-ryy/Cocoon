@@ -1,0 +1,98 @@
+extends RefCounted
+
+
+static func project_onto_plane(v: Vector3, n: Vector3) -> Vector3:
+	var normal_length_squared: float = n.length_squared()
+	if normal_length_squared <= 0.000001:
+		return v
+	return v - n * (v.dot(n) / normal_length_squared)
+
+
+static func slope_angle_deg(n: Vector3) -> float:
+	return rad_to_deg(Vector3.UP.angle_to(n)) if not n.is_zero_approx() else 0.0
+
+
+static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_dir: Vector3, on_magnetized: bool, cfg, delta: float) -> Dictionary:
+	var n: Vector3 = Vector3.UP if surface_normal.is_zero_approx() else surface_normal.normalized()
+	var tangent: Vector3 = project_onto_plane(velocity, n)
+	var initial_speed: float = tangent.length()
+	var gravity: Vector3 = Vector3.DOWN * cfg.gravity
+	var normal_load: float = maxf(-gravity.dot(n), 0.0)
+	tangent += project_onto_plane(gravity, n) * delta
+
+	var mu: float = cfg.slide_friction_magnetized if on_magnetized else cfg.slide_friction_loose
+	var decel: float = mu * normal_load + cfg.slide_air_drag_quad * tangent.length_squared()
+	tangent = tangent.move_toward(Vector3.ZERO, decel * delta)
+
+	var speed: float = tangent.length()
+	if move_dir.length_squared() > 0.0001 and speed > 0.35:
+		var steer: Vector3 = project_onto_plane(move_dir, n)
+		var forward: Vector3 = tangent / speed
+		var lateral: Vector3 = project_onto_plane(steer, forward)
+		var lateral_length: float = lateral.length()
+		if lateral_length > 0.001:
+			var strength: float = minf(lateral_length, 1.0)
+			var angle: float = minf(cfg.slide_carve_rate * strength * delta, PI * 0.5)
+			var direction: Vector3 = (forward * cos(angle) + lateral.normalized() * sin(angle)).normalized()
+			tangent = direction * (speed * maxf(1.0 - cfg.slide_carve_scrub * strength * delta, 0.0))
+
+	tangent = tangent.limit_length(cfg.slide_max_speed_safety)
+	return {
+		"velocity": tangent,
+		"tangent_speed": tangent.length(),
+		"slope_angle_deg": slope_angle_deg(n),
+		"accel_signed": (tangent.length() - initial_speed) / maxf(delta, 0.0001),
+		"friction_decel": decel,
+	}
+
+
+static func step_ground_run(velocity: Vector3, surface_normal: Vector3, move_dir: Vector3, crouch_held: bool, cfg, delta: float, run_speed_override: float = -1.0) -> Vector3:
+	var tangent: Vector3 = project_onto_plane(velocity, surface_normal)
+	var run_speed: float = cfg.run_speed if run_speed_override < 0.0 else run_speed_override
+	var target_speed: float = run_speed * (0.5 if crouch_held else 1.0)
+	var direction: Vector3 = project_onto_plane(move_dir, surface_normal).normalized()
+	var speed: float = tangent.length()
+	if speed > target_speed:
+		var reduced_speed: float = move_toward(speed, target_speed, cfg.overspeed_run_friction * delta)
+		var heading: Vector3 = tangent / speed
+		if direction != Vector3.ZERO:
+			# Steer at the new speed so input cannot refill the overspeed being shed.
+			heading = heading.move_toward(direction, cfg.ground_accel * delta / speed).normalized()
+		return heading * reduced_speed
+
+	var rate: float = cfg.ground_friction if direction == Vector3.ZERO else cfg.ground_accel
+	return tangent.move_toward(direction * target_speed, rate * delta)
+
+
+static func step_air(velocity: Vector3, move_dir: Vector3, cfg, delta: float, run_speed_override: float = -1.0) -> Vector3:
+	var horizontal: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
+	var direction: Vector3 = Vector3(move_dir.x, 0.0, move_dir.z).normalized()
+	if direction == Vector3.ZERO:
+		horizontal = horizontal.move_toward(Vector3.ZERO, cfg.air_drag * delta)
+	else:
+		var run_speed: float = cfg.run_speed if run_speed_override < 0.0 else run_speed_override
+		var speed: float = horizontal.length()
+		if speed > run_speed and horizontal.dot(direction) >= 0.0:
+			var forward: Vector3 = horizontal / speed
+			var angle: float = forward.angle_to(direction)
+			if angle > 0.001:
+				var weight: float = minf(cfg.air_accel * delta / (speed * angle), 1.0)
+				horizontal = forward.slerp(direction, weight) * speed
+		else:
+			# Countersteering can brake and reverse direction in midair.
+			horizontal = horizontal.move_toward(direction * run_speed, cfg.air_accel * delta)
+
+	return Vector3(horizontal.x, velocity.y - cfg.gravity * delta, horizontal.z)
+
+
+static func preserve_seam_momentum(pre_tangent_speed: float, post_velocity: Vector3, new_normal: Vector3, prev_normal: Vector3) -> Vector3:
+	var n: Vector3 = new_normal.normalized()
+	if prev_normal.normalized().dot(n) <= 0.95:
+		return post_velocity
+
+	var tangent: Vector3 = project_onto_plane(post_velocity, n)
+	var speed: float = tangent.length()
+	# A continuous facet change clips at most 5% in a single projection.
+	if speed > 0.001 and speed >= pre_tangent_speed * 0.95:
+		return tangent * (pre_tangent_speed / speed)
+	return tangent
