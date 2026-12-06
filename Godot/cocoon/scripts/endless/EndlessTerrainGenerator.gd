@@ -101,13 +101,14 @@ func project_world_xz(world_x: float, world_z: float) -> Vector2:
 		else:
 			hi = mid
 	var center_idx: int = clampi(lo, 0, n - 2)
-	var search_lo: int = maxi(center_idx - 12, 0)
-	var search_hi: int = mini(center_idx + 12, n - 2)
+	var search_lo: int = maxi(center_idx - 7, 0)
+	var search_hi: int = mini(center_idx + 7, n - 2)
 
 	var p := Vector2(world_x, world_z)
 	var best_dist_sq: float = INF
-	var best_s: float = _spine_s[center_idx]
-	var best_d: float = 0.0
+	var best_i: int = center_idx
+	var best_t: float = 0.0
+	var best_diff := Vector2.ZERO
 
 	for i: int in range(search_lo, search_hi + 1):
 		var a: Vector2 = _spine_pos[i]
@@ -115,16 +116,17 @@ func project_world_xz(world_x: float, world_z: float) -> Vector2:
 		var ab: Vector2 = b - a
 		var len_sq: float = ab.length_squared()
 		var t: float = clampf((p - a).dot(ab) / len_sq, 0.0, 1.0) if len_sq > 1e-6 else 0.0
-		var closest: Vector2 = a + ab * t
-		var diff: Vector2 = p - closest
+		var diff: Vector2 = p - (a + ab * t)
 		var dist_sq: float = diff.length_squared()
 		if dist_sq < best_dist_sq:
 			best_dist_sq = dist_sq
-			best_s = _spine_s[i] + t * SPINE_STEP
-			var seg_right: Vector2 = _spine_right[i].lerp(_spine_right[i + 1], t).normalized()
-			best_d = diff.dot(seg_right)
+			best_i = i
+			best_t = t
+			best_diff = diff
 
-	return Vector2(best_s, best_d)
+	var best_s: float = _spine_s[best_i] + best_t * SPINE_STEP
+	var seg_right: Vector2 = _spine_right[best_i].lerp(_spine_right[best_i + 1], best_t).normalized()
+	return Vector2(best_s, best_diff.dot(seg_right))
 
 
 func get_segment(seg_idx: int) -> Dictionary:

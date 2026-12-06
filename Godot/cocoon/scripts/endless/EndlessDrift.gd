@@ -5,7 +5,7 @@ const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectib
 const EndlessHUDScript = preload("res://scripts/endless/EndlessHUD.gd")
 const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
 
-const SHIFT_THRESHOLD_CELLS: int = 20
+const SHIFT_THRESHOLD_CELLS: int = 24
 const LEAD_OFFSET_METERS: float = 24.0
 const INITIAL_WORLD_OFFSET_Y: float = -4.0
 const STORM_START_BEHIND: float = 26.0
@@ -243,8 +243,10 @@ func _check_world_window_shift_2d() -> void:
 	if abs(err_x_cells) < SHIFT_THRESHOLD_CELLS and abs(err_z_cells) < SHIFT_THRESHOLD_CELLS:
 		return
 
-	var shift_x: int = clampi(err_x_cells, -48, 48)
-	var shift_z: int = clampi(err_z_cells, -48, 48)
+	var shift_x: int = clampi(err_x_cells, -48, 48) if abs(err_x_cells) >= 8 else 0
+	var shift_z: int = clampi(err_z_cells, -48, 48) if abs(err_z_cells) >= 8 else 0
+	if shift_x == 0 and shift_z == 0:
+		return
 	var dx_shift: float = float(shift_x) * cell
 	var dz_shift: float = float(shift_z) * cell
 

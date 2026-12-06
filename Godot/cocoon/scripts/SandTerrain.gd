@@ -656,6 +656,7 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 	var x_end: int = -1 if shift_x > 0 else gs
 	var x_step: int = -1 if shift_x > 0 else 1
 
+	var inv_cell: float = 1.0 / cell_size
 	var z: int = z_start
 	while z != z_end:
 		var src_z: int = z - shift_z
@@ -669,19 +670,27 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 			var dst: int = dst_row + x
 			if z_in and src_x >= 0 and src_x < gs:
 				var src: int = src_row + src_x
-				heights[dst] = clampf(heights[src] + dy_shift, minimum_height, maximum_height)
+				var h: float = clampf(heights[src] + dy_shift, minimum_height, maximum_height)
+				heights[dst] = h
 				magnetized[dst] = magnetized[src]
 				powered[dst] = powered[src]
 				_height_velocity[dst] = _height_velocity[src]
 				_delta_heights[dst] = 0.0
+				_vertices[dst].y = h
+				_collision_heights[dst] = h * inv_cell
+				_normals[dst] = _normals[src]
+				_colors[dst] = _colors[src]
 			else:
 				var vx: float = float(x) * cell_size - _half_span
 				var sample: Vector2 = sample_cell.call(vx, vz)
-				heights[dst] = clampf(sample.x, minimum_height, maximum_height)
+				var h: float = clampf(sample.x, minimum_height, maximum_height)
+				heights[dst] = h
 				magnetized[dst] = clampf(sample.y, 0.0, 1.0)
 				powered[dst] = 0
 				_height_velocity[dst] = 0.0
 				_delta_heights[dst] = 0.0
+				_vertices[dst].y = h
+				_collision_heights[dst] = h * inv_cell
 			x += x_step
 		z += z_step
 
@@ -731,9 +740,62 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 			_active_max_z = clampi(nz1, 0, gs - 1)
 
 	set_world_origin_offset(_world_origin_offset - Vector3(float(shift_x) * cell_size, dy_shift, float(shift_z) * cell_size))
-	_rebuild_mesh_region(0, gs - 1, 0, gs - 1, true)
+	# Only recompute normals & vertex colors on newly exposed edge strips (+1 seam cell), saving ~80% CPU!
+	if shift_z > 0:
+		_recompute_normals_and_colors_region(0, gs - 1, 0, mini(shift_z + 1, gs - 1))
+	elif shift_z < 0:
+		_recompute_normals_and_colors_region(0, gs - 1, maxi(gs + shift_z - 2, 0), gs - 1)
+	if shift_x > 0:
+		_recompute_normals_and_colors_region(0, mini(shift_x + 1, gs - 1), 0, gs - 1)
+	elif shift_x < 0:
+		_recompute_normals_and_colors_region(maxi(gs + shift_x - 2, 0), gs - 1, 0, gs - 1)
+
+	_mesh_arrays[Mesh.ARRAY_VERTEX] = _vertices
+	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals
+	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
+	_array_mesh.clear_surfaces()
+	_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mesh_arrays)
+	_mesh_version += 1
+	_heightmap_shape.map_data = _collision_heights
+	_collision_dirty = false
 	_clear_mesh_dirty_rect()
 	is_dirty = false
+
+
+func _recompute_normals_and_colors_region(min_x: int, max_x: int, min_z: int, max_z: int) -> void:
+	var gs: int = grid_size
+	var two_cell: float = cell_size * 2.0
+	var x0: int = clampi(min_x, 0, gs - 1)
+	var x1: int = clampi(max_x, 0, gs - 1)
+	var z0: int = clampi(min_z, 0, gs - 1)
+	var z1: int = clampi(max_z, 0, gs - 1)
+	for rz: int in range(z0, z1 + 1):
+		var row: int = rz * gs
+		var row_m: int = maxi(rz - 1, 0) * gs
+		var row_p: int = mini(rz + 1, gs - 1) * gs
+		for rx: int in range(x0, x1 + 1):
+			var xm: int = maxi(rx - 1, 0)
+			var xp: int = mini(rx + 1, gs - 1)
+			var idx: int = row + rx
+			var h_l: float = heights[row + xm]
+			var h_r: float = heights[row + xp]
+			var h_d: float = heights[row_m + rx]
+			var h_u: float = heights[row_p + rx]
+			var normal: Vector3 = Vector3(h_l - h_r, two_cell, h_d - h_u).normalized()
+			_normals[idx] = normal
+			var mag: float = magnetized[idx]
+			var mag_edge: float = 0.0
+			if mag >= 0.5:
+				var neighbor_min_mag: float = minf(
+					minf(magnetized[row + xm], magnetized[row + xp]),
+					minf(magnetized[row_m + rx], magnetized[row_p + rx])
+				)
+				if neighbor_min_mag < 0.5:
+					mag_edge = 1.0
+				else:
+					mag_edge = clampf((1.0 - normal.y) * 0.85, 0.0, 0.6)
+			var slope_shade: float = clampf(0.45 + normal.y * 0.55, 0.25, 1.0)
+			_colors[idx] = Color(mag, mag_edge, slope_shade, float(powered[idx]))
 
 
 func reset_terrain() -> void:

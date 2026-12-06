@@ -35,7 +35,13 @@ static func evaluate_natural_launch(
 		var normal_drop: float = ((surface_y_now + v_t.y * dt_look) - surface_y_ahead) * n0.y
 		var normal_pull: float = 0.5 * (air_gravity * n0.y + extra_adhesion) * cfg.launch_curvature_threshold * dt_look * dt_look
 		parabolic_gap = normal_drop - normal_pull if has_ahead_surface else 1.0
-		should_launch = centripetal >= normal_gravity * cfg.launch_curvature_threshold or parabolic_gap > cfg.launch_clearance_margin
+		if extra_adhesion > 0.0:
+			# On a steep magnetized curve wall (52-80 deg), a straight XZ lookahead chord naturally drops off
+			# the curved heightfield vertically even while firmly adhered. Only launch when genuinely cresting upward.
+			var cresting_up: bool = v_t.y > 2.0 and n1.y > n0.y + 0.14
+			should_launch = cresting_up and (centripetal >= normal_gravity * cfg.launch_curvature_threshold or parabolic_gap > cfg.launch_clearance_margin * 2.5)
+		else:
+			should_launch = centripetal >= normal_gravity * cfg.launch_curvature_threshold or parabolic_gap > cfg.launch_clearance_margin
 	return {
 		"should_launch": should_launch,
 		"launch_velocity": v_t,

@@ -160,7 +160,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
 		if _sculpt_dragging and heading_aligned_sculpt and sculpt_shape != SculptShape.FINE_BRUSH:
 			if sculpt_shape == SculptShape.WALL:
-				_sculpt_wall_curve = clampf(_sculpt_wall_curve + motion.relative.x * 0.0045, -1.0, 1.0)
+				_sculpt_wall_curve = clampf(_sculpt_wall_curve + motion.relative.x * 0.0052, -1.0, 1.0)
 			else:
 				_sculpt_ramp_height = clampf(_sculpt_ramp_height - motion.relative.y * 0.018, 2.2, 9.5)
 			_preview_dirty = true
@@ -930,10 +930,10 @@ func _update_vector_preview() -> void:
 
 func _build_heading_wall_points() -> PackedVector3Array:
 	var pts := PackedVector3Array()
-	var steps: int = 13
+	var steps: int = 18
 	var total_len: float = maxf(sculpt_wall_length, 8.0)
 	var step_len: float = total_len / float(steps)
-	var max_turn_rad: float = deg_to_rad(72.0)
+	var max_turn_rad: float = deg_to_rad(110.0)
 	var total_turn: float = _sculpt_wall_curve * max_turn_rad
 
 	var cursor: Vector3 = _sculpt_anchor
