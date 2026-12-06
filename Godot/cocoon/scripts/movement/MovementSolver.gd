@@ -132,15 +132,14 @@ static func step_air(velocity: Vector3, move_dir: Vector3, cfg, delta: float, ru
 	return Vector3(horizontal.x, velocity.y - air_gravity * delta, horizontal.z)
 
 
-static func preserve_seam_momentum(pre_tangent_speed: float, post_velocity: Vector3, new_normal: Vector3, prev_normal: Vector3) -> Vector3:
+static func preserve_seam_momentum(pre_tangent_speed: float, post_velocity: Vector3, new_normal: Vector3, prev_normal: Vector3, min_normal_dot: float = 0.95) -> Vector3:
 	var n: Vector3 = new_normal.normalized()
-	if prev_normal.normalized().dot(n) <= 0.95:
+	if prev_normal.normalized().dot(n) <= min_normal_dot:
 		return post_velocity
 
 	var tangent: Vector3 = project_onto_plane(post_velocity, n)
 	var speed: float = tangent.length()
-	# A continuous facet change clips at most 5% in a single projection.
-	if speed > 0.001 and speed >= pre_tangent_speed * 0.95:
+	if speed > 0.001 and speed >= pre_tangent_speed * min_normal_dot:
 		return tangent * (pre_tangent_speed / speed)
 	return tangent
 

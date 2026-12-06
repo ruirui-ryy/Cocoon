@@ -447,12 +447,13 @@ func _handle_movement(delta: float) -> void:
 	var pre_move_velocity: Vector3 = velocity
 	if _on_mag_curve and not _just_jumped and not launched:
 		floor_snap_length = 0.0
-		velocity -= contact_normal * (cfg.mag_curve_adhesion * delta)
+		velocity -= n * (cfg.mag_curve_adhesion * delta)
 	move_and_slide()
 	var mag_contact: Dictionary = {"active": false}
 	if not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
 		mag_contact = _find_mag_curve_contact(slide_held, cfg, pre_move_velocity)
-	if on_floor_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor() and not mag_contact.active:
+	if on_surface_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor() and not mag_contact.active:
+		floor_snap_length = maxf(floor_snap_length, 0.25)
 		apply_floor_snap()
 
 	var grounded: bool = is_on_floor() and _launch_grace_remaining <= 0.0 and not launched
@@ -486,7 +487,7 @@ func _handle_movement(delta: float) -> void:
 			_resolve_surface_landing(pre_move_velocity, _surface_contact_normal, true, true, true, cfg, _surface_contact_pos)
 		else:
 			var projected: Vector3 = MovementSolverScript.project_onto_plane(pre_move_velocity, _surface_contact_normal)
-			velocity = MovementSolverScript.preserve_seam_momentum(pre_move_velocity.length(), projected, _surface_contact_normal, contact_normal)
+			velocity = MovementSolverScript.preserve_seam_momentum(pre_move_velocity.length(), projected, _surface_contact_normal, contact_normal, 0.88)
 		_slope_deg = MovementSolverScript.slope_angle_deg(_surface_contact_normal)
 		_surface_kind = "magnetized"
 		_is_sliding = true
@@ -628,8 +629,10 @@ func _sample_ground_normal(floor_normal: Vector3, sand_floor: bool, sample_pos: 
 	if not sand_floor:
 		return floor_normal
 	var probe_pos: Vector3 = sample_pos if is_finite(sample_pos.x) else global_position
-	var terrain_normal: Vector3 = _sand_terrain.get_smooth_normal_at_world_pos(probe_pos, 0.55)
-	return floor_normal.slerp(terrain_normal, 0.55).normalized()
+	var radius: float = maxf(_sand_terrain.cell_size * 1.1, 0.55) if _on_mag_curve else 0.55
+	var blend: float = 0.78 if _on_mag_curve else 0.55
+	var terrain_normal: Vector3 = _sand_terrain.get_smooth_normal_at_world_pos(probe_pos, radius)
+	return floor_normal.slerp(terrain_normal, blend).normalized()
 
 
 func _handle_sand_safety_and_surface_momentum(delta: float) -> bool:
@@ -808,7 +811,7 @@ func _update_sculpt_tip(target: Vector3) -> void:
 	else:
 		var last: Vector3 = _sculpt_points[-1]
 		var step: Vector2 = Vector2(next.x - last.x, next.z - last.z)
-		if step.length_squared() >= 0.16 and _sculpt_points.size() < 64:
+		if step.length_squared() >= 0.81 and _sculpt_points.size() < 48:
 			_sculpt_points.append(next)
 	_preview_dirty = true
 

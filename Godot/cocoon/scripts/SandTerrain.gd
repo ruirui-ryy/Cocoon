@@ -1957,21 +1957,25 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 					touched += 1
 					peak_add = maxf(peak_add, add_h)
 	else:
-		var sm_pts: PackedVector3Array = smooth_polyline_xz(points, 1)
+		var sm_pts: PackedVector3Array = smooth_polyline_xz(points, 2)
 		var pts_xz: PackedVector2Array = PackedVector2Array()
 		var pt_bases: PackedFloat32Array = PackedFloat32Array()
 		for p: Vector3 in sm_pts:
 			pts_xz.append(_vector_local_xz(p))
 			pt_bases.append(_vector_base_height(p))
 		var clamped_rise: float = clampf(wall_height, 0.8, 12.0)
-		var crest_hw: float = maxf(half_thickness * 0.55, 0.45)
-		var slope_run: float = maxf(clamped_rise * 0.65, half_thickness * 2.2)
+		var crest_hw: float = maxf(half_thickness * 0.65, 0.55)
+		var slope_run: float = maxf(clamped_rise * 0.62, half_thickness * 2.1)
 		var outer_hw: float = crest_hw + slope_run
 		var bounds: Rect2i = _vector_grid_bounds(pts_xz, outer_hw + cell_size)
-		_preview_min_x = mini(_preview_min_x, bounds.position.x)
-		_preview_max_x = maxi(_preview_max_x, bounds.end.x)
-		_preview_min_z = mini(_preview_min_z, bounds.position.y)
-		_preview_max_z = maxi(_preview_max_z, bounds.end.y)
+		var blur_x0: int = maxi(bounds.position.x - 2, 0)
+		var blur_x1: int = mini(bounds.end.x + 2, gs - 1)
+		var blur_z0: int = maxi(bounds.position.y - 2, 0)
+		var blur_z1: int = mini(bounds.end.y + 2, gs - 1)
+		_preview_min_x = mini(_preview_min_x, blur_x0)
+		_preview_max_x = maxi(_preview_max_x, blur_x1)
+		_preview_min_z = mini(_preview_min_z, blur_z0)
+		_preview_max_z = maxi(_preview_max_z, blur_z1)
 		for z: int in range(bounds.position.y, bounds.end.y + 1):
 			var vz: float = float(z) * cell_size - _half_span
 			var row: int = z * gs
@@ -1982,12 +1986,44 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 				if db.x >= outer_hw:
 					continue
 				var u: float = clampf((outer_hw - db.x) / maxf(slope_run, 0.05), 0.0, 1.0)
-				var w: float = pow(u, 2.6)
+				var w: float = pow(u, 2.5)
 				var target_h: float = clampf(db.y + clamped_rise, minimum_height, maximum_height)
-				var add_h: float = clampf(maxf(target_h - heights[idx], 0.0) * w, 0.0, maxf(maximum_height - heights[idx], 0.0))
-				_preview_profile[idx] = w
+				_preview_add[idx] = clampf(maxf(target_h - heights[idx], 0.0) * w, 0.0, maxf(maximum_height - heights[idx], 0.0))
+
+		var bw: int = blur_x1 - blur_x0 + 1
+		var bh: int = blur_z1 - blur_z0 + 1
+		var blurred := PackedFloat32Array()
+		var horizontal := PackedFloat32Array()
+		blurred.resize(bw * bh)
+		horizontal.resize(bw * bh)
+		for z: int in range(bh):
+			var grid_row: int = (blur_z0 + z) * gs + blur_x0
+			for x: int in range(bw):
+				blurred[z * bw + x] = _preview_add[grid_row + x]
+
+		for pass_index: int in range(2):
+			for z: int in range(bh):
+				var row: int = z * bw
+				for x: int in range(bw):
+					var left: float = blurred[row + maxi(x - 1, 0)]
+					var right: float = blurred[row + mini(x + 1, bw - 1)]
+					horizontal[row + x] = 0.25 * left + 0.5 * blurred[row + x] + 0.25 * right
+			for z: int in range(bh):
+				var above: int = maxi(z - 1, 0) * bw
+				var row: int = z * bw
+				var below: int = mini(z + 1, bh - 1) * bw
+				for x: int in range(bw):
+					blurred[row + x] = 0.25 * horizontal[above + x] + 0.5 * horizontal[row + x] + 0.25 * horizontal[below + x]
+
+		var profile_rise: float = maxf(clamped_rise, 0.05)
+		for z: int in range(bh):
+			var grid_row: int = (blur_z0 + z) * gs + blur_x0
+			for x: int in range(bw):
+				var idx: int = grid_row + x
+				var add_h: float = clampf(blurred[z * bw + x], 0.0, maxf(maximum_height - heights[idx], 0.0))
 				_preview_add[idx] = add_h
 				_preview_target_h[idx] = heights[idx] + add_h
+				_preview_profile[idx] = clampf(add_h / profile_rise, 0.0, 1.0)
 				if add_h > 0.02:
 					touched += 1
 					peak_add = maxf(peak_add, add_h)
