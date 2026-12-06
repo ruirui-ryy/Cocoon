@@ -5,8 +5,8 @@ const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectib
 const EndlessHUDScript = preload("res://scripts/endless/EndlessHUD.gd")
 const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
 
-const SHIFT_THRESHOLD_CELLS: int = 24
-const LEAD_OFFSET_METERS: float = 24.0
+const SHIFT_THRESHOLD_CELLS: int = 18
+const LEAD_OFFSET_METERS: float = 22.0
 const INITIAL_WORLD_OFFSET_Y: float = -4.0
 const STORM_START_BEHIND: float = 26.0
 const STORM_BASE_SPEED: float = 11.0
@@ -243,8 +243,8 @@ func _check_world_window_shift_2d() -> void:
 	if abs(err_x_cells) < SHIFT_THRESHOLD_CELLS and abs(err_z_cells) < SHIFT_THRESHOLD_CELLS:
 		return
 
-	var shift_x: int = clampi(err_x_cells, -48, 48) if abs(err_x_cells) >= 8 else 0
-	var shift_z: int = clampi(err_z_cells, -48, 48) if abs(err_z_cells) >= 8 else 0
+	var shift_x: int = clampi(err_x_cells, -36, 36) if abs(err_x_cells) >= 6 else 0
+	var shift_z: int = clampi(err_z_cells, -36, 36) if abs(err_z_cells) >= 6 else 0
 	if shift_x == 0 and shift_z == 0:
 		return
 	var dx_shift: float = float(shift_x) * cell
@@ -476,7 +476,8 @@ func _build_storm_wall() -> void:
 	_storm_node.add_child(wall_mesh_inst)
 
 	_storm_particles = CPUParticles3D.new()
-	_storm_particles.amount = 90
+	_storm_particles.amount = 48
+	_storm_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_storm_particles.lifetime = 1.4
 	_storm_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	_storm_particles.emission_box_extents = Vector3(48.0, 14.0, 2.5)

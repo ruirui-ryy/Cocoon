@@ -2513,8 +2513,8 @@ func _step_sculpt_eruption(delta: float) -> void:
 	_mark_active_rect(_erupt_min_x - 1, _erupt_max_x + 1, _erupt_min_z - 1, _erupt_max_z + 1)
 	is_dirty = true
 	has_active_sand = true
-	_collision_cooldown = 0
 	if _erupt_elapsed >= erupt_duration:
+		_collision_cooldown = 0
 		_clear_sculpt_eruption()
 
 

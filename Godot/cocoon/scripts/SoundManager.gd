@@ -15,6 +15,7 @@ var _clip_last_played_ms: Dictionary = {}
 var _clip_magnetize_loop: AudioStreamWAV
 var _clip_avalanche_loop: AudioStreamWAV
 var _clip_slide_loop: AudioStreamWAV
+var _clip_air_wind_loop: AudioStreamWAV
 var _clip_demagnetize: AudioStreamWAV
 var _clip_pulverize: AudioStreamWAV
 var _clip_launch: AudioStreamWAV
@@ -55,7 +56,7 @@ func _process(delta: float) -> void:
 		clip = _clip_slide_loop
 		target = _slide
 	elif _air_wind.x > SILENT_DB:
-		clip = _clip_slide_loop
+		clip = _clip_air_wind_loop
 		target = _air_wind
 	elif _avalanche.x > SILENT_DB:
 		clip = _clip_avalanche_loop
@@ -101,10 +102,11 @@ func set_slide_loop(intensity: float, speed_norm: float) -> void:
 
 
 func set_air_wind_loop(intensity: float, speed_norm: float) -> void:
+	var c: float = clampf(intensity, 0.0, 1.0)
 	_air_wind = Vector2(
-		lerpf(-35.0, -24.0, clampf(intensity, 0.0, 1.0)),
-		lerpf(0.72, 1.35, clampf(speed_norm, 0.0, 1.0))
-	) if intensity > 0.02 else SILENT_LOOP
+		lerpf(-32.0, -16.0, c * c * (3.0 - 2.0 * c)),
+		lerpf(0.84, 1.24, clampf(speed_norm, 0.0, 1.0))
+	) if c > 0.02 else SILENT_LOOP
 
 
 func set_vacuum_loop(active: bool) -> void:
@@ -226,7 +228,8 @@ func _play_oneshot(clip: AudioStreamWAV, volume_db: float, pitch: float) -> void
 func _synthesize_all_clips() -> void:
 	_clip_magnetize_loop = _make_magnetize_loop(1.0)
 	_clip_avalanche_loop = _make_avalanche_loop(1.2)
-	_clip_slide_loop = _make_slide_loop(1.0)
+	_clip_slide_loop = _make_slide_loop(1.6)
+	_clip_air_wind_loop = _make_air_wind_loop(2.4)
 	_clip_demagnetize = _make_demagnetize_clip(0.32)
 	_clip_pulverize = _make_pulverize_clip(0.55)
 	_clip_launch = _make_launch_clip(0.32)
@@ -306,16 +309,94 @@ func _make_slide_loop(duration: float) -> AudioStreamWAV:
 	var n: int = int(duration * SAMPLE_RATE)
 	var samples: PackedFloat32Array = PackedFloat32Array()
 	samples.resize(n)
-	var lp: float = 0.0
-	var hp: float = 0.0
+	# Warm pink-noise base + resonant Chamberlin SVF bandpass for silky iron-sand carving.
+	var p0: float = 0.0
+	var p1: float = 0.0
+	var p2: float = 0.0
+	var svf_lp: float = 0.0
+	var svf_bp: float = 0.0
+	var sub_lp: float = 0.0
+	var q_inv: float = 0.85
 	for i: int in range(n):
+		var phase_t: float = float(i) / float(n)
 		var white: float = _rng.randf_range(-1.0, 1.0)
-		lp = lerpf(lp, white, 0.35)
-		hp = lerpf(hp, lp, 0.08)
-		samples[i] = clampf((lp - hp) * 1.35, -0.95, 0.95)
-	var fade: int = mini(500, n / 8)
+		p0 = 0.997 * p0 + white * 0.029
+		p1 = 0.985 * p1 + white * 0.032
+		p2 = 0.950 * p2 + white * 0.048
+		var pink: float = p0 + p1 + p2 + white * 0.018
+
+		var cutoff: float = 480.0 + 95.0 * sin(TAU * 2.0 * phase_t)
+		var f: float = minf(2.0 * sin(PI * cutoff / float(SAMPLE_RATE)), 0.85)
+		var hp: float = pink - svf_lp - q_inv * svf_bp
+		svf_bp += f * hp
+		svf_lp += f * svf_bp
+		sub_lp = lerpf(sub_lp, pink, 0.032)
+
+		var sig: float = svf_bp * 1.15 + sub_lp * 0.65
+		samples[i] = clampf(tanh(sig * 1.35) * 0.82, -0.95, 0.95)
+	var fade: int = mini(1400, n / 8)
 	for i: int in range(fade):
-		var alpha: float = float(i) / float(fade)
+		var alpha: float = 0.5 - 0.5 * cos(PI * float(i) / float(fade))
+		samples[i] = lerpf(samples[n - fade + i], samples[i], alpha)
+	return _build_wav(samples, true)
+
+
+func _make_air_wind_loop(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	# Cinematic 3-layer aerodynamic canyon wind:
+	# 1) Warm sub-air body (140-210 Hz 2-pole LP)
+	# 2) Breathing mid-air whoosh (280-560 Hz resonant SVF bandpass on slow organic LFO)
+	# 3) Delicate silky high-air breath (840-1100 Hz soft SVF bandpass)
+	var p0: float = 0.0
+	var p1: float = 0.0
+	var p2: float = 0.0
+	var body_lp1: float = 0.0
+	var body_lp2: float = 0.0
+	var mid_lp: float = 0.0
+	var mid_bp: float = 0.0
+	var air_lp: float = 0.0
+	var air_bp: float = 0.0
+	for i: int in range(n):
+		var phase_t: float = float(i) / float(n)
+		var white: float = _rng.randf_range(-1.0, 1.0)
+		p0 = 0.997 * p0 + white * 0.029
+		p1 = 0.985 * p1 + white * 0.032
+		p2 = 0.950 * p2 + white * 0.048
+		var pink: float = p0 + p1 + p2 + white * 0.012
+
+		# Integer-cycle swells for a 100% seamless loop
+		var gust_slow: float = 0.5 + 0.5 * sin(TAU * 1.0 * phase_t)
+		var gust_mid: float = 0.5 + 0.5 * sin(TAU * 2.0 * phase_t + 1.1)
+		var gust: float = gust_slow * 0.65 + gust_mid * 0.35
+
+		# Layer 1: Warm sub-air body
+		var body_alpha: float = lerpf(0.038, 0.062, gust)
+		body_lp1 = lerpf(body_lp1, pink, body_alpha)
+		body_lp2 = lerpf(body_lp2, body_lp1, body_alpha * 1.25)
+
+		# Layer 2: Sweeping resonant aerodynamic whoosh
+		var mid_freq: float = lerpf(270.0, 560.0, gust)
+		var mid_f: float = minf(2.0 * sin(PI * mid_freq / float(SAMPLE_RATE)), 0.85)
+		var mid_hp: float = pink - mid_lp - 0.44 * mid_bp
+		mid_bp += mid_f * mid_hp
+		mid_lp += mid_f * mid_bp
+
+		# Layer 3: Subtle airy high-frequency canyon shimmer
+		var air_freq: float = lerpf(820.0, 1120.0, gust_mid)
+		var air_f: float = minf(2.0 * sin(PI * air_freq / float(SAMPLE_RATE)), 0.85)
+		var air_hp: float = pink - air_lp - 0.36 * air_bp
+		air_bp += air_f * air_hp
+		air_lp += air_f * air_bp
+
+		var env: float = lerpf(0.74, 1.0, gust)
+		var sig: float = (body_lp2 * 2.35 + mid_bp * 0.92 + air_bp * 0.16) * env
+		samples[i] = clampf(tanh(sig * 1.15) * 0.88, -0.95, 0.95)
+
+	var fade: int = mini(3200, n / 6)
+	for i: int in range(fade):
+		var alpha: float = 0.5 - 0.5 * cos(PI * float(i) / float(fade))
 		samples[i] = lerpf(samples[n - fade + i], samples[i], alpha)
 	return _build_wav(samples, true)
 
