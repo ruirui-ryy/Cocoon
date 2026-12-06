@@ -91,10 +91,18 @@ func _preset_elevation(x: float, z: float) -> float:
 		var t: float = (6.0 - z) / 18.0
 		# A concave Hermite ramp with a level entrance and a 32-degree exit.
 		slope_y = -2.5 + 6.5 * t * t * (3.0 - 2.0 * t) + 18.0 * tan(deg_to_rad(32.0)) * t * t * (t - 1.0)
-	elif z >= -18.0:
-		slope_y = lerpf(4.0, -1.0, smoothstep(12.0, 18.0, -z))
+	elif z >= -22.0:
+		slope_y = lerpf(4.0, -0.5, smoothstep(12.0, 22.0, -z))
 	else:
-		slope_y = lerpf(-1.0, -3.5, clampf((-z - 18.0) / 42.0, 0.0, 1.0))
+		var distance: float = -z - 22.0
+		var grade: float = tan(deg_to_rad(22.0))
+		# Ramp into the downslope over 4 m, then ease back to level over 12 m.
+		var entrance: float = clampf(distance / 4.0, 0.0, 1.0)
+		var runout: float = clampf((distance - 16.0) / 12.0, 0.0, 1.0)
+		var descent: float = 4.0 * entrance * entrance * (1.0 - 0.5 * entrance)
+		descent += clampf(distance - 4.0, 0.0, 12.0)
+		descent += 12.0 * runout * (1.0 - runout * runout * (1.0 - 0.5 * runout))
+		slope_y = -0.5 - grade * descent
 
 	var roller_weight: float = _zone_weight(x, -66.0, -62.0, -32.0, -28.0) * _zone_weight(z, -61.0, -56.0, 54.0, 59.0)
 	var roller_y: float = 3.8 * cos((z - 48.0) * TAU / 28.0)
@@ -107,7 +115,7 @@ func _preset_elevation(x: float, z: float) -> float:
 
 
 func _preset_magnetized(x: float, z: float) -> bool:
-	var left_lane: bool = x >= -24.0 and x <= -13.0 and z >= -62.0 and z <= 58.0
+	var left_lane: bool = x >= -24.0 and x <= -13.0 and z >= -64.0 and z <= 58.0
 	var rollers: bool = x >= -62.0 and x <= -32.0 and z >= -56.0 and z <= 54.0
 	var bowl: bool = x >= 10.0 and x <= 62.0 and z >= 6.0 and z <= 58.0
 	return left_lane or rollers or bowl

@@ -17,6 +17,7 @@ func _ready() -> void:
 func _run() -> void:
 	_test_solver()
 	_test_natural_launch_solver()
+	_test_landing_solver()
 	var sand: SandTerrain = SandTerrain.new()
 	sand.grid_size = 32
 	sand.cell_size = 0.8
@@ -74,14 +75,14 @@ func _test_solver() -> void:
 	var reversing: Vector3 = MovementSolverScript.step_air(Vector3.FORWARD, Vector3.BACK, cfg, 0.1)
 	_check(reversing.z > 0.0, "air countersteering should reverse momentum at low speed")
 
-	_check(is_equal_approx(cfg.air_gravity_scale, 0.55), "default airborne gravity scale should be 0.55")
+	_check(is_equal_approx(cfg.air_gravity_scale, 0.8), "default airborne gravity scale should be 0.8")
 	var jump: Vector3 = Vector3.UP * cfg.jump_velocity
 	var reduced_gravity: Vector2 = _measure_air_jump(jump, cfg)
 	cfg.air_gravity_scale = 1.0
 	var full_gravity: Vector2 = _measure_air_jump(jump, cfg)
 	_check(reduced_gravity.x > full_gravity.x and reduced_gravity.y > full_gravity.y,
 		"reduced airborne gravity should increase airtime and apex at the same jump speed")
-	_check(absf(reduced_gravity.y - 1.57) < 0.1, "default jump should retain an apex near 1.57 m")
+	_check(absf(reduced_gravity.y - 1.54) < 0.1, "default jump should retain an apex near 1.54 m")
 
 	var facet: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(5.0))
 	var clipped: Vector3 = MovementSolverScript.project_onto_plane(start, facet)
@@ -123,6 +124,34 @@ func _test_natural_launch_solver() -> void:
 	cfg.enable_natural_launch = false
 	var disabled: Dictionary = MovementSolverScript.evaluate_natural_launch(Vector3.FORWARD * 15.0, Vector3.UP, Vector3.UP, 0.0, -1.0, false, LOOKAHEAD, cfg)
 	_check(not disabled.should_launch, "the Layer 2 toggle should suppress natural separation")
+
+
+func _test_landing_solver() -> void:
+	var cfg = MovementConfigScript.new()
+	var fall := Vector3.DOWN * 20.0
+	var slope: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(30.0))
+	var magnetic: Dictionary = MovementSolverScript.resolve_landing(fall, slope, true, true, cfg)
+	var downhill: Vector3 = MovementSolverScript.project_onto_plane(Vector3.DOWN, slope).normalized()
+	var horiz_speed: float = Vector2(magnetic.velocity.x, magnetic.velocity.z).length()
+	_check(magnetic.speed_out > 10.0 and magnetic.speed_out <= 20.0 and horiz_speed > 8.0 and magnetic.velocity.dot(downhill) > 10.0,
+		"vertical impact on a magnetic slope should redirect downhill within the incoming speed")
+	var flat: Dictionary = MovementSolverScript.resolve_landing(fall, Vector3.UP, true, true, cfg)
+	_check(Vector2(flat.velocity.x, flat.velocity.z).length() < 0.01, "vertical impact on flat ground should have no horizontal speed")
+
+	slope = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(25.0))
+	downhill = MovementSolverScript.project_onto_plane(Vector3.DOWN, slope).normalized()
+	var grazing: Dictionary = MovementSolverScript.resolve_landing(downhill * 20.0 - slope * 1.0, slope, true, true, cfg)
+	_check(grazing.retention >= 0.95 and grazing.retention <= 1.0, "grazing magnetic landing should retain at least 95% of incoming speed")
+	var oblique: Vector3 = downhill * 15.0 - slope * 10.0
+	magnetic = MovementSolverScript.resolve_landing(oblique, slope, true, true, cfg)
+	var loose: Dictionary = MovementSolverScript.resolve_landing(oblique, slope, true, false, cfg)
+	var standing: Dictionary = MovementSolverScript.resolve_landing(oblique, slope, false, true, cfg)
+	_check(loose.retention < magnetic.retention and standing.retention < magnetic.retention,
+		"standing and loose landings should retain less speed than a magnetic slide")
+	cfg.enable_landing_conversion = false
+	var disabled: Dictionary = MovementSolverScript.resolve_landing(oblique, slope, true, true, cfg)
+	_check(disabled.velocity.is_equal_approx(downhill * 15.0) and disabled.speed_out < magnetic.speed_out and not disabled.converted_slide,
+		"disabled conversion should only project onto the contact plane")
 
 
 func _slide(start: Vector3, normal: Vector3, steer: Vector3, magnetized: bool, cfg, frames: int) -> Vector3:
@@ -242,6 +271,8 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 	_check(not telemetry.on_floor and not telemetry.is_sliding and telemetry.vert_speed > 1.0, "jump should leave the downhill slide without sticking to the floor")
 
 	await _test_kicker_launch(player, playground.get_node("SkyRings"))
+	await _test_underfoot_eruption(player, sand)
+	playground.reset_playground_terrain()
 	await _test_flat_bunny_hop(player)
 
 	var hud: MovementPlaygroundHUDScript = playground.get_node("MovementPlaygroundHUD")
@@ -295,7 +326,6 @@ func _test_kicker_launch(player: Player, sky_rings: Node3D) -> void:
 			launch_position = player.global_position
 			launch = data
 			break
-	_key_event(KEY_C, false)
 	Input.action_release("move_forward")
 	_check(trough_speed > 15.0, "magnetic lane should build speed through the trough (%.2f m/s)" % trough_speed)
 	_check(not launch.is_empty() and player.global_position.z < -10.0 and launch.vert_speed > 2.0 and launch.last_launch_speed >= 18.0 and launch.last_launch_angle_deg > 10.0,
@@ -320,9 +350,33 @@ func _test_kicker_launch(player: Player, sky_rings: Node3D) -> void:
 				break
 		_check(rings.size() == 3 and next_ring == 3, "kicker flight should reach all three sky rings")
 		var landing: Dictionary = player.get_movement_telemetry()
-		print("[movement_l1_smoke] kicker %s -> %s, %.2f m/s at %.2f deg, %.2f s, %.2f m" % [launch_position, player.global_position, landing.last_launch_speed, landing.last_launch_angle_deg, landing.last_air_time, landing.last_air_distance])
+		print("[movement_l1_smoke] kicker %s -> %s, %.2f m/s at %.2f deg, %.2f s, %.2f m, landing %.1f%% (%.2f -> %.2f m/s)" % [launch_position, player.global_position, landing.last_launch_speed, landing.last_launch_angle_deg, landing.last_air_time, landing.last_air_distance, landing.last_landing_retention * 100.0, landing.last_landing_speed_in, landing.last_landing_speed_out])
 		_check(landing.on_floor and landing.last_air_kind == "launch" and landing.last_air_time >= 1.0 and landing.last_air_distance >= 20.0,
 			"kicker landing should report at least 1 s and 20 m of flight (telemetry %s)" % landing)
+
+
+		_check(landing.surface_kind == "magnetized" and landing.slope_deg > 10.0 and landing.last_landing_retention >= 0.85
+			and landing.last_landing_speed_out >= 18.0 and landing.is_sliding,
+			"kicker touchdown should retain at least 85%% and 18 m/s in a magnetic downslope slide (telemetry %s)" % landing)
+	_key_event(KEY_C, false)
+
+
+func _test_underfoot_eruption(player: Player, sand: SandTerrain) -> void:
+	player.teleport_to(Vector3(36.0, 0.55, -10.0), 0.0)
+	await _physics_frames(35)
+	_check(player.get_movement_telemetry().on_floor, "underfoot eruption should start with the player grounded")
+	var start: Vector3 = player.global_position
+	start.y = sand.get_height_at_world_pos(start)
+	var preview: Dictionary = sand.preview_sculpt_wall(PackedVector3Array([start]), 3.0)
+	var eruption: Dictionary = sand.commit_sculpt_preview(false)
+	_check(preview.ok and eruption.ok, "underfoot wall should preview and commit as an eruption")
+	for frame: int in range(15):
+		await get_tree().physics_frame
+		var terrain_y: float = sand.get_height_at_world_pos(player.global_position)
+		_check(player.velocity.y <= 1.5 and player.global_position.y <= terrain_y + 1.0,
+			"underfoot eruption frame %d should keep the player near the surface (y %.2f, terrain %.2f, vy %.2f)" %
+			[frame + 1, player.global_position.y, terrain_y, player.velocity.y])
+	_check(player.global_position.y > start.y + 1.0, "underfoot eruption should raise the standing player")
 
 
 func _test_flat_bunny_hop(player: Player) -> void:
@@ -357,7 +411,7 @@ func _test_halfpipe() -> void:
 	# Check the landing without letting the tutorial change the test scene.
 	room.set_physics_process(false)
 	var player: Player = room.get_node("Player")
-	_check(player.movement_config.gravity == 30.0 and player.movement_config.jump_velocity == 7.2 and player.movement_config.air_gravity_scale == 0.55 and player.movement_config.enable_natural_launch,
+	_check(player.movement_config.gravity == 30.0 and player.movement_config.jump_velocity == 8.6 and player.movement_config.air_gravity_scale == 0.8 and player.movement_config.enable_natural_launch,
 		"HalfPipe should use the reduced airborne gravity and updated jump defaults")
 	_check(player.legacy_controls and player.lift_enabled, "HalfPipe should preserve its tutorial controls")
 	await _physics_frames(24)

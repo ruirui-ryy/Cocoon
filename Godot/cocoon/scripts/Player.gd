@@ -15,6 +15,7 @@ signal speed_changed(speed: float, is_sliding: bool)
 signal reset_requested
 signal jumped(from_position: Vector3, horizontal_speed: float)
 signal natural_launched(origin: Vector3, launch_velocity: Vector3, launch_angle_deg: float)
+signal landed_with_momentum(at_position: Vector3, incoming_velocity: Vector3, outgoing_velocity: Vector3, retention: float)
 signal sand_raised(at_position: Vector3)
 signal sand_demagnetized(at_position: Vector3)
 signal sand_lifted(anchor: Vector3, peak_height: float)
@@ -68,6 +69,10 @@ var _slide_kick_cooldown: float = 0.0
 var _slope_deg: float = 0.0
 var _surface_kind: String = "air"
 var _accel_signed: float = 0.0
+var _last_landing_retention: float = 0.0
+var _last_landing_speed_in: float = 0.0
+var _last_landing_speed_out: float = 0.0
+var _last_landing_impact: float = 0.0
 var _peak_speed: float = 0.0
 var _carve_roll: float = 0.0
 var _controls_paused: bool = false
@@ -214,6 +219,10 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	_last_launch_angle_deg = 0.0
 	_last_air_distance = 0.0
 	_last_air_time = 0.0
+	_last_landing_retention = 0.0
+	_last_landing_speed_in = 0.0
+	_last_landing_speed_out = 0.0
+	_last_landing_impact = 0.0
 	_last_air_kind = ""
 	_slide_kick_cooldown = 0.0
 	_smoothed_normal = Vector3.UP
@@ -244,6 +253,10 @@ func get_movement_telemetry() -> Dictionary:
 		"last_air_distance": _last_air_distance,
 		"last_air_time": _last_air_time,
 		"last_air_kind": _last_air_kind,
+		"last_landing_retention": _last_landing_retention,
+		"last_landing_speed_in": _last_landing_speed_in,
+		"last_landing_speed_out": _last_landing_speed_out,
+		"last_landing_impact": _last_landing_impact,
 		"in_launch_grace": _launch_grace_remaining > 0.0,
 	}
 
@@ -407,13 +420,10 @@ func _handle_movement(delta: float) -> void:
 		var tan_slope: float = tan(deg_to_rad(_slope_deg))
 		floor_snap_length = clampf(tangent_speed * delta * tan_slope * 1.65 + 0.18, 0.25, 1.05)
 
-	var lifted_by_sand: bool = _handle_sand_safety_and_surface_momentum(delta)
-	if lifted_by_sand:
-		floor_snap_length = 0.0
-	var pre_move_vy: float = velocity.y
-	var pre_tangent_speed: float = velocity.length()
+	_handle_sand_safety_and_surface_momentum(delta)
+	var pre_move_velocity: Vector3 = velocity
 	move_and_slide()
-	if on_floor_now and not _just_jumped and not launched and not lifted_by_sand and _launch_grace_remaining <= 0.0 and not is_on_floor():
+	if on_floor_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor():
 		apply_floor_snap()
 
 	var grounded: bool = is_on_floor() and _launch_grace_remaining <= 0.0 and not launched
@@ -421,6 +431,7 @@ func _handle_movement(delta: float) -> void:
 	if grounded:
 		var new_floor_normal: Vector3 = get_floor_normal()
 		var new_sand_floor: bool = _has_sand_floor()
+		var new_on_magnetized: bool = new_sand_floor and _sand_terrain.is_magnetized_at_world_pos(global_position)
 		if landed:
 			_last_air_time = _air_elapsed
 			_last_air_distance = Vector2(global_position.x - _air_start_pos.x, global_position.z - _air_start_pos.z).length()
@@ -428,9 +439,21 @@ func _handle_movement(delta: float) -> void:
 			_air_elapsed = 0.0
 			_smoothed_normal = _sample_ground_normal(new_floor_normal, new_sand_floor)
 			_slope_deg = MovementSolverScript.slope_angle_deg(_smoothed_normal)
-			if pre_move_vy < -3.0 and _sound_manager != null:
-				_sound_manager.play_land(-pre_move_vy)
-		elif not is_on_wall() and not _just_jumped and not lifted_by_sand:
+			var land_res: Dictionary = MovementSolverScript.resolve_landing(pre_move_velocity, _smoothed_normal, slide_held, new_on_magnetized, cfg)
+			if cfg.enable_landing_conversion:
+				var land_basis := Quaternion(new_floor_normal, _smoothed_normal)
+				velocity = land_basis.inverse() * land_res.velocity
+				if land_res.converted_slide:
+					_is_sliding = true
+			_last_landing_retention = land_res.retention
+			_last_landing_speed_in = land_res.speed_in
+			_last_landing_speed_out = land_res.speed_out
+			_last_landing_impact = land_res.impact_speed
+			landed_with_momentum.emit(global_position, pre_move_velocity, velocity, _last_landing_retention)
+			if _last_landing_impact > 3.0 and _sound_manager != null:
+				_sound_manager.play_land(_last_landing_impact)
+		elif not is_on_wall() and not _just_jumped:
+			var pre_tangent_speed: float = pre_move_velocity.length()
 			# CharacterBody3D can zero Y after a floor collision. Reconstruct the
 			# tangent from the remaining XZ motion before measuring seam losses.
 			if is_zero_approx(velocity.y):
@@ -440,7 +463,7 @@ func _handle_movement(delta: float) -> void:
 				velocity = MovementSolverScript.preserve_seam_momentum(pre_tangent_speed, velocity, new_floor_normal, floor_normal)
 		_surface_kind = "ground"
 		if new_sand_floor:
-			_surface_kind = "magnetized" if _sand_terrain.is_magnetized_at_world_pos(global_position) else "loose"
+			_surface_kind = "magnetized" if new_on_magnetized else "loose"
 		_coyote_remaining = cfg.coyote_time
 	else:
 		if on_floor_now and not _just_jumped and not launched:
@@ -526,20 +549,15 @@ func _handle_sand_safety_and_surface_momentum(delta: float) -> bool:
 	var terrain_y: float = _sand_terrain.get_height_at_world_pos(global_position)
 	var surf_vel: Vector3 = _sand_terrain.get_surface_velocity_at_world_pos(global_position)
 
-	if global_position.y < terrain_y - 0.04:
-		global_position.y = terrain_y + 0.02
+	if global_position.y < terrain_y - 0.01 or (surf_vel.y > 0.05 and global_position.y < terrain_y + 0.04):
+		global_position.y = maxf(global_position.y, terrain_y + 0.02)
 		velocity.y = maxf(velocity.y, 0.0)
-
-	# Rising magnetized sand imparts capped Newtonian upward momentum
-	var lifted: bool = surf_vel.y > 0.6 and global_position.y <= terrain_y + 0.35
-	if lifted:
-		velocity.y = maxf(velocity.y, minf(surf_vel.y, 14.5))
 
 	# Collapsing loose sand pushes standing entities downslope
 	if (surf_vel.x != 0.0 or surf_vel.z != 0.0) and global_position.y <= terrain_y + 0.45:
 		velocity.x += surf_vel.x * 3.5 * delta
 		velocity.z += surf_vel.z * 3.5 * delta
-	return lifted
+	return false
 
 
 func _handle_interaction_and_sculpting(delta: float) -> void:

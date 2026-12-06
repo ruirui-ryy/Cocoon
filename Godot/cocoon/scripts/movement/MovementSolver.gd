@@ -133,3 +133,41 @@ static func preserve_seam_momentum(pre_tangent_speed: float, post_velocity: Vect
 	if speed > 0.001 and speed >= pre_tangent_speed * 0.95:
 		return tangent * (pre_tangent_speed / speed)
 	return tangent
+
+
+static func resolve_landing(
+	incoming_velocity: Vector3,
+	surface_normal: Vector3,
+	slide_held: bool,
+	on_magnetized: bool,
+	cfg
+) -> Dictionary:
+	var n: Vector3 = Vector3.UP if surface_normal.is_zero_approx() else surface_normal.normalized()
+	var speed_in: float = incoming_velocity.length()
+	var tangent: Vector3 = project_onto_plane(incoming_velocity, n)
+	var impact_speed: float = maxf(-incoming_velocity.dot(n), 0.0)
+	var out_vel: Vector3 = tangent
+	var conversion_enabled: bool = cfg.enable_landing_conversion and speed_in > 0.001
+	if conversion_enabled:
+		var mu_land: float = cfg.landing_standing_scrub
+		if slide_held:
+			mu_land = cfg.slide_friction_magnetized if on_magnetized else cfg.slide_friction_loose
+		out_vel = tangent.move_toward(Vector3.ZERO, mu_land * impact_speed)
+
+		var g_t: Vector3 = project_onto_plane(Vector3.DOWN, n)
+		var sin_slope: float = g_t.length()
+		if slide_held and sin_slope > 0.08 and impact_speed > 0.5 and cfg.landing_redirect_efficiency > 0.0:
+			var downhill_dir: Vector3 = g_t / sin_slope
+			if out_vel.dot(downhill_dir) >= -0.5:
+				out_vel += downhill_dir * (cfg.landing_redirect_efficiency * impact_speed * sin_slope)
+				out_vel = out_vel.limit_length(minf(speed_in, cfg.slide_max_speed_safety))
+
+	var speed_out: float = out_vel.length()
+	return {
+		"velocity": out_vel,
+		"speed_in": speed_in,
+		"speed_out": speed_out,
+		"retention": clampf(speed_out / maxf(speed_in, 0.001), 0.0, 1.0),
+		"impact_speed": impact_speed,
+		"converted_slide": conversion_enabled and slide_held and speed_out > cfg.slide_min_speed,
+	}

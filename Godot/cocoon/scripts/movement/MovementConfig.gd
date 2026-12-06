@@ -3,12 +3,12 @@
 const DEFAULTS := {
 	"enable_gravity_slide": true,
 	"enable_natural_launch": true,
-	"enable_landing_conversion": false,
+	"enable_landing_conversion": true,
 	"enable_magnetic_curve": false,
 	"enable_wall_parkour": false,
 	"enable_banked_turn": false,
 	"gravity": 30.0,
-	"air_gravity_scale": 0.55,
+	"air_gravity_scale": 0.8,
 	"run_speed": 9.5,
 	"ground_accel": 42.0,
 	"ground_friction": 28.0,
@@ -23,7 +23,9 @@ const DEFAULTS := {
 	"slide_entry_boost": 1.4,
 	"slide_entry_cooldown": 0.55,
 	"normal_smooth_rate": 18.0,
-	"jump_velocity": 7.2,
+	"jump_velocity": 8.6,
+	"landing_redirect_efficiency": 0.35,
+	"landing_standing_scrub": 0.35,
 	"launch_min_speed": 10.5,
 	"launch_curvature_threshold": 0.85,
 	"launch_lookahead_time": 0.08,
@@ -60,6 +62,8 @@ var slide_entry_boost: float = DEFAULTS.slide_entry_boost
 var slide_entry_cooldown: float = DEFAULTS.slide_entry_cooldown
 var normal_smooth_rate: float = DEFAULTS.normal_smooth_rate
 var jump_velocity: float = DEFAULTS.jump_velocity
+var landing_redirect_efficiency: float = DEFAULTS.landing_redirect_efficiency
+var landing_standing_scrub: float = DEFAULTS.landing_standing_scrub
 var launch_min_speed: float = DEFAULTS.launch_min_speed
 var launch_curvature_threshold: float = DEFAULTS.launch_curvature_threshold
 var launch_lookahead_time: float = DEFAULTS.launch_lookahead_time

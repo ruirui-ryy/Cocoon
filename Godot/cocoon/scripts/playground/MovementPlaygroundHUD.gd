@@ -15,6 +15,8 @@ const SURFACES := {
 const SCULPT_LABELS := ["[1] 磁墙", "[2] 磁坡", "[3] 细笔刷"]
 const ZONES := ["斜坡实验区", "波浪丘", "磁化碗池", "自由塑形区"]
 const PARAMETERS := [
+	[&"landing_redirect_efficiency", "坡面转化效率", 0.0, 0.80, 0.05, 2],
+	[&"landing_standing_scrub", "站立着陆阻力", 0.0, 0.80, 0.05, 2],
 	[&"gravity", "重力 (m/s²)", 5.0, 40.0, 0.5, 1],
 	[&"air_gravity_scale", "空中重力倍率", 0.25, 1.00, 0.05, 2],
 	[&"slide_friction_magnetized", "磁化滑动摩擦", 0.0, 0.25, 0.005, 3],
@@ -41,6 +43,7 @@ var _state: Label
 var _tools: Array[Label] = []
 var _slide_toggle: CheckBox
 var _launch_toggle: CheckBox
+var _landing_toggle: CheckBox
 var _sliders: Dictionary = {}
 var _values: Dictionary = {}
 
@@ -95,6 +98,10 @@ func _process(_delta: float) -> void:
 	elif data.last_air_time > 0.0:
 		_readout.text += "\n上次飞行 · 距 %.1f m · %.2f s" % [data.last_air_distance, data.last_air_time]
 
+	if data.last_landing_speed_in > 1.0:
+		_readout.text += "\n落地留速 %d%% (%.1f → %.1f m/s)" % [
+			int(round(data.last_landing_retention * 100.0)), data.last_landing_speed_in, data.last_landing_speed_out,
+		]
 
 
 func is_drawer_open() -> bool:
@@ -205,7 +212,11 @@ func _build_drawer() -> void:
 	_launch_toggle.text = "Layer 2 · 坡面自然弹射 Natural Launch"
 	_launch_toggle.toggled.connect(_set_natural_launch)
 	content.add_child(_launch_toggle)
-	_label(content, "Layer 3 · 落地动量转换（计划）\nLayer 4 · 磁力曲线（计划）\nLayer 5 · 墙面跑酷（计划）\nLayer 6 · 倾斜转弯（计划）", 13, MUTED)
+	_landing_toggle = CheckBox.new()
+	_landing_toggle.text = "Layer 3 · 落地动量转换 Landing Conversion"
+	_landing_toggle.toggled.connect(_set_landing_conversion)
+	content.add_child(_landing_toggle)
+	_label(content, "Layer 4 · 磁力曲线（计划）\nLayer 5 · 墙面跑酷（计划）\nLayer 6 · 倾斜转弯（计划）", 13, MUTED)
 
 	content.add_child(HSeparator.new())
 	for parameter: Array in PARAMETERS:
@@ -260,7 +271,13 @@ func _set_natural_launch(enabled: bool) -> void:
 		_player.movement_config.enable_natural_launch = enabled
 
 
+func _set_landing_conversion(enabled: bool) -> void:
+	if _player != null:
+		_player.movement_config.enable_landing_conversion = enabled
+
+
 func _sync_parameters() -> void:
+	_landing_toggle.set_pressed_no_signal(_player.movement_config.enable_landing_conversion)
 	_launch_toggle.set_pressed_no_signal(_player.movement_config.enable_natural_launch)
 	_slide_toggle.set_pressed_no_signal(_player.movement_config.enable_gravity_slide)
 	for parameter: Array in PARAMETERS:
