@@ -15,6 +15,8 @@ func _ready() -> void:
 
 
 func _run() -> void:
+	await _test_sound_manager()
+	_test_magnetic_curve_solver()
 	_test_solver()
 	_test_natural_launch_solver()
 	_test_landing_solver()
@@ -37,6 +39,56 @@ func _run() -> void:
 	else:
 		printerr("[movement_l1_smoke] %d check(s) failed" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _test_sound_manager() -> void:
+	var sound := SoundManager.new()
+	add_child(sound)
+	_check(SoundManager.MAX_ONESHOTS <= 2 and sound._sfx_players.size() == 2, "sound manager should have two oneshot voices")
+	sound.set_slide_loop(1.0, 1.0)
+	sound.set_air_wind_loop(1.0, 1.0)
+	sound.set_avalanche_loop(1.0)
+	for i: int in range(3):
+		await get_tree().process_frame
+	var playing_loops: int = 0
+	for child: Node in sound.get_children():
+		if child is AudioStreamPlayer and child.playing:
+			playing_loops += 1
+	_check(playing_loops == 1 and sound._loop_player.stream == sound._clip_slide_loop, "the shared loop should play only the highest-priority stream")
+
+	sound.play_jump()
+	sound.play_jump()
+	var voices: int = 0
+	for voice: AudioStreamPlayer in sound._sfx_players:
+		if voice.playing and voice.stream == sound._clip_jump:
+			voices += 1
+	_check(voices == 1, "back-to-back jump cues should use one voice")
+	sound._process(0.5)
+	_check(is_equal_approx(sound._loop_player.volume_db, -31.0), "oneshots should duck the slide loop by 9 dB")
+	sound.reset_mix()
+	_check(not sound._loop_player.playing and not sound._sfx_players[0].playing, "reset_mix should stop playback")
+	sound.free()
+
+
+func _test_magnetic_curve_solver() -> void:
+	var cfg = MovementConfigScript.new()
+	var normal: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(70.0))
+	var steep: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(85.0))
+	_check(MovementSolverScript.can_adhere_magnetic_curve(normal, 12.0, true, true, cfg), "70-degree magnetized wall should catch a fast slide")
+	_check(not MovementSolverScript.can_adhere_magnetic_curve(normal, 12.0, true, false, cfg), "loose sand should not catch a curve slide")
+	_check(not MovementSolverScript.can_adhere_magnetic_curve(normal, 3.0, true, true, cfg), "slow slides should peel off")
+	_check(not MovementSolverScript.can_adhere_magnetic_curve(normal, 12.0, false, true, cfg), "curve riding should require holding slide")
+	_check(not MovementSolverScript.can_adhere_magnetic_curve(steep, 12.0, true, true, cfg), "walls above the maximum angle should not catch")
+	cfg.enable_magnetic_curve = false
+	_check(not MovementSolverScript.can_adhere_magnetic_curve(normal, 12.0, true, true, cfg), "Layer 4 toggle should disable adhesion")
+	cfg.reset_defaults()
+
+	var velocity := Vector3.RIGHT * 12.0
+	var downhill: Vector3 = MovementSolverScript.project_onto_plane(Vector3.DOWN, normal).normalized()
+	for i: int in range(18):
+		var next: Vector3 = MovementSolverScript.step_gravity_slide(velocity, normal, Vector3.ZERO, true, cfg, PHYSICS_DELTA, true).velocity
+		_check(absf(next.dot(normal)) < 0.001 and next.dot(downhill) > velocity.dot(downhill) and next.x > 11.0, "curve slide should keep its tangent and turn downhill under gravity")
+		velocity = next
 
 
 func _test_solver() -> void:
@@ -274,6 +326,7 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 	await _test_underfoot_eruption(player, sand)
 	playground.reset_playground_terrain()
 	await _test_flat_bunny_hop(player)
+	await _test_magnetic_bowl(playground, player)
 
 	var hud: MovementPlaygroundHUDScript = playground.get_node("MovementPlaygroundHUD")
 	_key_event(KEY_TAB, true)
@@ -286,6 +339,32 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 	_key_event(KEY_TAB, false)
 	_check(not hud.is_drawer_open(), "Tab should close the tuning drawer")
 	await _physics_frames(65)
+
+
+func _test_magnetic_bowl(playground: MovementPlaygroundScript, player: Player) -> void:
+	playground.teleport_to_zone(2)
+	await _physics_frames(25)
+	Input.action_press("move_forward")
+	_key_event(KEY_C, true)
+	var far_wall_frames: int = 0
+	var steepest: float = 0.0
+	for _frame: int in range(300):
+		await get_tree().physics_frame
+		var data: Dictionary = player.get_movement_telemetry()
+		if player.global_position.x > 36.0 and data.on_mag_curve:
+			far_wall_frames += 1
+			steepest = maxf(steepest, data.slope_deg)
+		else:
+			far_wall_frames = 0
+			steepest = 0.0
+		if far_wall_frames >= 5 and steepest >= 55.0:
+			break
+	Input.action_release("move_forward")
+	_key_event(KEY_C, false)
+	print("[movement_l1_smoke] Zone 3 far wall: %d consecutive magnetic frames, peak %.1f degrees" % [far_wall_frames, steepest])
+	_check(far_wall_frames >= 5 and steepest >= 55.0, "Zone 3 drop-in should ride the far magnetic wall (got %d frames, %.1f degrees)" % [far_wall_frames, steepest])
+	await _physics_frames(2)
+	_check(not player.get_movement_telemetry().on_mag_curve, "releasing slide should peel away from the wall")
 
 
 func _test_drop_in(player: Player, x: float, surface: String) -> float:

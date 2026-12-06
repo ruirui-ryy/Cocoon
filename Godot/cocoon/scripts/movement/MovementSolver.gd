@@ -16,7 +16,8 @@ static func evaluate_natural_launch(
 	surface_y_ahead: float,
 	has_ahead_surface: bool,
 	dt_look: float,
-	cfg
+	cfg,
+	extra_adhesion: float = 0.0
 ) -> Dictionary:
 	var n0: Vector3 = Vector3.UP if surface_normal.is_zero_approx() else surface_normal.normalized()
 	var n1: Vector3 = Vector3.UP if ahead_normal.is_zero_approx() else ahead_normal.normalized()
@@ -24,7 +25,7 @@ static func evaluate_natural_launch(
 	var horiz_speed: float = Vector2(v_t.x, v_t.z).length()
 	var launch_angle_deg: float = rad_to_deg(atan2(v_t.y, maxf(horiz_speed, 0.001)))
 	var air_gravity: float = cfg.gravity * cfg.air_gravity_scale
-	var normal_gravity: float = maxf(cfg.gravity * n0.y, 0.0)
+	var normal_gravity: float = maxf(cfg.gravity * n0.y, 0.0) + extra_adhesion
 	var centripetal: float = 0.0
 	var parabolic_gap: float = 0.0
 	var should_launch: bool = false
@@ -48,12 +49,20 @@ static func slope_angle_deg(n: Vector3) -> float:
 	return rad_to_deg(Vector3.UP.angle_to(n)) if not n.is_zero_approx() else 0.0
 
 
-static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_dir: Vector3, on_magnetized: bool, cfg, delta: float) -> Dictionary:
+static func can_adhere_magnetic_curve(surface_normal: Vector3, speed_3d: float, slide_held: bool, on_magnetized: bool, cfg) -> bool:
+	if not cfg.enable_magnetic_curve or not slide_held or not on_magnetized or speed_3d < cfg.mag_curve_min_speed:
+		return false
+	var angle_deg: float = slope_angle_deg(surface_normal)
+	return angle_deg > cfg.floor_max_angle_deg and angle_deg <= cfg.mag_curve_max_angle_deg
+
+
+static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_dir: Vector3, on_magnetized: bool, cfg, delta: float, on_mag_curve: bool = false) -> Dictionary:
 	var n: Vector3 = Vector3.UP if surface_normal.is_zero_approx() else surface_normal.normalized()
 	var tangent: Vector3 = project_onto_plane(velocity, n)
 	var initial_speed: float = tangent.length()
-	var gravity: Vector3 = Vector3.DOWN * cfg.gravity
-	var normal_load: float = maxf(-gravity.dot(n), 0.0)
+	var effective_g: float = cfg.gravity * (cfg.mag_curve_gravity_scale if on_mag_curve else 1.0)
+	var gravity: Vector3 = Vector3.DOWN * effective_g
+	var normal_load: float = maxf(-gravity.dot(n), 0.0) + (cfg.mag_curve_adhesion if on_mag_curve else 0.0)
 	tangent += project_onto_plane(gravity, n) * delta
 
 	var mu: float = cfg.slide_friction_magnetized if on_magnetized else cfg.slide_friction_loose

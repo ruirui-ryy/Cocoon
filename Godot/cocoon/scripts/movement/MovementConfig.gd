@@ -4,7 +4,7 @@ const DEFAULTS := {
 	"enable_gravity_slide": true,
 	"enable_natural_launch": true,
 	"enable_landing_conversion": true,
-	"enable_magnetic_curve": false,
+	"enable_magnetic_curve": true,
 	"enable_wall_parkour": false,
 	"enable_banked_turn": false,
 	"gravity": 30.0,
@@ -36,6 +36,11 @@ const DEFAULTS := {
 	"air_accel": 12.0,
 	"air_drag": 0.12,
 	"floor_max_angle_deg": 52.0,
+	"mag_curve_max_angle_deg": 80.0,
+	"mag_curve_min_speed": 6.0,
+	"mag_curve_adhesion": 24.0,
+	"mag_curve_gravity_scale": 0.85,
+	"mag_curve_camera_roll_deg": 10.0,
 }
 
 var enable_gravity_slide: bool = DEFAULTS.enable_gravity_slide
@@ -74,6 +79,12 @@ var jump_buffer_time: float = DEFAULTS.jump_buffer_time
 var air_accel: float = DEFAULTS.air_accel
 var air_drag: float = DEFAULTS.air_drag
 var floor_max_angle_deg: float = DEFAULTS.floor_max_angle_deg
+
+var mag_curve_max_angle_deg: float = DEFAULTS.mag_curve_max_angle_deg
+var mag_curve_min_speed: float = DEFAULTS.mag_curve_min_speed
+var mag_curve_adhesion: float = DEFAULTS.mag_curve_adhesion
+var mag_curve_gravity_scale: float = DEFAULTS.mag_curve_gravity_scale
+var mag_curve_camera_roll_deg: float = DEFAULTS.mag_curve_camera_roll_deg
 
 
 func reset_defaults() -> void:

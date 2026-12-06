@@ -6,10 +6,10 @@ const DROP_IN_POSITION := Vector3(-12.0, 19.4, 56.5)
 const ZONE_SPAWNS := [
 	DROP_IN_POSITION,
 	Vector3(-47.0, 0.0, 48.0),
-	Vector3(16.0, 0.0, 32.0),
+	Vector3(10.8, 23.0, 46.0),
 	Vector3(36.0, 0.0, -26.0),
 ]
-const ZONE_YAWS := [0.0, 0.0, -PI * 0.5, 0.0]
+const ZONE_YAWS := [0.0, 0.0, -1.25, 0.0]
 
 var _capture_before_tuning: bool = true
 
@@ -108,8 +108,13 @@ func _preset_elevation(x: float, z: float) -> float:
 	var roller_y: float = 3.8 * cos((z - 48.0) * TAU / 28.0)
 
 	var bowl_weight: float = _zone_weight(x, 6.0, 10.0, 62.0, 68.0) * _zone_weight(z, 2.0, 6.0, 58.0, 64.0)
-	var bowl_side: float = (x - 36.0) / 26.0
-	var bowl_y: float = lerpf(-4.0, 12.0, minf(bowl_side * bowl_side, 1.0))
+	var bowl_side: float = absf(x - 36.0)
+	var u: float = minf(bowl_side / 18.0, 1.0)
+	var bowl_y: float = lerpf(-10.0, 9.5, pow(u, 3.2))
+	# Ease the upper wall's grade down to zero over the last eight metres.
+	var rim: float = clampf((bowl_side - 18.0) / 8.0, 0.0, 1.0)
+	var wall_grade: float = (9.5 + 10.0) * 3.2 / 18.0
+	bowl_y += 8.0 * wall_grade * rim * (1.0 - 0.5 * rim)
 
 	return slope_y * slope_weight + roller_y * roller_weight + bowl_y * bowl_weight
 

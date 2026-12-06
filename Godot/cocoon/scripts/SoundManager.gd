@@ -3,13 +3,14 @@ extends Node
 
 const SAMPLE_RATE: int = 22050
 
-var _magnetize_player: AudioStreamPlayer
-var _avalanche_player: AudioStreamPlayer
-var _vacuum_player: AudioStreamPlayer
-var _slide_player: AudioStreamPlayer
-var _air_wind_player: AudioStreamPlayer
+const SILENT_DB: float = -60.0
+const MAX_ONESHOTS: int = 2
+const CLIP_COOLDOWN_MS: int = 85
+const SILENT_LOOP := Vector2(SILENT_DB, 1.0)
+
+var _loop_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
-var _sfx_cursor: int = 0
+var _clip_last_played_ms: Dictionary = {}
 
 var _clip_magnetize_loop: AudioStreamWAV
 var _clip_avalanche_loop: AudioStreamWAV
@@ -24,15 +25,11 @@ var _clip_circuit_off: AudioStreamWAV
 var _clip_jackal_alert: AudioStreamWAV
 var _clip_jackal_stun: AudioStreamWAV
 
-var _mag_target_db: float = -60.0
-var _mag_target_pitch: float = 1.0
-var _aval_target_db: float = -60.0
-var _aval_target_pitch: float = 1.0
-var _vacuum_target_db: float = -60.0
-var _slide_target_db: float = -60.0
-var _slide_target_pitch: float = 1.0
-var _air_wind_target_db: float = -60.0
-var _air_wind_target_pitch: float = 1.0
+var _magnetize: Vector2 = SILENT_LOOP
+var _vacuum: Vector2 = SILENT_LOOP
+var _slide: Vector2 = SILENT_LOOP
+var _air_wind: Vector2 = SILENT_LOOP
+var _avalanche: Vector2 = SILENT_LOOP
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -44,84 +41,135 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_update_loop_player(_magnetize_player, _mag_target_db, _mag_target_pitch, delta, 16.0)
-	_update_loop_player(_avalanche_player, _aval_target_db, _aval_target_pitch, delta, 10.0)
-	_update_loop_player(_vacuum_player, _vacuum_target_db, 1.45, delta, 24.0)
-	_update_loop_player(_slide_player, _slide_target_db, _slide_target_pitch, delta, 14.0)
-	_update_loop_player(_air_wind_player, _air_wind_target_db, _air_wind_target_pitch, delta, 10.0)
+	var clip: AudioStreamWAV
+	var target: Vector2 = SILENT_LOOP
+	if _magnetize.x > SILENT_DB:
+		clip = _clip_magnetize_loop
+		target = _magnetize
+	elif _vacuum.x > SILENT_DB:
+		clip = _clip_avalanche_loop
+		target = _vacuum
+	elif _slide.x > SILENT_DB:
+		clip = _clip_slide_loop
+		target = _slide
+	elif _air_wind.x > SILENT_DB:
+		clip = _clip_slide_loop
+		target = _air_wind
+	elif _avalanche.x > SILENT_DB:
+		clip = _clip_avalanche_loop
+		target = _avalanche
+
+	if _loop_player.playing and _loop_player.stream != clip:
+		_loop_player.volume_db = move_toward(_loop_player.volume_db, SILENT_DB, 420.0 * delta)
+		if _loop_player.volume_db > -43.0:
+			return
+		_loop_player.stop()
+	if clip == null:
+		return
+	if not _loop_player.playing:
+		_loop_player.stream = clip
+		_loop_player.volume_db = SILENT_DB
+		_loop_player.pitch_scale = target.y
+		_loop_player.play()
+	for voice: AudioStreamPlayer in _sfx_players:
+		if voice.playing:
+			target.x -= 9.0
+			break
+	_loop_player.volume_db = move_toward(_loop_player.volume_db, target.x, 120.0 * delta)
+	_loop_player.pitch_scale = lerpf(_loop_player.pitch_scale, target.y, 1.0 - exp(-14.0 * delta))
 
 
 func set_magnetize_loop(active: bool, intensity: float = 1.0, height_factor: float = 0.0) -> void:
-	if active and intensity > 0.02:
-		_mag_target_db = lerpf(-22.0, -9.0, clampf(intensity, 0.0, 1.0))
-		_mag_target_pitch = lerpf(0.90, 1.35, clampf(height_factor, 0.0, 1.0))
-	else:
-		_mag_target_db = -60.0
+	_magnetize = Vector2(
+		lerpf(-31.0, -19.0, clampf(intensity, 0.0, 1.0)),
+		lerpf(0.90, 1.35, clampf(height_factor, 0.0, 1.0))
+	) if active and intensity > 0.02 else SILENT_LOOP
 
 
 func set_avalanche_loop(intensity: float) -> void:
 	var c: float = clampf(intensity, 0.0, 1.0)
-	if c > 0.02:
-		_aval_target_db = lerpf(-30.0, -5.0, sqrt(c))
-		_aval_target_pitch = lerpf(0.84, 1.22, c)
-	else:
-		_aval_target_db = -60.0
+	_avalanche = Vector2(lerpf(-37.0, -26.0, sqrt(c)), lerpf(0.84, 1.22, c)) if c > 0.02 else SILENT_LOOP
 
 
 func set_slide_loop(intensity: float, speed_norm: float) -> void:
-	var c: float = clampf(intensity, 0.0, 1.0)
-	if c > 0.02:
-		_slide_target_db = lerpf(-32.0, -10.0, c)
-		_slide_target_pitch = lerpf(0.85, 1.38, clampf(speed_norm, 0.0, 1.0))
-	else:
-		_slide_target_db = -60.0
+	_slide = Vector2(
+		lerpf(-34.0, -22.0, clampf(intensity, 0.0, 1.0)),
+		lerpf(0.85, 1.38, clampf(speed_norm, 0.0, 1.0))
+	) if intensity > 0.02 else SILENT_LOOP
 
 
 func set_air_wind_loop(intensity: float, speed_norm: float) -> void:
-	if intensity > 0.02:
-		_air_wind_target_db = lerpf(-28.0, -11.0, clampf(intensity, 0.0, 1.0))
-		_air_wind_target_pitch = lerpf(0.72, 1.35, clampf(speed_norm, 0.0, 1.0))
-	else:
-		_air_wind_target_db = -60.0
+	_air_wind = Vector2(
+		lerpf(-35.0, -24.0, clampf(intensity, 0.0, 1.0)),
+		lerpf(0.72, 1.35, clampf(speed_norm, 0.0, 1.0))
+	) if intensity > 0.02 else SILENT_LOOP
 
 
 func set_vacuum_loop(active: bool) -> void:
-	_vacuum_target_db = -17.0 if active else -60.0
+	_vacuum = Vector2(-21.0, 1.45) if active else SILENT_LOOP
+
+
+func stop_loops() -> void:
+	_magnetize = SILENT_LOOP
+	_vacuum = SILENT_LOOP
+	_slide = SILENT_LOOP
+	_air_wind = SILENT_LOOP
+	_avalanche = SILENT_LOOP
+	if is_instance_valid(_loop_player):
+		_loop_player.stop()
+		_loop_player.volume_db = SILENT_DB
+
+
+func reset_mix() -> void:
+	stop_loops()
+	for voice: AudioStreamPlayer in _sfx_players:
+		if is_instance_valid(voice):
+			voice.stop()
+	_clip_last_played_ms.clear()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED:
+		reset_mix()
+
+
+func _exit_tree() -> void:
+	reset_mix()
 
 
 func play_deploy() -> void:
-	_play_oneshot(_clip_jump, -9.0, 0.72)
+	_play_oneshot(_clip_jump, -15.0, 0.72)
 
 
 func play_demagnetize() -> void:
-	_play_oneshot(_clip_demagnetize, -7.0, _rng.randf_range(0.95, 1.06))
+	_play_oneshot(_clip_demagnetize, -14.0, _rng.randf_range(0.95, 1.06))
 
 
 func play_pulverize() -> void:
-	_play_oneshot(_clip_pulverize, -4.5, _rng.randf_range(0.94, 1.05))
+	_play_oneshot(_clip_pulverize, -12.0, _rng.randf_range(0.94, 1.05))
 
 
 func play_jump() -> void:
-	_play_oneshot(_clip_jump, -10.0, _rng.randf_range(0.96, 1.06))
+	_play_oneshot(_clip_jump, -15.0, _rng.randf_range(0.96, 1.06))
 
 
 func play_launch(speed: float = 15.0) -> void:
 	var strength: float = clampf((speed - 10.0) / 22.0, 0.0, 1.0)
-	_play_oneshot(_clip_launch, lerpf(-22.0, -15.0, strength), lerpf(0.94, 1.10, strength))
+	_play_oneshot(_clip_launch, lerpf(-24.0, -17.0, strength), lerpf(0.94, 1.10, strength))
 
 
 func play_land(impact_speed: float) -> void:
 	var strength: float = clampf((impact_speed - 2.5) / 14.0, 0.05, 1.0)
-	var db: float = lerpf(-22.0, -6.0, strength)
+	var db: float = lerpf(-22.0, -12.0, strength)
 	var pitch: float = lerpf(1.12, 0.85, strength)
 	_play_oneshot(_clip_land, db, pitch)
 
 
 func play_circuit(is_powered: bool) -> void:
 	if is_powered:
-		_play_oneshot(_clip_circuit_on, -6.0, 1.0)
+		_play_oneshot(_clip_circuit_on, -13.0, 1.0)
 	else:
-		_play_oneshot(_clip_circuit_off, -7.5, 1.0)
+		_play_oneshot(_clip_circuit_off, -14.0, 1.0)
 
 
 func play_jackal_alert() -> void:
@@ -133,62 +181,32 @@ func play_jackal_stun() -> void:
 
 
 func _setup_players() -> void:
-	_magnetize_player = AudioStreamPlayer.new()
-	_magnetize_player.stream = _clip_magnetize_loop
-	_magnetize_player.volume_db = -60.0
-	add_child(_magnetize_player)
+	_loop_player = AudioStreamPlayer.new()
+	_loop_player.volume_db = SILENT_DB
+	add_child(_loop_player)
 
-	_avalanche_player = AudioStreamPlayer.new()
-	_avalanche_player.stream = _clip_avalanche_loop
-	_avalanche_player.volume_db = -60.0
-	add_child(_avalanche_player)
-
-	_vacuum_player = AudioStreamPlayer.new()
-	_vacuum_player.stream = _clip_avalanche_loop
-	_vacuum_player.volume_db = -60.0
-	add_child(_vacuum_player)
-
-	_slide_player = AudioStreamPlayer.new()
-	_slide_player.stream = _clip_slide_loop
-	_slide_player.volume_db = -60.0
-	add_child(_slide_player)
-
-	_air_wind_player = AudioStreamPlayer.new()
-	_air_wind_player.stream = _clip_slide_loop
-	_air_wind_player.volume_db = -60.0
-	add_child(_air_wind_player)
-
-	for _i: int in range(6):
-		var p: AudioStreamPlayer = AudioStreamPlayer.new()
-		add_child(p)
-		_sfx_players.append(p)
-
-
-func _update_loop_player(player: AudioStreamPlayer, target_db: float, target_pitch: float, delta: float, rate: float) -> void:
-	if player == null:
-		return
-	if target_db > -55.0:
-		if not player.playing:
-			player.volume_db = -50.0
-			player.play()
-		player.volume_db = move_toward(player.volume_db, target_db, rate * 3.0 * delta)
-		player.pitch_scale = lerpf(player.pitch_scale, target_pitch, clampf(rate * delta, 0.0, 1.0))
-	else:
-		if player.playing:
-			player.volume_db = move_toward(player.volume_db, -60.0, rate * 4.0 * delta)
-			if player.volume_db <= -56.0:
-				player.stop()
+	for _i: int in range(MAX_ONESHOTS):
+		var voice := AudioStreamPlayer.new()
+		add_child(voice)
+		_sfx_players.append(voice)
 
 
 func _play_oneshot(clip: AudioStreamWAV, volume_db: float, pitch: float) -> void:
-	if clip == null or _sfx_players.is_empty():
+	if clip == null:
 		return
-	var p: AudioStreamPlayer = _sfx_players[_sfx_cursor]
-	_sfx_cursor = (_sfx_cursor + 1) % _sfx_players.size()
-	p.stream = clip
-	p.volume_db = volume_db
-	p.pitch_scale = pitch
-	p.play()
+	var clip_id: int = clip.get_instance_id()
+	var now: int = Time.get_ticks_msec()
+	if now - int(_clip_last_played_ms.get(clip_id, -CLIP_COOLDOWN_MS)) < CLIP_COOLDOWN_MS:
+		return
+	for voice: AudioStreamPlayer in _sfx_players:
+		if voice.playing:
+			continue
+		voice.stream = clip
+		voice.volume_db = volume_db
+		voice.pitch_scale = pitch
+		voice.play()
+		_clip_last_played_ms[clip_id] = now
+		return
 
 
 func _synthesize_all_clips() -> void:

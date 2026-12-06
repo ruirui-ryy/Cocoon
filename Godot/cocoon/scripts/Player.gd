@@ -64,6 +64,8 @@ var _last_air_distance: float = 0.0
 var _last_air_time: float = 0.0
 var _last_air_kind: String = ""
 var _was_sliding: bool = false
+var _on_mag_curve: bool = false
+var _surface_contact_normal: Vector3 = Vector3.UP
 var _smoothed_normal: Vector3 = Vector3.UP
 var _slide_kick_cooldown: float = 0.0
 var _slope_deg: float = 0.0
@@ -182,10 +184,10 @@ func _physics_process(delta: float) -> void:
 
 	if _sound_manager != null:
 		var slide_intensity: float = 0.0
-		if is_on_floor() and (_is_sliding or horiz_speed > 11.0):
+		if (is_on_floor() or _on_mag_curve) and (_is_sliding or horiz_speed > 11.0):
 			slide_intensity = clampf((horiz_speed - 3.5) / 14.0, 0.0, 1.0)
 		_sound_manager.set_slide_loop(slide_intensity, horiz_speed / movement_config.slide_max_speed_safety)
-		var wind_intensity: float = clampf((speed_3d - 8.0) / 22.0, 0.0, 1.0) if not _was_on_floor else 0.0
+		var wind_intensity: float = clampf((speed_3d - 8.0) / 22.0, 0.0, 1.0) if not _was_on_floor and not _on_mag_curve else 0.0
 		_sound_manager.set_air_wind_loop(wind_intensity, clampf(speed_3d / 32.0, 0.0, 1.0))
 
 	if global_position.y < -18.0:
@@ -225,6 +227,8 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	_last_landing_impact = 0.0
 	_last_air_kind = ""
 	_slide_kick_cooldown = 0.0
+	_on_mag_curve = false
+	_surface_contact_normal = Vector3.UP
 	_smoothed_normal = Vector3.UP
 	_slope_deg = 0.0
 	_surface_kind = "air"
@@ -245,6 +249,7 @@ func get_movement_telemetry() -> Dictionary:
 		"surface_kind": _surface_kind,
 		"is_sliding": _is_sliding,
 		"on_floor": _was_on_floor,
+		"on_mag_curve": _on_mag_curve,
 		"accel_signed": _accel_signed,
 		"sculpt_shape": sculpt_shape,
 		"air_origin_kind": _air_origin_kind,
@@ -324,26 +329,31 @@ func _handle_movement(delta: float) -> void:
 	if legacy_controls:
 		run_speed_override = sprint_speed if shift_held else move_speed
 
-	var floor_normal: Vector3 = get_floor_normal() if on_floor_now else Vector3.UP
-	var sand_floor: bool = on_floor_now and (_surface_kind == "magnetized" or _surface_kind == "loose")
+	if _on_mag_curve and (_sand_terrain == null or not MovementSolverScript.can_adhere_magnetic_curve(
+		_surface_contact_normal, velocity.length(), slide_held, _sand_terrain.is_magnetized_at_world_pos(global_position), cfg
+	)):
+		_on_mag_curve = false
+	var on_surface_now: bool = on_floor_now or (_on_mag_curve and _launch_grace_remaining <= 0.0)
+	var contact_normal: Vector3 = get_floor_normal() if on_floor_now else _surface_contact_normal
+	var sand_floor: bool = on_surface_now and (_surface_kind == "magnetized" or _surface_kind == "loose")
 	var on_magnetized: bool = sand_floor and _sand_terrain.is_magnetized_at_world_pos(global_position)
-	if on_floor_now:
-		var sampled: Vector3 = _sample_ground_normal(floor_normal, sand_floor)
+	if on_surface_now:
+		var sampled: Vector3 = _sample_ground_normal(contact_normal, sand_floor)
 		_smoothed_normal = _smoothed_normal.slerp(sampled, 1.0 - exp(-cfg.normal_smooth_rate * delta)).normalized()
 
 	var n: Vector3 = _smoothed_normal
 	var solver_basis: Quaternion = Quaternion.IDENTITY
 	var solver_velocity: Vector3 = velocity
-	if on_floor_now:
+	if on_surface_now:
 		# Evaluate forces on the smoothed slope and travel along the physical contact plane.
-		solver_basis = Quaternion(floor_normal, n)
-		solver_velocity = solver_basis * MovementSolverScript.project_onto_plane(velocity, floor_normal)
+		solver_basis = Quaternion(contact_normal, n)
+		solver_velocity = solver_basis * MovementSolverScript.project_onto_plane(velocity, contact_normal)
 	var tangent: Vector3 = MovementSolverScript.project_onto_plane(solver_velocity, n)
 	var tangent_speed: float = tangent.length()
-	_slope_deg = MovementSolverScript.slope_angle_deg(n) if on_floor_now else 0.0
+	_slope_deg = MovementSolverScript.slope_angle_deg(n) if on_surface_now else 0.0
 	var mu: float = cfg.slide_friction_magnetized if on_magnetized else cfg.slide_friction_loose
-	_is_sliding = on_floor_now and cfg.enable_gravity_slide and slide_held and (tangent_speed > cfg.slide_min_speed or _slope_deg > rad_to_deg(atan(mu)))
-	_is_crouching = on_floor_now and slide_held
+	_is_sliding = _on_mag_curve or (on_floor_now and cfg.enable_gravity_slide and slide_held and (tangent_speed > cfg.slide_min_speed or _slope_deg > rad_to_deg(atan(mu))))
+	_is_crouching = on_surface_now and slide_held
 	_carve_roll = 0.0
 
 	if _is_sliding:
@@ -356,11 +366,13 @@ func _handle_movement(delta: float) -> void:
 				if add_speed > 0.001:
 					solver_velocity = tangent + forward * add_speed
 					_slide_kick_cooldown = cfg.slide_entry_cooldown
-		var slide: Dictionary = MovementSolverScript.step_gravity_slide(solver_velocity, n, move_dir, on_magnetized, cfg, delta)
+		var slide: Dictionary = MovementSolverScript.step_gravity_slide(solver_velocity, n, move_dir, on_magnetized, cfg, delta, _on_mag_curve)
 		velocity = slide.velocity
 		_accel_signed = slide.accel_signed
 		var right: Vector3 = velocity.normalized().cross(n)
 		_carve_roll = -deg_to_rad(4.5) * clampf(steer.dot(right), -1.0, 1.0)
+		if _on_mag_curve or _slope_deg > 22.0:
+			_carve_roll += clampf(-n.dot(global_basis.x), -1.0, 1.0) * deg_to_rad(cfg.mag_curve_camera_roll_deg)
 	elif on_floor_now:
 		velocity = MovementSolverScript.step_ground_run(solver_velocity, n, move_dir, slide_held, cfg, delta, run_speed_override)
 		_accel_signed = (velocity.length() - tangent_speed) / maxf(delta, 0.0001)
@@ -368,21 +380,23 @@ func _handle_movement(delta: float) -> void:
 		velocity = MovementSolverScript.step_air(velocity, move_dir, cfg, delta, run_speed_override)
 		_accel_signed = 0.0
 
-	if on_floor_now:
+	if on_surface_now:
 		velocity = solver_basis.inverse() * velocity
 
 	var launched: bool = false
 	var wants_jump: bool = jump_pressed or _jump_buffer_remaining > 0.0
 	# An explicit jump keeps priority when the player reaches a crest on the same tick.
-	if on_floor_now and not wants_jump and cfg.enable_natural_launch and velocity.length_squared() >= cfg.launch_min_speed * cfg.launch_min_speed:
-		var probe: Dictionary = _probe_ahead_surface(velocity, floor_normal, sand_floor, cfg)
+	if on_surface_now and not wants_jump and cfg.enable_natural_launch and velocity.length_squared() >= cfg.launch_min_speed * cfg.launch_min_speed:
+		var probe: Dictionary = _probe_ahead_surface(velocity, contact_normal, sand_floor, cfg)
 		# Use the smoothed sand normal across terrain facets and the contact normal on static ramps.
-		var launch_normal: Vector3 = n if sand_floor else floor_normal
+		var launch_normal: Vector3 = n if sand_floor else contact_normal
 		var launch: Dictionary = MovementSolverScript.evaluate_natural_launch(
-			velocity, launch_normal, probe.normal_ahead, probe.y_now, probe.y_ahead, probe.has_surface, probe.dt_look, cfg
+			velocity, launch_normal, probe.normal_ahead, probe.y_now, probe.y_ahead, probe.has_surface, probe.dt_look, cfg,
+			cfg.mag_curve_adhesion if _on_mag_curve else 0.0
 		)
 		if launch.should_launch:
 			launched = true
+			_on_mag_curve = false
 			velocity = launch.launch_velocity
 			_is_sliding = false
 			_was_sliding = false
@@ -398,8 +412,14 @@ func _handle_movement(delta: float) -> void:
 			if _sound_manager != null:
 				_sound_manager.play_launch(_last_launch_speed)
 
-	if wants_jump and (on_floor_now or _coyote_remaining > 0.0):
-		velocity.y = maxf(velocity.y, 0.0) + cfg.jump_velocity
+	if wants_jump and (on_surface_now or _coyote_remaining > 0.0):
+		if _on_mag_curve and not on_floor_now:
+			var jump_dir: Vector3 = Vector3.UP.lerp(n, 0.55).normalized()
+			velocity = MovementSolverScript.project_onto_plane(velocity, jump_dir) + jump_dir * (maxf(velocity.dot(jump_dir), 0.0) + cfg.jump_velocity)
+			_on_mag_curve = false
+			_launch_grace_remaining = cfg.launch_grace_time
+		else:
+			velocity.y = maxf(velocity.y, 0.0) + cfg.jump_velocity
 		_is_sliding = false
 		_coyote_remaining = 0.0
 		_jump_buffer_remaining = 0.0
@@ -422,36 +442,24 @@ func _handle_movement(delta: float) -> void:
 
 	_handle_sand_safety_and_surface_momentum(delta)
 	var pre_move_velocity: Vector3 = velocity
+	if _on_mag_curve and not _just_jumped and not launched:
+		floor_snap_length = 0.0
+		velocity -= contact_normal * (cfg.mag_curve_adhesion * delta)
 	move_and_slide()
 	if on_floor_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor():
 		apply_floor_snap()
 
 	var grounded: bool = is_on_floor() and _launch_grace_remaining <= 0.0 and not launched
-	var landed: bool = grounded and not on_floor_now
+	var mag_contact: Dictionary = {"active": false}
+	if not grounded and not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
+		mag_contact = _find_mag_curve_contact(slide_held, cfg)
+	_on_mag_curve = mag_contact.active
 	if grounded:
 		var new_floor_normal: Vector3 = get_floor_normal()
 		var new_sand_floor: bool = _has_sand_floor()
 		var new_on_magnetized: bool = new_sand_floor and _sand_terrain.is_magnetized_at_world_pos(global_position)
-		if landed:
-			_last_air_time = _air_elapsed
-			_last_air_distance = Vector2(global_position.x - _air_start_pos.x, global_position.z - _air_start_pos.z).length()
-			_last_air_kind = _air_origin_kind
-			_air_elapsed = 0.0
-			_smoothed_normal = _sample_ground_normal(new_floor_normal, new_sand_floor)
-			_slope_deg = MovementSolverScript.slope_angle_deg(_smoothed_normal)
-			var land_res: Dictionary = MovementSolverScript.resolve_landing(pre_move_velocity, _smoothed_normal, slide_held, new_on_magnetized, cfg)
-			if cfg.enable_landing_conversion:
-				var land_basis := Quaternion(new_floor_normal, _smoothed_normal)
-				velocity = land_basis.inverse() * land_res.velocity
-				if land_res.converted_slide:
-					_is_sliding = true
-			_last_landing_retention = land_res.retention
-			_last_landing_speed_in = land_res.speed_in
-			_last_landing_speed_out = land_res.speed_out
-			_last_landing_impact = land_res.impact_speed
-			landed_with_momentum.emit(global_position, pre_move_velocity, velocity, _last_landing_retention)
-			if _last_landing_impact > 3.0 and _sound_manager != null:
-				_sound_manager.play_land(_last_landing_impact)
+		if not on_surface_now:
+			_resolve_surface_landing(pre_move_velocity, new_floor_normal, new_sand_floor, slide_held, new_on_magnetized, cfg)
 		elif not is_on_wall() and not _just_jumped:
 			var pre_tangent_speed: float = pre_move_velocity.length()
 			# CharacterBody3D can zero Y after a floor collision. Reconstruct the
@@ -460,13 +468,24 @@ func _handle_movement(delta: float) -> void:
 				velocity.y = -velocity.dot(new_floor_normal) / new_floor_normal.y
 				velocity = velocity.limit_length(pre_tangent_speed)
 			if _is_sliding:
-				velocity = MovementSolverScript.preserve_seam_momentum(pre_tangent_speed, velocity, new_floor_normal, floor_normal)
+				velocity = MovementSolverScript.preserve_seam_momentum(pre_tangent_speed, velocity, new_floor_normal, contact_normal)
 		_surface_kind = "ground"
 		if new_sand_floor:
 			_surface_kind = "magnetized" if new_on_magnetized else "loose"
 		_coyote_remaining = cfg.coyote_time
+	elif _on_mag_curve:
+		_surface_contact_normal = mag_contact.normal
+		if not on_surface_now:
+			_resolve_surface_landing(pre_move_velocity, _surface_contact_normal, true, true, true, cfg)
+		else:
+			velocity = MovementSolverScript.project_onto_plane(velocity, _surface_contact_normal)
+			velocity = MovementSolverScript.preserve_seam_momentum(pre_move_velocity.length(), velocity, _surface_contact_normal, contact_normal)
+		_slope_deg = MovementSolverScript.slope_angle_deg(_surface_contact_normal)
+		_surface_kind = "magnetized"
+		_is_sliding = true
+		_coyote_remaining = cfg.coyote_time
 	else:
-		if on_floor_now and not _just_jumped and not launched:
+		if (on_surface_now or _surface_kind != "air") and not _just_jumped and not launched:
 			_air_origin_kind = "fall"
 			_air_start_pos = global_position
 			_air_elapsed = 0.0
@@ -474,13 +493,68 @@ func _handle_movement(delta: float) -> void:
 		_surface_kind = "air"
 		_slope_deg = 0.0
 		_is_sliding = false
-		if on_floor_now and not _just_jumped and not launched:
+		if on_surface_now and not _just_jumped and not launched:
 			_coyote_remaining = cfg.coyote_time
 		else:
 			_coyote_remaining = maxf(_coyote_remaining - delta, 0.0)
 
 	_was_sliding = _is_sliding
 	_was_on_floor = grounded
+
+
+func _resolve_surface_landing(incoming: Vector3, contact_normal: Vector3, sand_surface: bool, slide_held: bool, magnetized: bool, cfg) -> void:
+	_last_air_time = _air_elapsed
+	_last_air_distance = Vector2(global_position.x - _air_start_pos.x, global_position.z - _air_start_pos.z).length()
+	_last_air_kind = _air_origin_kind
+	_air_elapsed = 0.0
+	_smoothed_normal = _sample_ground_normal(contact_normal, sand_surface)
+	_slope_deg = MovementSolverScript.slope_angle_deg(_smoothed_normal)
+	var result: Dictionary = MovementSolverScript.resolve_landing(incoming, _smoothed_normal, slide_held, magnetized, cfg)
+	if cfg.enable_landing_conversion:
+		var basis := Quaternion(contact_normal, _smoothed_normal)
+		velocity = basis.inverse() * result.velocity
+		if result.converted_slide:
+			_is_sliding = true
+	_last_landing_retention = result.retention
+	_last_landing_speed_in = result.speed_in
+	_last_landing_speed_out = result.speed_out
+	_last_landing_impact = result.impact_speed
+	landed_with_momentum.emit(global_position, incoming, velocity, _last_landing_retention)
+	if _last_landing_impact > 3.0 and _sound_manager != null:
+		_sound_manager.play_land(_last_landing_impact)
+
+
+func _find_mag_curve_contact(slide_held: bool, cfg) -> Dictionary:
+	if not cfg.enable_magnetic_curve or not slide_held or _sand_terrain == null or _launch_grace_remaining > 0.0 or _just_jumped:
+		return {"active": false}
+
+	var best_normal: Vector3 = Vector3.ZERO
+	var best_alignment: float = -INF
+	var speed: float = velocity.length()
+	for i: int in range(get_slide_collision_count()):
+		var contact: KinematicCollision3D = get_slide_collision(i)
+		for j: int in range(contact.get_collision_count()):
+			if contact.get_collider(j) != _sand_terrain:
+				continue
+			var normal: Vector3 = contact.get_normal(j)
+			var alignment: float = normal.dot(_smoothed_normal)
+			if alignment > best_alignment and MovementSolverScript.can_adhere_magnetic_curve(
+				normal, speed, slide_held, _sand_terrain.is_magnetized_at_world_pos(contact.get_position(j)), cfg
+			):
+				best_normal = normal
+				best_alignment = alignment
+	if best_normal != Vector3.ZERO:
+		return {"active": true, "normal": best_normal}
+
+	if _on_mag_curve:
+		var origin: Vector3 = global_position + Vector3.UP * 0.5
+		var query := PhysicsRayQueryParameters3D.create(origin, origin - _smoothed_normal * 1.1, collision_mask, [get_rid()])
+		var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+		if hit.get("collider") == _sand_terrain and MovementSolverScript.can_adhere_magnetic_curve(
+			hit.normal, speed, slide_held, _sand_terrain.is_magnetized_at_world_pos(hit.position), cfg
+		):
+			return {"active": true, "normal": hit.normal}
+	return {"active": false}
 
 
 func _probe_ahead_surface(travel_vel: Vector3, floor_normal: Vector3, sand_floor: bool, cfg) -> Dictionary:

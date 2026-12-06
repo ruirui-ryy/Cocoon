@@ -15,6 +15,10 @@ const SURFACES := {
 const SCULPT_LABELS := ["[1] 磁墙", "[2] 磁坡", "[3] 细笔刷"]
 const ZONES := ["斜坡实验区", "波浪丘", "磁化碗池", "自由塑形区"]
 const PARAMETERS := [
+	[&"mag_curve_max_angle_deg", "磁附最大倾角 (°)", 55.0, 86.0, 1.0, 0],
+	[&"mag_curve_min_speed", "磁附最低速度 (m/s)", 2.0, 16.0, 0.5, 1],
+	[&"mag_curve_adhesion", "磁力吸附强度", 5.0, 45.0, 1.0, 0],
+	[&"mag_curve_camera_roll_deg", "曲面视角倾斜 (°)", 0.0, 18.0, 1.0, 0],
 	[&"landing_redirect_efficiency", "坡面转化效率", 0.0, 0.80, 0.05, 2],
 	[&"landing_standing_scrub", "站立着陆阻力", 0.0, 0.80, 0.05, 2],
 	[&"gravity", "重力 (m/s²)", 5.0, 40.0, 0.5, 1],
@@ -43,6 +47,7 @@ var _state: Label
 var _tools: Array[Label] = []
 var _slide_toggle: CheckBox
 var _launch_toggle: CheckBox
+var _mag_curve_toggle: CheckBox
 var _landing_toggle: CheckBox
 var _sliders: Dictionary = {}
 var _values: Dictionary = {}
@@ -78,7 +83,9 @@ func _process(_delta: float) -> void:
 	_speed_bar.max_value = _player.movement_config.slide_max_speed_safety
 	_speed_bar.value = data.speed_3d
 	_state.text = "SLIDE" if data.is_sliding else ("RUN" if data.on_floor else "AIR")
-	if not data.on_floor:
+	if data.on_mag_curve:
+		_state.text = "MAG CURVE"
+	elif not data.on_floor:
 		match data.air_origin_kind:
 			"launch":
 				_state.text = "LAUNCH"
@@ -216,7 +223,11 @@ func _build_drawer() -> void:
 	_landing_toggle.text = "Layer 3 · 落地动量转换 Landing Conversion"
 	_landing_toggle.toggled.connect(_set_landing_conversion)
 	content.add_child(_landing_toggle)
-	_label(content, "Layer 4 · 磁力曲线（计划）\nLayer 5 · 墙面跑酷（计划）\nLayer 6 · 倾斜转弯（计划）", 13, MUTED)
+	_mag_curve_toggle = CheckBox.new()
+	_mag_curve_toggle.text = "Layer 4 · 磁力曲面滑行 Magnetic Curve"
+	_mag_curve_toggle.toggled.connect(_set_magnetic_curve)
+	content.add_child(_mag_curve_toggle)
+	_label(content, "Layer 5 · 墙面跑酷（计划）\nLayer 6 · 倾斜转弯（计划）", 13, MUTED)
 
 	content.add_child(HSeparator.new())
 	for parameter: Array in PARAMETERS:
@@ -276,7 +287,13 @@ func _set_landing_conversion(enabled: bool) -> void:
 		_player.movement_config.enable_landing_conversion = enabled
 
 
+func _set_magnetic_curve(enabled: bool) -> void:
+	if _player != null:
+		_player.movement_config.enable_magnetic_curve = enabled
+
+
 func _sync_parameters() -> void:
+	_mag_curve_toggle.set_pressed_no_signal(_player.movement_config.enable_magnetic_curve)
 	_landing_toggle.set_pressed_no_signal(_player.movement_config.enable_landing_conversion)
 	_launch_toggle.set_pressed_no_signal(_player.movement_config.enable_natural_launch)
 	_slide_toggle.set_pressed_no_signal(_player.movement_config.enable_gravity_slide)
