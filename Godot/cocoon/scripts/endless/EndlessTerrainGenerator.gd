@@ -109,24 +109,30 @@ func sample_terrain(world_x: float, world_z: float) -> Vector2:
 					magnetized = 1.0
 
 			SegmentType.CURVE_HIGHLINE:
-				var env: float = sin(local_t * PI)
+				# Smooth plateau envelope so the banked wall holds full mag-curve angle across the middle 68%.
+				var env: float = _smoothstep(0.0, 0.16, local_t) * (1.0 - _smoothstep(0.84, 1.0, local_t))
 				var side: float = float(seg["curve_side"])
-				var amp: float = float(seg["curve_amp"])
 				var side_dx: float = dx * side
-				# Shift canyon bowl floor gently toward curve_side and bank the outer rim (kept below talus angle).
-				var bowl_shift: float = side * 3.5 * env
-				var shifted_dx: float = dx - bowl_shift
-				var bank_factor: float = clampf((side_dx - 2.0) / 18.0, 0.0, 1.15)
-				var bank_rise: float = bank_factor * bank_factor * (amp * 0.22) * env
-				var inner_dip: float = -0.65 * env * (1.0 - _smoothstep(4.0, 14.0, absf(shifted_dx)))
-				height += bank_rise + inner_dip
-				# Keep a wide magnetized racing line through the bend so players carry speed into sculpted outer walls.
-				if absf(shifted_dx) <= 6.0 or on_main_ribbon:
+				# Concave magnetized quarter-pipe bank: 0 deg at floor -> ~65 deg at upper wall (triggers MAG CURVE!).
+				if side_dx > 2.5 and env > 0.001:
+					var bank_u: float = clampf((side_dx - 2.5) / 13.5, 0.0, 1.0)
+					var bank_rise: float = 11.2 * pow(bank_u, 2.65)
+					# Ease the top lip back to level over 5m so it doesn't spike abruptly.
+					var rim_t: float = clampf((side_dx - 16.0) / 5.0, 0.0, 1.0)
+					var top_grade: float = 11.2 * 2.65 / 13.5
+					var rim_rise: float = 5.0 * top_grade * rim_t * (1.0 - 0.5 * rim_t)
+					height += (bank_rise + rim_rise) * env
+					if side_dx <= 21.5:
+						magnetized = 1.0
+				# Keep floor + inner approach magnetized so entry into the banked wall is frictionless.
+				if abs_dx <= 7.0 or on_main_ribbon:
 					magnetized = 1.0
 
 			SegmentType.CHASM_BOG:
 				var chasm_z: float = float(seg["chasm_z"])
 				var chasm_depth: float = float(seg["chasm_depth"])
+				var side_b: float = float(seg["curve_side"])
+				var side_dx_b: float = dx * side_b
 				var dz: float = absf(world_z - chasm_z)
 				# Smooth wide transitions keep loose-sand pit walls strictly below the 32 deg talus angle.
 				var z_mask: float = 1.0 - _smoothstep(5.5, 17.0, dz)
@@ -135,6 +141,16 @@ func sample_terrain(world_x: float, world_z: float) -> Vector2:
 				# Slight lip before the chasm for readability.
 				var lip_mask: float = _bell(world_z - chasm_z, 13.0, 20.0) * (1.0 - _smoothstep(10.0, 16.0, abs_dx))
 				height += 0.45 * lip_mask
+				# Magnetized concave wall-ride bypass along one flank of the bog (reaches ~62 deg for MAG CURVE).
+				var bypass_env: float = 1.0 - _smoothstep(14.0, 24.0, dz)
+				if side_dx_b > 9.5 and bypass_env > 0.001:
+					var bu: float = clampf((side_dx_b - 9.5) / 10.5, 0.0, 1.0)
+					var brise: float = 8.4 * pow(bu, 2.55)
+					var br_t: float = clampf((side_dx_b - 20.0) / 4.0, 0.0, 1.0)
+					var bgrade: float = 8.4 * 2.55 / 10.5
+					height += (brise + 4.0 * bgrade * br_t * (1.0 - 0.5 * br_t)) * bypass_env
+					if side_dx_b <= 23.0:
+						magnetized = 1.0
 				# Magnetized approach/exit runways + magnetized outer bypass shelves; central bog stays loose sand.
 				var in_bog: bool = dz < 13.5 and abs_dx < 14.5
 				if not in_bog and (on_main_ribbon or (abs_dx >= 15.0 and abs_dx <= 21.5)):
@@ -164,6 +180,9 @@ func get_segment_props(seg_idx: int) -> Array[Dictionary]:
 
 
 func _pick_segment_type(seg_idx: int) -> int:
+	# Always open with a sweeping magnetized banked curve so players feel MAG CURVE immediately.
+	if seg_idx == 0:
+		return SegmentType.CURVE_HIGHLINE
 	var bag_idx: int = seg_idx / 4
 	var slot_idx: int = seg_idx % 4
 	var bag: Array[int] = [
@@ -222,15 +241,15 @@ func _build_segment_props(seg: Dictionary, rng: RandomNumberGenerator) -> Array[
 			var count: int = rng.randi_range(6, 7)
 			for i: int in range(count):
 				var t: float = float(i + 1) / float(count + 1)
-				var cz: float = lerpf(z_start - 8.0, z_end + 8.0, t)
+				var cz: float = lerpf(z_start - 10.0, z_end + 10.0, t)
 				var arc: float = sin(t * PI)
-				var offset_x: float = side * lerpf(8.5, 13.5, arc)
+				# Place crystals right along the 58-65 deg MAG CURVE sweet spot on the banked wall.
+				var offset_x: float = side * lerpf(10.5, 14.8, arc)
 				var cx: float = get_center_x(cz) + offset_x
 				var ground_y: float = sample_terrain(cx, cz).x
-				var h: float = lerpf(3.5, 6.0, arc)
 				props.append({
 					"kind": "crystal",
-					"pos": Vector3(cx, ground_y + h, cz),
+					"pos": Vector3(cx, ground_y + 1.35, cz),
 				})
 
 		SegmentType.CHASM_BOG:
