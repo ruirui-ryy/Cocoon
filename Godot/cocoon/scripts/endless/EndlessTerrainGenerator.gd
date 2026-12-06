@@ -4,6 +4,7 @@ extends RefCounted
 enum SegmentType {
 	SKY_RINGS,
 	CURVE_HIGHLINE,
+	OFFSET_HAIRPIN,
 	CHASM_BOG,
 	ROCK_PILLARS,
 }
@@ -128,6 +129,23 @@ func sample_terrain(world_x: float, world_z: float) -> Vector2:
 				if abs_dx <= 7.0 or on_main_ribbon:
 					magnetized = 1.0
 
+			SegmentType.OFFSET_HAIRPIN:
+				# Sharp lateral lane offset (~19m) with NO natural outer wall:
+				# Entry mag runway on -side -> bare loose-sand outer corner -> offset mag exit highway on +side.
+				var side_h: float = float(seg["curve_side"])
+				var entry_x: float = -side_h * 6.0
+				var exit_x: float = side_h * 13.0
+				var exit_return_t: float = _smoothstep(0.84, 1.0, local_t)
+				var exit_lane_x: float = lerpf(exit_x, 0.0, exit_return_t)
+				# Gentle depression in the bare outer runoff so missing the turn feels clearly distinct (slope << talus).
+				var corner_env: float = _bell(local_t, 0.26, 0.68)
+				var runoff_mask: float = 1.0 - _smoothstep(6.0, 15.0, absf(dx - entry_x))
+				height -= 0.85 * corner_env * runoff_mask
+				if local_t <= 0.34 and absf(dx - entry_x) <= 5.2:
+					magnetized = 1.0
+				elif local_t >= 0.48 and absf(dx - exit_lane_x) <= 5.8:
+					magnetized = 1.0
+
 			SegmentType.CHASM_BOG:
 				var chasm_z: float = float(seg["chasm_z"])
 				var chasm_depth: float = float(seg["chasm_depth"])
@@ -180,14 +198,18 @@ func get_segment_props(seg_idx: int) -> Array[Dictionary]:
 
 
 func _pick_segment_type(seg_idx: int) -> int:
-	# Always open with a sweeping magnetized banked curve so players feel MAG CURVE immediately.
+	# Segment 0 teaches natural MAG CURVE; Segment 1 immediately presents an open hairpin where sculpting a curve wall shines.
 	if seg_idx == 0:
 		return SegmentType.CURVE_HIGHLINE
-	var bag_idx: int = seg_idx / 4
-	var slot_idx: int = seg_idx % 4
+	if seg_idx == 1:
+		return SegmentType.OFFSET_HAIRPIN
+	var shifted_idx: int = seg_idx - 2
+	var bag_idx: int = shifted_idx / 5
+	var slot_idx: int = shifted_idx % 5
 	var bag: Array[int] = [
 		SegmentType.SKY_RINGS,
 		SegmentType.CURVE_HIGHLINE,
+		SegmentType.OFFSET_HAIRPIN,
 		SegmentType.CHASM_BOG,
 		SegmentType.ROCK_PILLARS,
 	]
@@ -251,6 +273,50 @@ func _build_segment_props(seg: Dictionary, rng: RandomNumberGenerator) -> Array[
 					"kind": "crystal",
 					"pos": Vector3(cx, ground_y + 1.35, cz),
 				})
+
+		SegmentType.OFFSET_HAIRPIN:
+			var side_h: float = float(seg["curve_side"])
+			var entry_x: float = -side_h * 6.0
+			var exit_x: float = side_h * 13.0
+			# Visual corner markers on the outer runoff so the sharp lateral bend reads from 60m away.
+			for m: int in range(2):
+				var mt: float = 0.43 + float(m) * 0.10
+				var mz: float = lerpf(z_start, z_end, mt)
+				var mx: float = get_center_x(mz) + entry_x - side_h * (5.5 - float(m) * 2.2)
+				var m_size := Vector3(4.2, 8.8, 4.2)
+				var m_ground: float = sample_terrain(mx, mz).x
+				props.append({
+					"kind": "pillar",
+					"pos": Vector3(mx, m_ground + m_size.y * 0.5 - 0.8, mz),
+					"size": m_size,
+				})
+			# High-value crystal ribbon tracing the sculpted curve-wall riding arc (2.6-4.3m off ground).
+			var c_count: int = 6
+			for i: int in range(c_count):
+				var u: float = float(i) / float(c_count - 1)
+				var lt: float = lerpf(0.28, 0.56, u)
+				var cz: float = lerpf(z_start, z_end, lt)
+				var apex_x: float = entry_x - side_h * 2.5
+				var p0: float = entry_x
+				var p1: float = apex_x
+				var p2: float = exit_x - side_h * 2.0
+				var omt: float = 1.0 - u
+				var local_x: float = omt * omt * p0 + 2.0 * omt * u * p1 + u * u * p2
+				var cx: float = get_center_x(cz) + local_x
+				var cy: float = sample_terrain(cx, cz).x + lerpf(2.6, 4.3, sin(u * PI))
+				props.append({
+					"kind": "crystal",
+					"pos": Vector3(cx, cy, cz),
+				})
+			# Bonus exit sky ring rewarding a clean wall-ride whip into the offset highway.
+			var ring_z: float = lerpf(z_start, z_end, 0.61)
+			var ring_x: float = get_center_x(ring_z) + exit_x - side_h * 1.2
+			var ring_y: float = sample_terrain(ring_x, ring_z).x + 3.8
+			props.append({
+				"kind": "ring",
+				"pos": Vector3(ring_x, ring_y, ring_z),
+				"yaw": _tangent_yaw(ring_z) - side_h * deg_to_rad(18.0),
+			})
 
 		SegmentType.CHASM_BOG:
 			var chasm_z: float = float(seg["chasm_z"])
