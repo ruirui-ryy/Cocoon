@@ -350,14 +350,8 @@ func _heading_at_s(s: float) -> float:
 
 
 func _pick_segment_type(seg_idx: int) -> int:
-	# Segment 0 teaches natural MAG CURVE; Segment 1 immediately presents a massive global GRAND_TURN!
-	if seg_idx == 0:
-		return SegmentType.CURVE_HIGHLINE
-	if seg_idx == 1:
-		return SegmentType.GRAND_TURN
-	var shifted_idx: int = seg_idx - 2
-	var bag_idx: int = shifted_idx / 5
-	var slot_idx: int = shifted_idx % 5
+	var bag_idx: int = seg_idx / 5
+	var slot_idx: int = seg_idx % 5
 	var bag: Array[int] = [
 		SegmentType.SKY_RINGS,
 		SegmentType.CURVE_HIGHLINE,

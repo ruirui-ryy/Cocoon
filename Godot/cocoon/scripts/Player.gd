@@ -21,6 +21,8 @@ signal sand_demagnetized(at_position: Vector3)
 signal sand_lifted(anchor: Vector3, peak_height: float)
 signal sculpt_shape_changed(new_shape: int)
 signal sculpt_preview_changed(active: bool)
+signal sculpt_snap_state_changed(snapped: bool)
+signal sculpt_committed(shape: int, snapped: bool)
 
 @export var move_speed: float = 6.8
 @export var sprint_speed: float = 10.5
@@ -86,6 +88,9 @@ var _last_landing_impact: float = 0.0
 var _peak_speed: float = 0.0
 var _carve_roll: float = 0.0
 var _controls_paused: bool = false
+var _movement_frozen: bool = false
+var _sculpt_snap_guide: Dictionary = {}
+var _sculpt_snapped: bool = false
 var _primary_lockout: bool = false
 var _vector_press_pending: bool = false
 var _vacuum_lockout: bool = false
@@ -193,7 +198,8 @@ func _physics_process(delta: float) -> void:
 	if _demag_sfx_cooldown > 0.0:
 		_demag_sfx_cooldown = maxf(_demag_sfx_cooldown - delta, 0.0)
 
-	_handle_movement(delta)
+	if not _movement_frozen:
+		_handle_movement(delta)
 	_handle_interaction_and_sculpting(delta)
 	_update_camera_feel(delta)
 
@@ -343,6 +349,26 @@ func set_controls_paused(paused: bool) -> void:
 		_jump_buffer_remaining = 0.0
 		_end_magnetic_lift()
 		cancel_sculpting()
+
+
+func set_movement_frozen(frozen: bool) -> void:
+	_movement_frozen = frozen
+	if frozen:
+		_jump_buffer_remaining = 0.0
+		if _sound_manager != null:
+			_sound_manager.stop_loops()
+
+
+func set_sculpt_snap_guide(guide: Dictionary) -> void:
+	_sculpt_snap_guide = guide
+	_sculpt_snapped = false
+
+
+func clear_sculpt_snap_guide() -> void:
+	_sculpt_snap_guide.clear()
+	if _sculpt_snapped:
+		_sculpt_snapped = false
+		sculpt_snap_state_changed.emit(false)
 
 
 func set_mouse_captured(captured: bool) -> void:
@@ -861,6 +887,16 @@ func _begin_vector_drag(hit_pos: Vector3) -> void:
 	else:
 		_sculpt_wall_curve = 0.0
 	_sculpt_ramp_height = 5.0
+	_sculpt_snapped = false
+
+	# If a tutorial snap guide is active for this tool and the player aimed near it, snap anchor & heading!
+	if not _sculpt_snap_guide.is_empty() and int(_sculpt_snap_guide.get("shape", -1)) == sculpt_shape:
+		var g_anchor: Vector3 = _sculpt_snap_guide.get("anchor", _sculpt_anchor)
+		var snap_r: float = float(_sculpt_snap_guide.get("snap_radius", 12.0))
+		if Vector2(_sculpt_anchor.x - g_anchor.x, _sculpt_anchor.z - g_anchor.z).length() <= snap_r:
+			_sculpt_anchor = _sand_terrain.clamp_world_pos_to_bounds(g_anchor)
+			_sculpt_forward = (_sculpt_snap_guide.get("forward", _sculpt_forward) as Vector3).normalized()
+			_sculpt_right = _sculpt_forward.cross(Vector3.UP).normalized()
 
 	_preview_dirty = true
 	_sand_terrain.begin_sculpt_preview()
@@ -899,19 +935,45 @@ func _update_vector_preview() -> void:
 		return
 	_preview_dirty = false
 	if heading_aligned_sculpt:
+		var now_snapped: bool = false
+		var use_curve: float = _sculpt_wall_curve
+		var use_height: float = _sculpt_ramp_height
+		if not _sculpt_snap_guide.is_empty() and int(_sculpt_snap_guide.get("shape", -1)) == sculpt_shape:
+			var g_anchor: Vector3 = _sculpt_snap_guide.get("anchor", Vector3.ZERO)
+			var anchor_close: bool = Vector2(_sculpt_anchor.x - g_anchor.x, _sculpt_anchor.z - g_anchor.z).length() <= 2.5
+			if anchor_close:
+				if sculpt_shape == SculptShape.WALL:
+					var target_c: float = float(_sculpt_snap_guide.get("target_curve", 0.0))
+					var tol_c: float = float(_sculpt_snap_guide.get("curve_tol", 0.25))
+					if absf(_sculpt_wall_curve - target_c) <= tol_c:
+						use_curve = target_c
+						now_snapped = true
+				elif sculpt_shape == SculptShape.RAMP:
+					var target_h: float = float(_sculpt_snap_guide.get("target_height", 5.5))
+					var tol_h: float = float(_sculpt_snap_guide.get("height_tol", 1.8))
+					if absf(_sculpt_ramp_height - target_h) <= tol_h:
+						use_height = target_h
+						now_snapped = true
+		if now_snapped != _sculpt_snapped:
+			_sculpt_snapped = now_snapped
+			sculpt_snap_state_changed.emit(now_snapped)
+
 		if sculpt_shape == SculptShape.WALL:
+			var prev_curve: float = _sculpt_wall_curve
+			_sculpt_wall_curve = use_curve
 			var pts: PackedVector3Array = _build_heading_wall_points()
+			_sculpt_wall_curve = prev_curve
 			_sculpt_points = pts
 			_sculpt_tip = pts[-1] if not pts.is_empty() else _sculpt_anchor
 			_sand_terrain.preview_sculpt_wall(pts, sculpt_wall_height, 1.05)
 		else:
-			var height_t: float = clampf((_sculpt_ramp_height - 2.2) / (9.5 - 2.2), 0.0, 1.0)
+			var height_t: float = clampf((use_height - 2.2) / (9.5 - 2.2), 0.0, 1.0)
 			var span: float = lerpf(11.0, 18.0, height_t)
 			var tip: Vector3 = _sand_terrain.clamp_world_pos_to_bounds(_sculpt_anchor + _sculpt_forward * span)
 			tip.y = _sand_terrain.get_height_at_world_pos(tip)
 			_sculpt_tip = tip
 			var base_y: float = _sand_terrain.get_height_at_world_pos(_sculpt_anchor)
-			_sand_terrain.preview_sculpt_ramp(_sculpt_anchor, tip, base_y + _sculpt_ramp_height, sculpt_ramp_half_width)
+			_sand_terrain.preview_sculpt_ramp(_sculpt_anchor, tip, base_y + use_height, sculpt_ramp_half_width)
 		return
 
 	if sculpt_shape == SculptShape.WALL:
@@ -950,10 +1012,13 @@ func _build_heading_wall_points() -> PackedVector3Array:
 
 
 func _commit_vector_drag() -> void:
+	var committed_shape: int = sculpt_shape
+	var was_snapped: bool = _sculpt_snapped
 	var result: Dictionary = _sand_terrain.commit_sculpt_preview(false)
 	_cancel_vector_drag()
 	if result.ok:
 		sand_raised.emit(_sculpt_tip)
+		sculpt_committed.emit(committed_shape, was_snapped)
 		if _sound_manager != null:
 			_sound_manager.play_deploy()
 
@@ -968,11 +1033,15 @@ func cancel_sculpting() -> void:
 
 func _cancel_vector_drag() -> void:
 	var was_dragging: bool = _sculpt_dragging
+	var was_snapped: bool = _sculpt_snapped
 	_sculpt_dragging = false
+	_sculpt_snapped = false
 	_sculpt_points.clear()
 	_preview_dirty = false
 	if _sand_terrain != null:
 		_sand_terrain.clear_sculpt_preview()
+	if was_snapped:
+		sculpt_snap_state_changed.emit(false)
 	if was_dragging:
 		sculpt_preview_changed.emit(false)
 
