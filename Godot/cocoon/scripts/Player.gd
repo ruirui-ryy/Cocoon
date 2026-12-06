@@ -66,6 +66,7 @@ var _last_air_kind: String = ""
 var _was_sliding: bool = false
 var _on_mag_curve: bool = false
 var _surface_contact_normal: Vector3 = Vector3.UP
+var _surface_contact_pos: Vector3 = Vector3.ZERO
 var _smoothed_normal: Vector3 = Vector3.UP
 var _slide_kick_cooldown: float = 0.0
 var _slope_deg: float = 0.0
@@ -229,6 +230,7 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	_slide_kick_cooldown = 0.0
 	_on_mag_curve = false
 	_surface_contact_normal = Vector3.UP
+	_surface_contact_pos = pos
 	_smoothed_normal = Vector3.UP
 	_slope_deg = 0.0
 	_surface_kind = "air"
@@ -475,6 +477,7 @@ func _handle_movement(delta: float) -> void:
 		_coyote_remaining = cfg.coyote_time
 	elif _on_mag_curve:
 		_surface_contact_normal = mag_contact.normal
+		_surface_contact_pos = mag_contact.pos
 		if not on_surface_now:
 			_resolve_surface_landing(pre_move_velocity, _surface_contact_normal, true, true, true, cfg)
 		else:
@@ -529,6 +532,7 @@ func _find_mag_curve_contact(slide_held: bool, cfg) -> Dictionary:
 		return {"active": false}
 
 	var best_normal: Vector3 = Vector3.ZERO
+	var best_pos: Vector3 = global_position
 	var best_alignment: float = -INF
 	var speed: float = velocity.length()
 	for i: int in range(get_slide_collision_count()):
@@ -537,14 +541,16 @@ func _find_mag_curve_contact(slide_held: bool, cfg) -> Dictionary:
 			if contact.get_collider(j) != _sand_terrain:
 				continue
 			var normal: Vector3 = contact.get_normal(j)
+			var pos: Vector3 = contact.get_position(j)
 			var alignment: float = normal.dot(_smoothed_normal)
 			if alignment > best_alignment and MovementSolverScript.can_adhere_magnetic_curve(
-				normal, speed, slide_held, _sand_terrain.is_magnetized_at_world_pos(contact.get_position(j)), cfg
+				normal, speed, slide_held, _sand_terrain.is_magnetized_at_world_pos(pos), cfg
 			):
 				best_normal = normal
+				best_pos = pos
 				best_alignment = alignment
 	if best_normal != Vector3.ZERO:
-		return {"active": true, "normal": best_normal}
+		return {"active": true, "normal": best_normal, "pos": best_pos}
 
 	if _on_mag_curve:
 		var origin: Vector3 = global_position + Vector3.UP * 0.5
@@ -553,26 +559,27 @@ func _find_mag_curve_contact(slide_held: bool, cfg) -> Dictionary:
 		if hit.get("collider") == _sand_terrain and MovementSolverScript.can_adhere_magnetic_curve(
 			hit.normal, speed, slide_held, _sand_terrain.is_magnetized_at_world_pos(hit.position), cfg
 		):
-			return {"active": true, "normal": hit.normal}
+			return {"active": true, "normal": hit.normal, "pos": hit.position}
 	return {"active": false}
 
 
 func _probe_ahead_surface(travel_vel: Vector3, floor_normal: Vector3, sand_floor: bool, cfg) -> Dictionary:
 	var horiz := Vector3(travel_vel.x, 0.0, travel_vel.z)
-	var horiz_speed: float = horiz.length()
-	if horiz_speed < 0.1:
+	var speed_3d: float = maxf(travel_vel.length(), 0.1)
+	if horiz.length() < 0.1:
 		return {"has_surface": true, "y_now": global_position.y, "y_ahead": global_position.y, "normal_ahead": floor_normal, "dt_look": cfg.launch_lookahead_time}
 
-	var dt_look: float = clampf(cfg.launch_lookahead_time, 0.55 / horiz_speed, 1.8 / horiz_speed)
-	var ahead_xz: Vector3 = global_position + horiz * dt_look
-	var y_now: float = global_position.y
-	if sand_floor and _sand_terrain != null and _sand_terrain.is_within_bounds(global_position):
-		y_now = _sand_terrain.get_height_at_world_pos(global_position)
+	var dt_look: float = clampf(cfg.launch_lookahead_time, minf(0.55 / speed_3d, cfg.launch_lookahead_time * 1.5), 1.8 / speed_3d)
+	var sample_origin: Vector3 = _surface_contact_pos if _on_mag_curve else global_position
+	var ahead_xz: Vector3 = sample_origin + horiz * dt_look
+	var y_now: float = sample_origin.y
+	if sand_floor and _sand_terrain != null and _sand_terrain.is_within_bounds(sample_origin):
+		y_now = _sand_terrain.get_height_at_world_pos(sample_origin)
 	else:
 		# The capsule stands above the surface directly below it on a slope.
 		# Measure clearance from that surface, in the same frame as the ahead hit.
 		var current_query := PhysicsRayQueryParameters3D.create(
-			global_position + Vector3.UP * 0.25, global_position + Vector3.DOWN * 0.75, collision_mask, [get_rid()]
+			sample_origin + Vector3.UP * 0.25, sample_origin + Vector3.DOWN * 0.75, collision_mask, [get_rid()]
 		)
 		var current_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(current_query)
 		if not current_hit.is_empty():

@@ -32,8 +32,9 @@ static func evaluate_natural_launch(
 	if cfg.enable_natural_launch and v_t.length() >= cfg.launch_min_speed and dt_look > 0.001:
 		var dn_dt: Vector3 = (n1 - n0) / dt_look
 		centripetal = v_t.dot(dn_dt)
-		var parabolic_y: float = surface_y_now + v_t.y * dt_look - 0.5 * air_gravity * cfg.launch_curvature_threshold * dt_look * dt_look
-		parabolic_gap = parabolic_y - surface_y_ahead if has_ahead_surface else 1.0
+		var normal_drop: float = ((surface_y_now + v_t.y * dt_look) - surface_y_ahead) * n0.y
+		var normal_pull: float = 0.5 * (air_gravity * n0.y + extra_adhesion) * cfg.launch_curvature_threshold * dt_look * dt_look
+		parabolic_gap = normal_drop - normal_pull if has_ahead_surface else 1.0
 		should_launch = centripetal >= normal_gravity * cfg.launch_curvature_threshold or parabolic_gap > cfg.launch_clearance_margin
 	return {
 		"should_launch": should_launch,
