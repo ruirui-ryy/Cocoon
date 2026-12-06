@@ -2,27 +2,32 @@
 
 const DEFAULTS := {
 	"enable_gravity_slide": true,
-	"enable_natural_launch": false,
+	"enable_natural_launch": true,
 	"enable_landing_conversion": false,
 	"enable_magnetic_curve": false,
 	"enable_wall_parkour": false,
 	"enable_banked_turn": false,
-	"gravity": 20.0,
+	"gravity": 30.0,
 	"run_speed": 9.5,
 	"ground_accel": 42.0,
 	"ground_friction": 28.0,
 	"overspeed_run_friction": 6.0,
-	"slide_friction_loose": 0.14,
-	"slide_friction_magnetized": 0.045,
+	"slide_friction_loose": 0.25,
+	"slide_friction_magnetized": 0.0,
 	"slide_air_drag_quad": 0.0045,
 	"slide_max_speed_safety": 42.0,
 	"slide_min_speed": 1.6,
-	"slide_carve_rate": 2.35,
+	"slide_carve_rate": 3.0,
 	"slide_carve_scrub": 0.06,
 	"slide_entry_boost": 1.4,
 	"slide_entry_cooldown": 0.55,
 	"normal_smooth_rate": 18.0,
-	"jump_velocity": 7.6,
+	"jump_velocity": 9.3,
+	"launch_min_speed": 10.5,
+	"launch_curvature_threshold": 0.85,
+	"launch_lookahead_time": 0.08,
+	"launch_grace_time": 0.12,
+	"launch_clearance_margin": 0.04,
 	"coyote_time": 0.12,
 	"jump_buffer_time": 0.12,
 	"air_accel": 12.0,
@@ -53,6 +58,11 @@ var slide_entry_boost: float = DEFAULTS.slide_entry_boost
 var slide_entry_cooldown: float = DEFAULTS.slide_entry_cooldown
 var normal_smooth_rate: float = DEFAULTS.normal_smooth_rate
 var jump_velocity: float = DEFAULTS.jump_velocity
+var launch_min_speed: float = DEFAULTS.launch_min_speed
+var launch_curvature_threshold: float = DEFAULTS.launch_curvature_threshold
+var launch_lookahead_time: float = DEFAULTS.launch_lookahead_time
+var launch_grace_time: float = DEFAULTS.launch_grace_time
+var launch_clearance_margin: float = DEFAULTS.launch_clearance_margin
 var coyote_time: float = DEFAULTS.coyote_time
 var jump_buffer_time: float = DEFAULTS.jump_buffer_time
 var air_accel: float = DEFAULTS.air_accel

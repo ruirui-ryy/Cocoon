@@ -23,6 +23,10 @@ const PARAMETERS := [
 	[&"slide_entry_boost", "入滑推力 (m/s)", 0.0, 5.0, 0.1, 1],
 	[&"slide_max_speed_safety", "滑行限速 (m/s)", 15.0, 65.0, 1.0, 0],
 	[&"run_speed", "跑步速度 (m/s)", 3.0, 16.0, 0.25, 2],
+	[&"launch_min_speed", "起飞最低速度 (m/s)", 4.0, 20.0, 0.5, 1],
+	[&"launch_curvature_threshold", "离地曲率阈值", 0.40, 1.50, 0.05, 2],
+	[&"launch_lookahead_time", "前瞻采样 (s)", 0.03, 0.18, 0.01, 2],
+	[&"jump_velocity", "跳跃初速 (m/s)", 5.0, 14.0, 0.1, 1],
 ]
 
 var _player: Player
@@ -35,6 +39,7 @@ var _readout: Label
 var _state: Label
 var _tools: Array[Label] = []
 var _slide_toggle: CheckBox
+var _launch_toggle: CheckBox
 var _sliders: Dictionary = {}
 var _values: Dictionary = {}
 
@@ -69,11 +74,26 @@ func _process(_delta: float) -> void:
 	_speed_bar.max_value = _player.movement_config.slide_max_speed_safety
 	_speed_bar.value = data.speed_3d
 	_state.text = "SLIDE" if data.is_sliding else ("RUN" if data.on_floor else "AIR")
+	if not data.on_floor:
+		match data.air_origin_kind:
+			"launch":
+				_state.text = "LAUNCH"
+			"jump":
+				_state.text = "JUMP"
 	_state.add_theme_color_override("font_color", ACCENT if data.is_sliding else MUTED)
 	_readout.text = "水平 %5.1f    垂直 %+5.1f m/s\n峰值 %5.1f m/s    坡度 %4.1f°\n%s    %+5.1f m/s²" % [
 		data.horiz_speed, data.vert_speed, data.peak_speed, data.slope_deg,
 		SURFACES.get(data.surface_kind, SURFACES.ground), data.accel_signed,
 	]
+	if not data.on_floor and data.air_origin_kind == "launch":
+		_readout.text += "\n起飞 %.1f m/s · %+.0f°" % [data.last_launch_speed, data.last_launch_angle_deg]
+	elif data.last_air_time > 0.0 and data.last_air_kind == "launch":
+		_readout.text += "\n上次起飞 %.1f m/s · %+.0f° · 距 %.1f m · %.2f s" % [
+			data.last_launch_speed, data.last_launch_angle_deg, data.last_air_distance, data.last_air_time,
+		]
+	elif data.last_air_time > 0.0:
+		_readout.text += "\n上次飞行 · 距 %.1f m · %.2f s" % [data.last_air_distance, data.last_air_time]
+
 
 
 func is_drawer_open() -> bool:
@@ -180,7 +200,11 @@ func _build_drawer() -> void:
 	_slide_toggle.text = "Layer 1 · 重力滑行 Gravity Slide"
 	_slide_toggle.toggled.connect(_set_gravity_slide)
 	content.add_child(_slide_toggle)
-	_label(content, "Layer 2 · 自然腾跃（计划）\nLayer 3 · 落地动量转换（计划）\nLayer 4 · 磁力曲线（计划）\nLayer 5 · 墙面跑酷（计划）\nLayer 6 · 倾斜转弯（计划）", 13, MUTED)
+	_launch_toggle = CheckBox.new()
+	_launch_toggle.text = "Layer 2 · 坡面自然弹射 Natural Launch"
+	_launch_toggle.toggled.connect(_set_natural_launch)
+	content.add_child(_launch_toggle)
+	_label(content, "Layer 3 · 落地动量转换（计划）\nLayer 4 · 磁力曲线（计划）\nLayer 5 · 墙面跑酷（计划）\nLayer 6 · 倾斜转弯（计划）", 13, MUTED)
 
 	content.add_child(HSeparator.new())
 	for parameter: Array in PARAMETERS:
@@ -230,7 +254,13 @@ func _set_gravity_slide(enabled: bool) -> void:
 		_player.movement_config.enable_gravity_slide = enabled
 
 
+func _set_natural_launch(enabled: bool) -> void:
+	if _player != null:
+		_player.movement_config.enable_natural_launch = enabled
+
+
 func _sync_parameters() -> void:
+	_launch_toggle.set_pressed_no_signal(_player.movement_config.enable_natural_launch)
 	_slide_toggle.set_pressed_no_signal(_player.movement_config.enable_gravity_slide)
 	for parameter: Array in PARAMETERS:
 		var key: StringName = parameter[0]

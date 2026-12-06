@@ -15,6 +15,7 @@ var _clip_avalanche_loop: AudioStreamWAV
 var _clip_slide_loop: AudioStreamWAV
 var _clip_demagnetize: AudioStreamWAV
 var _clip_pulverize: AudioStreamWAV
+var _clip_launch: AudioStreamWAV
 var _clip_jump: AudioStreamWAV
 var _clip_land: AudioStreamWAV
 var _clip_circuit_on: AudioStreamWAV
@@ -90,6 +91,11 @@ func play_pulverize() -> void:
 
 func play_jump() -> void:
 	_play_oneshot(_clip_jump, -10.0, _rng.randf_range(0.96, 1.06))
+
+
+func play_launch(speed: float = 15.0) -> void:
+	var strength: float = clampf((speed - 10.0) / 22.0, 0.0, 1.0)
+	_play_oneshot(_clip_launch, lerpf(-22.0, -15.0, strength), lerpf(0.94, 1.10, strength))
 
 
 func play_land(impact_speed: float) -> void:
@@ -174,6 +180,7 @@ func _synthesize_all_clips() -> void:
 	_clip_slide_loop = _make_slide_loop(1.0)
 	_clip_demagnetize = _make_demagnetize_clip(0.32)
 	_clip_pulverize = _make_pulverize_clip(0.55)
+	_clip_launch = _make_launch_clip(0.32)
 	_clip_jump = _make_jump_clip(0.16)
 	_clip_land = _make_land_clip(0.20)
 	_clip_circuit_on = _make_circuit_clip(true, 0.42)
@@ -312,6 +319,19 @@ func _make_jump_clip(duration: float) -> AudioStreamWAV:
 		var env: float = sin(PI * p) * (1.0 - p * 0.4)
 		lp = lerpf(lp, _rng.randf_range(-1.0, 1.0), 0.25)
 		samples[i] = clampf((sin(phase) * 0.45 + lp * 0.35) * env, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+
+func _make_launch_clip(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var filtered: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(n - 1)
+		filtered = lerpf(filtered, _rng.randf_range(-1.0, 1.0), lerpf(0.24, 0.06, t))
+		var envelope: float = smoothstep(0.0, 0.18, t) * (1.0 - smoothstep(0.18, 1.0, t))
+		samples[i] = filtered * envelope
 	return _build_wav(samples, false)
 
 

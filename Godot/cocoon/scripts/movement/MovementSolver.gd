@@ -8,6 +8,41 @@ static func project_onto_plane(v: Vector3, n: Vector3) -> Vector3:
 	return v - n * (v.dot(n) / normal_length_squared)
 
 
+static func evaluate_natural_launch(
+	velocity: Vector3,
+	surface_normal: Vector3,
+	ahead_normal: Vector3,
+	surface_y_now: float,
+	surface_y_ahead: float,
+	has_ahead_surface: bool,
+	dt_look: float,
+	cfg
+) -> Dictionary:
+	var n0: Vector3 = Vector3.UP if surface_normal.is_zero_approx() else surface_normal.normalized()
+	var n1: Vector3 = Vector3.UP if ahead_normal.is_zero_approx() else ahead_normal.normalized()
+	var v_t: Vector3 = project_onto_plane(velocity, n0)
+	var horiz_speed: float = Vector2(v_t.x, v_t.z).length()
+	var launch_angle_deg: float = rad_to_deg(atan2(v_t.y, maxf(horiz_speed, 0.001)))
+	var normal_gravity: float = maxf(cfg.gravity * n0.y, 0.0)
+	var centripetal: float = 0.0
+	var parabolic_gap: float = 0.0
+	var should_launch: bool = false
+	if cfg.enable_natural_launch and v_t.length() >= cfg.launch_min_speed and dt_look > 0.001:
+		var dn_dt: Vector3 = (n1 - n0) / dt_look
+		centripetal = v_t.dot(dn_dt)
+		var parabolic_y: float = surface_y_now + v_t.y * dt_look - 0.5 * cfg.gravity * cfg.launch_curvature_threshold * dt_look * dt_look
+		parabolic_gap = parabolic_y - surface_y_ahead if has_ahead_surface else 1.0
+		should_launch = centripetal >= normal_gravity * cfg.launch_curvature_threshold or parabolic_gap > cfg.launch_clearance_margin
+	return {
+		"should_launch": should_launch,
+		"launch_velocity": v_t,
+		"launch_angle_deg": launch_angle_deg,
+		"centripetal": centripetal,
+		"normal_gravity": normal_gravity,
+		"parabolic_gap": parabolic_gap,
+	}
+
+
 static func slope_angle_deg(n: Vector3) -> float:
 	return rad_to_deg(Vector3.UP.angle_to(n)) if not n.is_zero_approx() else 0.0
 

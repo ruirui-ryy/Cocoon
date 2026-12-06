@@ -16,6 +16,7 @@ func _ready() -> void:
 
 func _run() -> void:
 	_test_solver()
+	_test_natural_launch_solver()
 	var sand: SandTerrain = SandTerrain.new()
 	sand.grid_size = 32
 	sand.power_network_enabled = false
@@ -76,6 +77,30 @@ func _test_solver() -> void:
 	var clipped: Vector3 = MovementSolverScript.project_onto_plane(start, facet)
 	var restored: Vector3 = MovementSolverScript.preserve_seam_momentum(start.length(), clipped, facet, Vector3.UP)
 	_check(is_equal_approx(restored.length(), start.length()) and absf(restored.dot(facet)) < 0.0001, "seam restoration should recover minor clipping without leaving the tangent plane")
+
+
+func _test_natural_launch_solver() -> void:
+	var cfg = MovementConfigScript.new()
+	const LOOKAHEAD := 0.08
+	for degrees: float in [15.0, 25.0, 30.0]:
+		var normal: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(degrees))
+		var tangent: Vector3 = Vector3.FORWARD.rotated(Vector3.RIGHT, deg_to_rad(degrees)) * 15.0
+		var crest: Dictionary = MovementSolverScript.evaluate_natural_launch(tangent + normal * 2.0, normal, Vector3.UP, 0.0, 0.0, true, LOOKAHEAD, cfg)
+		_check(crest.should_launch and absf(crest.launch_angle_deg - degrees) < 0.01, "%.0f-degree crest should launch at its tangent angle" % degrees)
+		_check(crest.launch_velocity.is_equal_approx(tangent), "launch should preserve the true tangent velocity")
+		var straight: Dictionary = MovementSolverScript.evaluate_natural_launch(tangent, normal, normal, 0.0, tangent.y * LOOKAHEAD, true, LOOKAHEAD, cfg)
+		_check(not straight.should_launch, "a constant slope should hold contact")
+		var slow: Dictionary = MovementSolverScript.evaluate_natural_launch(tangent.normalized() * 7.0, normal, Vector3.UP, 0.0, 0.0, true, LOOKAHEAD, cfg)
+		_check(not slow.should_launch, "a slow approach should hold contact")
+
+	var flat: Dictionary = MovementSolverScript.evaluate_natural_launch(Vector3.FORWARD * 15.0, Vector3.UP, Vector3.UP, 0.0, 0.0, true, LOOKAHEAD, cfg)
+	_check(not flat.should_launch, "flat ground should hold contact")
+	var uphill: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(25.0))
+	var valley: Dictionary = MovementSolverScript.evaluate_natural_launch(Vector3.FORWARD * 15.0, Vector3.UP, uphill, 0.0, 0.3, true, LOOKAHEAD, cfg)
+	_check(not valley.should_launch, "a concave valley should hold contact")
+	cfg.enable_natural_launch = false
+	var disabled: Dictionary = MovementSolverScript.evaluate_natural_launch(Vector3.FORWARD * 15.0, Vector3.UP, Vector3.UP, 0.0, -1.0, false, LOOKAHEAD, cfg)
+	_check(not disabled.should_launch, "the Layer 2 toggle should suppress natural separation")
 
 
 func _slide(start: Vector3, normal: Vector3, steer: Vector3, magnetized: bool, cfg, frames: int) -> Vector3:
@@ -183,6 +208,8 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 	telemetry = player.get_movement_telemetry()
 	_check(not telemetry.on_floor and not telemetry.is_sliding and telemetry.vert_speed > 1.0, "jump should leave the downhill slide without sticking to the floor")
 
+	await _test_kicker_launch(player)
+
 	var hud: MovementPlaygroundHUDScript = playground.get_node("MovementPlaygroundHUD")
 	_key_event(KEY_TAB, true)
 	_key_event(KEY_TAB, false)
@@ -200,10 +227,11 @@ func _test_drop_in(player: Player, x: float, surface: String) -> float:
 	player.teleport_to(Vector3(x, 10.3, 26.0), 0.0)
 	await _physics_frames(35)
 	Input.action_press("move_forward")
-	await _physics_frames(18)
+	# Enter the deck lip below the launch speed so the run tests the slope itself.
+	await _physics_frames(11)
 	_key_event(KEY_C, true)
 	var slide_frames: int = 0
-	for i: int in range(58):
+	for i: int in range(94):
 		await get_tree().physics_frame
 		var data: Dictionary = player.get_movement_telemetry()
 		if data.is_sliding and data.surface_kind == surface:
@@ -215,6 +243,38 @@ func _test_drop_in(player: Player, x: float, surface: String) -> float:
 	return speed
 
 
+func _test_kicker_launch(player: Player) -> void:
+	player.teleport_to(Vector3(-9.0, 10.3, 26.0), 0.0)
+	await _physics_frames(35)
+	Input.action_press("move_forward")
+	await _physics_frames(11)
+	_key_event(KEY_C, true)
+	var trough_speed: float = 0.0
+	var launch: Dictionary = {}
+	for i: int in range(220):
+		await get_tree().physics_frame
+		var data: Dictionary = player.get_movement_telemetry()
+		if absf(player.global_position.z + 2.0) < 2.0 and data.is_sliding:
+			trough_speed = maxf(trough_speed, data.speed_3d)
+		if not data.on_floor and data.air_origin_kind == "launch":
+			launch = data
+			break
+	_key_event(KEY_C, false)
+	Input.action_release("move_forward")
+	_check(trough_speed > 15.0, "magnetic lane should build speed through the trough (%.2f m/s)" % trough_speed)
+	_check(not launch.is_empty() and player.global_position.z < -17.0 and launch.vert_speed > 2.0 and launch.last_launch_speed > 10.5 and launch.last_launch_angle_deg > 10.0,
+		"kicker should launch without jump input (position %s, telemetry %s)" % [player.global_position, launch])
+	if not launch.is_empty():
+		for i: int in range(120):
+			await get_tree().physics_frame
+			var data: Dictionary = player.get_movement_telemetry()
+			if data.on_floor:
+				break
+		var landing: Dictionary = player.get_movement_telemetry()
+		_check(landing.on_floor and landing.last_air_kind == "launch" and landing.last_air_time > 0.0 and landing.last_air_distance > 0.0,
+			"kicker landing should report launch flight time and distance")
+
+
 func _test_halfpipe() -> void:
 	var scene: PackedScene = load("res://scenes/tutorial/07_HalfPipe.tscn")
 	var room: Node3D = scene.instantiate()
@@ -222,6 +282,8 @@ func _test_halfpipe() -> void:
 	# Check the landing without letting the tutorial change the test scene.
 	room.set_physics_process(false)
 	var player: Player = room.get_node("Player")
+	_check(player.movement_config.gravity == 30.0 and player.movement_config.jump_velocity == 9.3 and player.movement_config.enable_natural_launch,
+		"HalfPipe should use the Layer 2 defaults")
 	_check(player.legacy_controls and player.lift_enabled, "HalfPipe should preserve its tutorial controls")
 	await _physics_frames(24)
 	Input.action_press("move_forward")
@@ -242,8 +304,8 @@ func _test_halfpipe() -> void:
 			_key_event(KEY_SPACE, false)
 		if pos.z <= -15.95:
 			height_at_edge = maxf(height_at_edge, pos.y)
-		if pos.z < -16.2 and pos.y >= 3.2 and player.is_on_floor():
-			landed = true
+		if pos.z < -16.2 and pos.y >= 3.2 and player.get_movement_telemetry().on_floor:
+			landed = player.get_movement_telemetry().last_air_kind == "jump"
 			break
 	_key_event(KEY_C, false)
 	_key_event(KEY_SPACE, false)

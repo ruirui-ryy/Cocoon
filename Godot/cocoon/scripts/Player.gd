@@ -14,6 +14,7 @@ signal target_prompt_changed(prompt_text: String)
 signal speed_changed(speed: float, is_sliding: bool)
 signal reset_requested
 signal jumped(from_position: Vector3, horizontal_speed: float)
+signal natural_launched(origin: Vector3, launch_velocity: Vector3, launch_angle_deg: float)
 signal sand_raised(at_position: Vector3)
 signal sand_demagnetized(at_position: Vector3)
 signal sand_lifted(anchor: Vector3, peak_height: float)
@@ -52,6 +53,15 @@ var _was_on_floor: bool = false
 var _coyote_remaining: float = 0.0
 var _jump_buffer_remaining: float = 0.0
 var _just_jumped: bool = false
+var _launch_grace_remaining: float = 0.0
+var _air_origin_kind: String = "fall"
+var _air_start_pos: Vector3 = Vector3.ZERO
+var _air_elapsed: float = 0.0
+var _last_launch_speed: float = 0.0
+var _last_launch_angle_deg: float = 0.0
+var _last_air_distance: float = 0.0
+var _last_air_time: float = 0.0
+var _last_air_kind: String = ""
 var _was_sliding: bool = false
 var _smoothed_normal: Vector3 = Vector3.UP
 var _slide_kick_cooldown: float = 0.0
@@ -193,6 +203,15 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	_just_jumped = false
 	_coyote_remaining = 0.0
 	_jump_buffer_remaining = 0.0
+	_launch_grace_remaining = 0.0
+	_air_origin_kind = "fall"
+	_air_start_pos = pos
+	_air_elapsed = 0.0
+	_last_launch_speed = 0.0
+	_last_launch_angle_deg = 0.0
+	_last_air_distance = 0.0
+	_last_air_time = 0.0
+	_last_air_kind = ""
 	_slide_kick_cooldown = 0.0
 	_smoothed_normal = Vector3.UP
 	_slope_deg = 0.0
@@ -216,6 +235,13 @@ func get_movement_telemetry() -> Dictionary:
 		"on_floor": _was_on_floor,
 		"accel_signed": _accel_signed,
 		"sculpt_shape": sculpt_shape,
+		"air_origin_kind": _air_origin_kind,
+		"last_launch_speed": _last_launch_speed,
+		"last_launch_angle_deg": _last_launch_angle_deg,
+		"last_air_distance": _last_air_distance,
+		"last_air_time": _last_air_time,
+		"last_air_kind": _last_air_kind,
+		"in_launch_grace": _launch_grace_remaining > 0.0,
 	}
 
 
@@ -267,7 +293,8 @@ func _adjust_brush_radius(delta_r: float) -> void:
 func _handle_movement(delta: float) -> void:
 	var cfg = movement_config
 	floor_max_angle = deg_to_rad(cfg.floor_max_angle_deg)
-	var on_floor_now: bool = _was_on_floor and is_on_floor()
+	_launch_grace_remaining = maxf(_launch_grace_remaining - delta, 0.0)
+	var on_floor_now: bool = _was_on_floor and is_on_floor() and _launch_grace_remaining <= 0.0
 	var jump_pressed: bool = not _controls_paused and Input.is_action_just_pressed("jump")
 	_jump_buffer_remaining = cfg.jump_buffer_time if jump_pressed else maxf(_jump_buffer_remaining - delta, 0.0)
 	_slide_kick_cooldown = maxf(_slide_kick_cooldown - delta, 0.0)
@@ -325,19 +352,49 @@ func _handle_movement(delta: float) -> void:
 	if on_floor_now:
 		velocity = solver_basis.inverse() * velocity
 
-	if (jump_pressed or _jump_buffer_remaining > 0.0) and (on_floor_now or _coyote_remaining > 0.0):
+	var launched: bool = false
+	var wants_jump: bool = jump_pressed or _jump_buffer_remaining > 0.0
+	# An explicit jump keeps priority when the player reaches a crest on the same tick.
+	if on_floor_now and not wants_jump and cfg.enable_natural_launch and velocity.length_squared() >= cfg.launch_min_speed * cfg.launch_min_speed:
+		var probe: Dictionary = _probe_ahead_surface(velocity, floor_normal, sand_floor, cfg)
+		# Use the smoothed sand normal across terrain facets and the contact normal on static ramps.
+		var launch_normal: Vector3 = n if sand_floor else floor_normal
+		var launch: Dictionary = MovementSolverScript.evaluate_natural_launch(
+			velocity, launch_normal, probe.normal_ahead, probe.y_now, probe.y_ahead, probe.has_surface, probe.dt_look, cfg
+		)
+		if launch.should_launch:
+			launched = true
+			velocity = launch.launch_velocity
+			_is_sliding = false
+			_was_sliding = false
+			_coyote_remaining = 0.0
+			_launch_grace_remaining = cfg.launch_grace_time
+			floor_snap_length = 0.0
+			_air_origin_kind = "launch"
+			_air_start_pos = global_position
+			_air_elapsed = 0.0
+			_last_launch_speed = velocity.length()
+			_last_launch_angle_deg = launch.launch_angle_deg
+			natural_launched.emit(global_position, velocity, _last_launch_angle_deg)
+			if _sound_manager != null:
+				_sound_manager.play_launch(_last_launch_speed)
+
+	if wants_jump and (on_floor_now or _coyote_remaining > 0.0):
 		velocity.y = maxf(velocity.y, 0.0) + cfg.jump_velocity
 		_is_sliding = false
 		_coyote_remaining = 0.0
 		_jump_buffer_remaining = 0.0
 		_just_jumped = true
+		_air_origin_kind = "jump"
+		_air_start_pos = global_position
+		_air_elapsed = 0.0
 		jumped.emit(global_position, Vector2(velocity.x, velocity.z).length())
 		if _sound_manager != null:
 			_sound_manager.play_jump()
 
 	var ground_gravity: Vector3 = MovementSolverScript.project_onto_plane(Vector3.DOWN * cfg.gravity, n)
 	floor_snap_length = 0.25
-	if _just_jumped:
+	if _just_jumped or launched or _launch_grace_remaining > 0.0:
 		floor_snap_length = 0.0
 	elif _is_sliding and ground_gravity.dot(velocity) > 0.0:
 		tangent_speed = velocity.length()
@@ -350,14 +407,19 @@ func _handle_movement(delta: float) -> void:
 	var pre_move_vy: float = velocity.y
 	var pre_tangent_speed: float = velocity.length()
 	move_and_slide()
-	if on_floor_now and not _just_jumped and not lifted_by_sand and not is_on_floor():
+	if on_floor_now and not _just_jumped and not launched and not lifted_by_sand and _launch_grace_remaining <= 0.0 and not is_on_floor():
 		apply_floor_snap()
 
-	var landed: bool = is_on_floor() and not on_floor_now
-	if is_on_floor():
+	var grounded: bool = is_on_floor() and _launch_grace_remaining <= 0.0 and not launched
+	var landed: bool = grounded and not on_floor_now
+	if grounded:
 		var new_floor_normal: Vector3 = get_floor_normal()
 		var new_sand_floor: bool = _has_sand_floor()
 		if landed:
+			_last_air_time = _air_elapsed
+			_last_air_distance = Vector2(global_position.x - _air_start_pos.x, global_position.z - _air_start_pos.z).length()
+			_last_air_kind = _air_origin_kind
+			_air_elapsed = 0.0
 			_smoothed_normal = _sample_ground_normal(new_floor_normal, new_sand_floor)
 			_slope_deg = MovementSolverScript.slope_angle_deg(_smoothed_normal)
 			if pre_move_vy < -3.0 and _sound_manager != null:
@@ -375,16 +437,57 @@ func _handle_movement(delta: float) -> void:
 			_surface_kind = "magnetized" if _sand_terrain.is_magnetized_at_world_pos(global_position) else "loose"
 		_coyote_remaining = cfg.coyote_time
 	else:
+		if on_floor_now and not _just_jumped and not launched:
+			_air_origin_kind = "fall"
+			_air_start_pos = global_position
+			_air_elapsed = 0.0
+		_air_elapsed += delta
 		_surface_kind = "air"
 		_slope_deg = 0.0
 		_is_sliding = false
-		if on_floor_now and not _just_jumped:
+		if on_floor_now and not _just_jumped and not launched:
 			_coyote_remaining = cfg.coyote_time
 		else:
 			_coyote_remaining = maxf(_coyote_remaining - delta, 0.0)
 
 	_was_sliding = _is_sliding
-	_was_on_floor = is_on_floor()
+	_was_on_floor = grounded
+
+
+func _probe_ahead_surface(travel_vel: Vector3, floor_normal: Vector3, sand_floor: bool, cfg) -> Dictionary:
+	var horiz := Vector3(travel_vel.x, 0.0, travel_vel.z)
+	var horiz_speed: float = horiz.length()
+	if horiz_speed < 0.1:
+		return {"has_surface": true, "y_now": global_position.y, "y_ahead": global_position.y, "normal_ahead": floor_normal, "dt_look": cfg.launch_lookahead_time}
+
+	var dt_look: float = clampf(cfg.launch_lookahead_time, 0.55 / horiz_speed, 1.8 / horiz_speed)
+	var ahead_xz: Vector3 = global_position + horiz * dt_look
+	var y_now: float = global_position.y
+	if sand_floor and _sand_terrain != null and _sand_terrain.is_within_bounds(global_position):
+		y_now = _sand_terrain.get_height_at_world_pos(global_position)
+	else:
+		# The capsule stands above the surface directly below it on a slope.
+		# Measure clearance from that surface, in the same frame as the ahead hit.
+		var current_query := PhysicsRayQueryParameters3D.create(
+			global_position + Vector3.UP * 0.25, global_position + Vector3.DOWN * 0.75, collision_mask, [get_rid()]
+		)
+		var current_hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(current_query)
+		if not current_hit.is_empty():
+			y_now = current_hit.position.y
+	var ray_start := Vector3(ahead_xz.x, y_now + maxf(travel_vel.y * dt_look, 0.0) + 2.5, ahead_xz.z)
+	var query := PhysicsRayQueryParameters3D.create(ray_start, ray_start + Vector3.DOWN * 8.0, collision_mask, [get_rid()])
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+
+	var has_surface: bool = not hit.is_empty()
+	var y_ahead: float = hit.position.y if has_surface else y_now
+	var normal_ahead: Vector3 = hit.normal if has_surface else floor_normal
+	if _sand_terrain != null and _sand_terrain.is_within_bounds(ahead_xz):
+		var terrain_y: float = _sand_terrain.get_height_at_world_pos(ahead_xz)
+		if not has_surface or hit.collider == _sand_terrain or y_ahead < terrain_y - 0.1:
+			has_surface = true
+			y_ahead = terrain_y
+			normal_ahead = _sand_terrain.get_smooth_normal_at_world_pos(ahead_xz, 0.50)
+	return {"has_surface": has_surface, "y_now": y_now, "y_ahead": y_ahead, "normal_ahead": normal_ahead, "dt_look": dt_look}
 
 
 func _has_sand_floor() -> bool:

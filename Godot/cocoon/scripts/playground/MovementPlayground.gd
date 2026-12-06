@@ -79,15 +79,21 @@ func teleport_to_zone(zone: int) -> void:
 
 
 func _preset_elevation(x: float, z: float) -> float:
-	var slope_weight: float = _zone_weight(x, -14.0, -13.0, 3.0, 4.0) * _zone_weight(z, -26.0, -24.0, 25.0, 29.0)
+	var slope_weight: float = _zone_weight(x, -14.0, -13.0, 3.0, 4.0) * _zone_weight(z, -27.0, -25.0, 25.0, 29.0)
 	var slope_y: float
 	if z >= -2.0:
 		var t: float = clampf((z + 2.0) / 26.0, 0.0, 1.0)
 		# Cubic Hermite, level at the trough and still sloped at the deck.
 		slope_y = -1.5 + 10.5 * t * t * (3.0 - 2.0 * t) + 8.32 * t * t * (t - 1.0)
 		slope_y += maxf(z - 24.0, 0.0) * 0.32
+	elif z >= -20.0:
+		var distance: float = -z - 2.0
+		# Ease into a constant 27-degree ramp over the first 8 meters.
+		var entry: float = minf(distance, 8.0) / 8.0
+		var rise: float = 8.0 * entry * entry * (entry - 0.5 * entry * entry)
+		slope_y = -1.5 + tan(deg_to_rad(27.0)) * (rise + maxf(distance - 8.0, 0.0))
 	else:
-		slope_y = lerpf(-1.5, 7.0, smoothstep(-2.0, 24.0, -z))
+		slope_y = lerpf(5.63, 0.0, smoothstep(20.0, 25.0, -z))
 
 	var roller_weight: float = _zone_weight(x, -29.0, -28.0, -16.0, -15.0) * _zone_weight(z, -28.0, -26.0, 24.0, 26.0)
 	var roller_y: float = 2.4 * cos((z - 20.0) * TAU / 16.0)
