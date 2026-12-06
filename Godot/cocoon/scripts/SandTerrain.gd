@@ -638,35 +638,52 @@ func reset_world_origin_offset() -> void:
 
 
 func shift_window_z(shift_rows: int, dy_shift: float, sample_row_cell: Callable) -> void:
-	shift_rows = clampi(shift_rows, 0, grid_size)
-	if shift_rows <= 0:
+	shift_window_2d(0, shift_rows, dy_shift, sample_row_cell)
+
+
+func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: Callable) -> void:
+	var gs: int = grid_size
+	shift_x = clampi(shift_x, -gs, gs)
+	shift_z = clampi(shift_z, -gs, gs)
+	if shift_x == 0 and shift_z == 0:
 		return
 
-	var gs: int = grid_size
-	for z: int in range(gs - 1, shift_rows - 1, -1):
-		var dst_row: int = z * gs
-		var src_row: int = (z - shift_rows) * gs
-		for x: int in range(gs):
-			var dst: int = dst_row + x
-			var src: int = src_row + x
-			heights[dst] = clampf(heights[src] + dy_shift, minimum_height, maximum_height)
-			magnetized[dst] = magnetized[src]
-			powered[dst] = powered[src]
-			_height_velocity[dst] = _height_velocity[src]
-			_delta_heights[dst] = 0.0
+	var z_start: int = gs - 1 if shift_z > 0 else 0
+	var z_end: int = -1 if shift_z > 0 else gs
+	var z_step: int = -1 if shift_z > 0 else 1
 
-	for z: int in range(shift_rows):
+	var x_start: int = gs - 1 if shift_x > 0 else 0
+	var x_end: int = -1 if shift_x > 0 else gs
+	var x_step: int = -1 if shift_x > 0 else 1
+
+	var z: int = z_start
+	while z != z_end:
+		var src_z: int = z - shift_z
+		var dst_row: int = z * gs
 		var vz: float = float(z) * cell_size - _half_span
-		var row: int = z * gs
-		for x: int in range(gs):
-			var vx: float = float(x) * cell_size - _half_span
-			var idx: int = row + x
-			var sample: Vector2 = sample_row_cell.call(vx, vz)
-			heights[idx] = clampf(sample.x, minimum_height, maximum_height)
-			magnetized[idx] = clampf(sample.y, 0.0, 1.0)
-			powered[idx] = 0
-			_height_velocity[idx] = 0.0
-			_delta_heights[idx] = 0.0
+		var z_in: bool = src_z >= 0 and src_z < gs
+		var src_row: int = src_z * gs
+		var x: int = x_start
+		while x != x_end:
+			var src_x: int = x - shift_x
+			var dst: int = dst_row + x
+			if z_in and src_x >= 0 and src_x < gs:
+				var src: int = src_row + src_x
+				heights[dst] = clampf(heights[src] + dy_shift, minimum_height, maximum_height)
+				magnetized[dst] = magnetized[src]
+				powered[dst] = powered[src]
+				_height_velocity[dst] = _height_velocity[src]
+				_delta_heights[dst] = 0.0
+			else:
+				var vx: float = float(x) * cell_size - _half_span
+				var sample: Vector2 = sample_cell.call(vx, vz)
+				heights[dst] = clampf(sample.x, minimum_height, maximum_height)
+				magnetized[dst] = clampf(sample.y, 0.0, 1.0)
+				powered[dst] = 0
+				_height_velocity[dst] = 0.0
+				_delta_heights[dst] = 0.0
+			x += x_step
+		z += z_step
 
 	if _erupt_active:
 		var kept_indices := PackedInt32Array()
@@ -678,16 +695,15 @@ func shift_window_z(shift_rows: int, dy_shift: float, sample_row_cell: Callable)
 		var max_z: int = -1
 		for i: int in range(_erupt_indices.size()):
 			var old_idx: int = _erupt_indices[i]
-			var ox: int = old_idx % gs
-			var oz: int = old_idx / gs
-			var new_z: int = oz + shift_rows
-			if new_z >= gs:
+			var new_x: int = (old_idx % gs) + shift_x
+			var new_z: int = (old_idx / gs) + shift_z
+			if new_x < 0 or new_x >= gs or new_z < 0 or new_z >= gs:
 				continue
-			kept_indices.append(new_z * gs + ox)
+			kept_indices.append(new_z * gs + new_x)
 			kept_start_h.append(_erupt_start_h[i] + dy_shift)
 			kept_delta_h.append(_erupt_delta_h[i])
-			if ox < min_x: min_x = ox
-			if ox > max_x: max_x = ox
+			if new_x < min_x: min_x = new_x
+			if new_x > max_x: max_x = new_x
 			if new_z < min_z: min_z = new_z
 			if new_z > max_z: max_z = new_z
 		if kept_indices.is_empty():
@@ -701,15 +717,20 @@ func shift_window_z(shift_rows: int, dy_shift: float, sample_row_cell: Callable)
 			_erupt_min_z = min_z
 			_erupt_max_z = max_z
 
-	if _active_max_z >= _active_min_z:
-		var new_active_min_z: int = _active_min_z + shift_rows
-		if new_active_min_z >= gs:
+	if _active_max_x >= _active_min_x and _active_max_z >= _active_min_z:
+		var nx0: int = _active_min_x + shift_x
+		var nx1: int = _active_max_x + shift_x
+		var nz0: int = _active_min_z + shift_z
+		var nz1: int = _active_max_z + shift_z
+		if nx1 < 0 or nx0 >= gs or nz1 < 0 or nz0 >= gs:
 			_clear_active_rect()
 		else:
-			_active_min_z = clampi(new_active_min_z, 0, gs - 1)
-			_active_max_z = clampi(_active_max_z + shift_rows, 0, gs - 1)
+			_active_min_x = clampi(nx0, 0, gs - 1)
+			_active_max_x = clampi(nx1, 0, gs - 1)
+			_active_min_z = clampi(nz0, 0, gs - 1)
+			_active_max_z = clampi(nz1, 0, gs - 1)
 
-	set_world_origin_offset(_world_origin_offset - Vector3(0.0, dy_shift, float(shift_rows) * cell_size))
+	set_world_origin_offset(_world_origin_offset - Vector3(float(shift_x) * cell_size, dy_shift, float(shift_z) * cell_size))
 	_rebuild_mesh_region(0, gs - 1, 0, gs - 1, true)
 	_clear_mesh_dirty_rect()
 	is_dirty = false
@@ -2052,9 +2073,9 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		for p: Vector3 in sm_pts:
 			pts_xz.append(_vector_local_xz(p))
 			pt_bases.append(_vector_base_height(p))
-		var clamped_rise: float = clampf(wall_height, 0.8, 12.0)
+		var clamped_rise: float = clampf(wall_height, 0.8, 15.0)
 		var crest_hw: float = maxf(half_thickness * 0.65, 0.55)
-		var slope_run: float = maxf(clamped_rise * 0.62, half_thickness * 2.1)
+		var slope_run: float = maxf(clamped_rise * 0.58, half_thickness * 2.1)
 		var outer_hw: float = crest_hw + slope_run
 		var bounds: Rect2i = _vector_grid_bounds(pts_xz, outer_hw + cell_size)
 		var blur_x0: int = maxi(bounds.position.x - 2, 0)
@@ -2071,12 +2092,17 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 			for x: int in range(bounds.position.x, bounds.end.x + 1):
 				var vx: float = float(x) * cell_size - _half_span
 				var idx: int = row + x
-				var db: Vector2 = _nearest_polyline_dist_and_base(Vector2(vx, vz), pts_xz, pt_bases)
-				if db.x >= outer_hw:
+				var db: Vector3 = _nearest_polyline_sample(Vector2(vx, vz), pts_xz, pt_bases)
+				# Taper start/end tips so players enter and exit smoothly, while keeping mid-wall tall to prevent fly-over.
+				var end_env: float = smoothstep(0.0, 0.20, db.z) * (1.0 - smoothstep(0.80, 1.0, db.z))
+				var local_outer_hw: float = outer_hw * lerpf(0.62, 1.0, end_env)
+				if db.x >= local_outer_hw:
 					continue
-				var u: float = clampf((outer_hw - db.x) / maxf(slope_run, 0.05), 0.0, 1.0)
+				var local_slope_run: float = slope_run * lerpf(0.62, 1.0, end_env)
+				var u: float = clampf((local_outer_hw - db.x) / maxf(local_slope_run, 0.05), 0.0, 1.0)
 				var w: float = pow(u, 2.5)
-				var target_h: float = clampf(db.y + clamped_rise, minimum_height, maximum_height)
+				var local_rise: float = clamped_rise * lerpf(0.24, 1.0, end_env)
+				var target_h: float = clampf(db.y + local_rise, minimum_height, maximum_height)
 				_preview_add[idx] = clampf(maxf(target_h - heights[idx], 0.0) * w, 0.0, maxf(maximum_height - heights[idx], 0.0))
 
 		var bw: int = blur_x1 - blur_x0 + 1
@@ -2333,14 +2359,16 @@ func _vector_grid_bounds(pts_xz: PackedVector2Array, padding: float) -> Rect2i:
 	return Rect2i(min_x, min_z, max_x - min_x, max_z - min_z)
 
 
-func _nearest_polyline_dist_and_base(p: Vector2, pts_xz: PackedVector2Array, pt_bases: PackedFloat32Array) -> Vector2:
+func _nearest_polyline_sample(p: Vector2, pts_xz: PackedVector2Array, pt_bases: PackedFloat32Array) -> Vector3:
 	if pts_xz.is_empty():
-		return Vector2(INF, 0.0)
+		return Vector3(INF, 0.0, 0.5)
 	if pts_xz.size() == 1:
-		return Vector2(p.distance_to(pts_xz[0]), pt_bases[0])
+		return Vector3(p.distance_to(pts_xz[0]), pt_bases[0], 0.5)
 
 	var nearest_squared: float = INF
 	var base_y: float = pt_bases[0]
+	var along_t: float = 0.0
+	var seg_count: float = float(pts_xz.size() - 1)
 	for i: int in range(pts_xz.size() - 1):
 		var segment: Vector2 = pts_xz[i + 1] - pts_xz[i]
 		var length_squared: float = segment.length_squared()
@@ -2350,7 +2378,8 @@ func _nearest_polyline_dist_and_base(p: Vector2, pts_xz: PackedVector2Array, pt_
 		if dist_squared < nearest_squared:
 			nearest_squared = dist_squared
 			base_y = lerpf(pt_bases[i], pt_bases[i + 1], t)
-	return Vector2(sqrt(nearest_squared), base_y)
+			along_t = (float(i) + t) / seg_count
+	return Vector3(sqrt(nearest_squared), base_y, clampf(along_t, 0.0, 1.0))
 
 
 func commit_sculpt_preview(immediate: bool = false) -> Dictionary:

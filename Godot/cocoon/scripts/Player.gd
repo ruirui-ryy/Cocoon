@@ -40,10 +40,10 @@ signal sculpt_preview_changed(active: bool)
 @export var lift_drag_sensitivity: float = 6.2
 @export var auto_slide: bool = false
 @export var enable_fall_respawn: bool = true
-@export var sculpt_wall_height: float = 6.5
+@export var sculpt_wall_height: float = 8.5
 @export var sculpt_ramp_half_width: float = 2.2
 @export var heading_aligned_sculpt: bool = true
-@export var sculpt_wall_length: float = 28.0
+@export var sculpt_wall_length: float = 34.0
 
 var brush_radius: float = 3.0
 var sculpt_shape: int = SculptShape.RAMP
@@ -933,7 +933,7 @@ func _build_heading_wall_points() -> PackedVector3Array:
 	var steps: int = 13
 	var total_len: float = maxf(sculpt_wall_length, 8.0)
 	var step_len: float = total_len / float(steps)
-	var max_turn_rad: float = deg_to_rad(56.0)
+	var max_turn_rad: float = deg_to_rad(72.0)
 	var total_turn: float = _sculpt_wall_curve * max_turn_rad
 
 	var cursor: Vector3 = _sculpt_anchor

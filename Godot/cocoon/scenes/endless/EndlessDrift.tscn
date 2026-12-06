@@ -60,7 +60,7 @@ position = Vector3(0, 8, 34)
 lift_enabled = false
 ray_length = 80.0
 enable_fall_respawn = false
-sculpt_wall_height = 6.8
+sculpt_wall_height = 9.5
 sculpt_ramp_half_width = 2.6
 
 [node name="SoundManager" type="Node" parent="."]

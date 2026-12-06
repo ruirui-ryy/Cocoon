@@ -5,10 +5,10 @@ const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectib
 const EndlessHUDScript = preload("res://scripts/endless/EndlessHUD.gd")
 const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
 
-const SHIFT_ROWS: int = 24
-const START_LOCAL_Z: float = 34.0
+const SHIFT_THRESHOLD_CELLS: int = 20
+const LEAD_OFFSET_METERS: float = 24.0
 const INITIAL_WORLD_OFFSET_Y: float = -4.0
-const STORM_START_BEHIND: float = 24.0
+const STORM_START_BEHIND: float = 26.0
 const STORM_BASE_SPEED: float = 11.0
 const STORM_MAX_SPEED: float = 22.0
 const STORM_SPEED_RAMP_DIST: float = 1500.0
@@ -40,6 +40,7 @@ var _pause_open: bool = false
 var _slowmo_sculpt_enabled: bool = false
 var _sculpt_preview_active: bool = false
 
+var _player_s: float = 0.0
 var _distance: float = 0.0
 var _score: int = 0
 var _combo: int = 1
@@ -48,7 +49,7 @@ var _combo_timer: float = 0.0
 var _best_score: int = 0
 var _best_distance: float = 0.0
 
-var _storm_local_z: float = START_LOCAL_Z + STORM_START_BEHIND
+var _storm_s: float = -STORM_START_BEHIND
 var _prev_player_pos: Vector3 = Vector3.ZERO
 var _mag_curve_elapsed: float = 0.0
 var _high_speed_elapsed: float = 0.0
@@ -80,7 +81,8 @@ func _ready() -> void:
 	_player.lift_enabled = false
 	_player.ray_length = 80.0
 	_player.sculpt_ramp_half_width = 2.6
-	_player.sculpt_wall_height = 6.8
+	_player.sculpt_wall_height = 9.5
+	_player.sculpt_wall_length = 36.0
 
 	_player.natural_launched.connect(_on_player_natural_launched)
 	_player.landed_with_momentum.connect(_on_player_landed_with_momentum)
@@ -138,19 +140,20 @@ func _physics_process(delta: float) -> void:
 	if not _run_active or _game_over or _pause_open:
 		return
 
-	_check_world_window_shift()
+	_update_player_s()
+	_check_world_window_shift_2d()
 	_update_distance_and_tricks(delta)
 	_check_collectibles()
 	_update_sandstorm(delta)
 
-	var storm_dist: float = maxf(_storm_local_z - _player.global_position.z, 0.0)
+	var storm_dist: float = maxf(_player_s - _storm_s, 0.0)
 	var combo_ratio: float = clampf(_combo_timer / COMBO_DURATION, 0.0, 1.0) if _combo > 1 else 0.0
 	_hud.update_run_state(_distance, _score, _combo, combo_ratio, storm_dist)
 
 	var avalanche_prox: float = clampf(1.0 - storm_dist / 42.0, 0.0, 1.0)
 	_sound.set_avalanche_loop(maxf(_sand_terrain.active_collapse_intensity, avalanche_prox * 0.85))
 
-	if _storm_local_z <= _player.global_position.z + 1.5:
+	if _storm_s >= _player_s - 1.5:
 		_trigger_game_over("被坍塌沙暴吞没")
 		return
 
@@ -173,11 +176,13 @@ func _start_new_run() -> void:
 	_spawned_segments.clear()
 	_clear_all_props()
 
-	_world_offset = Vector3(0.0, INITIAL_WORLD_OFFSET_Y, -START_LOCAL_Z)
+	# Place the initial 128m x 128m window slightly ahead of world (0, 0) along -Z.
+	_world_offset = Vector3(0.0, INITIAL_WORLD_OFFSET_Y, -LEAD_OFFSET_METERS)
 	_sand_terrain.reset_world_origin_offset()
 	_sand_terrain.set_world_origin_offset(_world_offset)
 	_sand_terrain.set_terrain_preset(_initial_height_sample, _initial_mag_sample)
 
+	_player_s = 0.0
 	_distance = 0.0
 	_score = 0
 	_combo = 1
@@ -185,9 +190,9 @@ func _start_new_run() -> void:
 	_combo_timer = 0.0
 	_mag_curve_elapsed = 0.0
 	_high_speed_elapsed = 0.0
-	_storm_local_z = START_LOCAL_Z + STORM_START_BEHIND
+	_storm_s = -STORM_START_BEHIND
 
-	var spawn_local := Vector3(0.0, 0.0, START_LOCAL_Z)
+	var spawn_local := Vector3(0.0, 0.0, LEAD_OFFSET_METERS)
 	spawn_local.y = _sand_terrain.get_height_at_world_pos(spawn_local) + 0.9
 	_player.teleport_to(spawn_local, 0.0)
 	_player.reset_peak_speed()
@@ -204,13 +209,11 @@ func _start_new_run() -> void:
 
 
 func _initial_height_sample(local_x: float, local_z: float) -> float:
-	var sample: Vector2 = _sample_local_terrain(local_x, local_z)
-	return sample.x
+	return _sample_local_terrain(local_x, local_z).x
 
 
 func _initial_mag_sample(local_x: float, local_z: float) -> bool:
-	var sample: Vector2 = _sample_local_terrain(local_x, local_z)
-	return sample.y >= 0.5
+	return _sample_local_terrain(local_x, local_z).y >= 0.5
 
 
 func _sample_local_terrain(local_x: float, local_z: float) -> Vector2:
@@ -220,20 +223,40 @@ func _sample_local_terrain(local_x: float, local_z: float) -> Vector2:
 	return Vector2(sample.x - _world_offset.y, sample.y)
 
 
-func _check_world_window_shift() -> void:
-	var dz_shift: float = float(SHIFT_ROWS) * _sand_terrain.cell_size
-	if _player.global_position.z > START_LOCAL_Z - dz_shift:
+func _update_player_s() -> void:
+	var wx: float = _player.global_position.x + _world_offset.x
+	var wz: float = _player.global_position.z + _world_offset.z
+	var sd: Vector2 = _generator.project_world_xz(wx, wz)
+	_player_s = sd.x
+
+
+func _check_world_window_shift_2d() -> void:
+	# Bias window center LEAD_OFFSET_METERS ahead along the current canyon tangent so visibility is maximized in ANY direction!
+	var frame: Dictionary = _generator.get_spine_frame(_player_s)
+	var tangent: Vector2 = frame["tangent"]
+	var desired_local_x: float = -tangent.x * LEAD_OFFSET_METERS
+	var desired_local_z: float = -tangent.y * LEAD_OFFSET_METERS
+
+	var cell: float = _sand_terrain.cell_size
+	var err_x_cells: int = int(round((desired_local_x - _player.global_position.x) / cell))
+	var err_z_cells: int = int(round((desired_local_z - _player.global_position.z) / cell))
+	if abs(err_x_cells) < SHIFT_THRESHOLD_CELLS and abs(err_z_cells) < SHIFT_THRESHOLD_CELLS:
 		return
 
-	var dy_shift: float = dz_shift * EndlessTerrainGeneratorScript.BASE_SLOPE_GRADE
-	var shift_vec := Vector3(0.0, dy_shift, dz_shift)
+	var shift_x: int = clampi(err_x_cells, -48, 48)
+	var shift_z: int = clampi(err_z_cells, -48, 48)
+	var dx_shift: float = float(shift_x) * cell
+	var dz_shift: float = float(shift_z) * cell
 
-	# Update world_offset before sampling new front rows so new cells match world coords seamlessly.
+	# Keep local terrain height at the player centered near +4m so we never hit vertical bounds.
+	var target_world_offset_y: float = _generator.get_base_height_at_s(_player_s) + INITIAL_WORLD_OFFSET_Y
+	var dy_shift: float = _world_offset.y - target_world_offset_y
+	var shift_vec := Vector3(dx_shift, dy_shift, dz_shift)
+
 	_world_offset -= shift_vec
-	_sand_terrain.shift_window_z(SHIFT_ROWS, dy_shift, _sample_local_terrain)
+	_sand_terrain.shift_window_2d(shift_x, shift_z, dy_shift, _sample_local_terrain)
 	_player.apply_world_origin_shift(shift_vec)
 	_prev_player_pos += shift_vec
-	_storm_local_z += dz_shift
 
 	for item: Node3D in _collectibles:
 		if is_instance_valid(item):
@@ -247,11 +270,11 @@ func _check_world_window_shift() -> void:
 
 
 func _spawn_visible_segments() -> void:
-	var half_span: float = float(_sand_terrain.grid_size - 1) * 0.5 * _sand_terrain.cell_size
-	var front_world_z: float = -half_span + _world_offset.z - 20.0
-	if front_world_z >= EndlessTerrainGeneratorScript.START_SAFE_Z:
+	var horizon_s: float = _player_s + 135.0
+	_generator.ensure_s_coverage(horizon_s + 40.0)
+	if horizon_s < EndlessTerrainGeneratorScript.START_SAFE_S:
 		return
-	var max_seg: int = int(floor((EndlessTerrainGeneratorScript.START_SAFE_Z - front_world_z) / EndlessTerrainGeneratorScript.SEGMENT_LENGTH)) + 1
+	var max_seg: int = int(floor((horizon_s - EndlessTerrainGeneratorScript.START_SAFE_S) / EndlessTerrainGeneratorScript.SEGMENT_LENGTH)) + 1
 	for seg_idx: int in range(0, max_seg + 1):
 		if _spawned_segments.has(seg_idx):
 			continue
@@ -299,13 +322,15 @@ func _create_rock_pillar(local_pos: Vector3, size: Vector3) -> StaticBody3D:
 
 
 func _cull_passed_props() -> void:
-	var cull_z: float = maxf(_storm_local_z + 18.0, START_LOCAL_Z + 48.0)
+	var min_keep_s: float = minf(_storm_s - 25.0, _player_s - 70.0)
 
 	var kept_collectibles: Array[Node3D] = []
 	for item: Node3D in _collectibles:
 		if not is_instance_valid(item):
 			continue
-		if item.position.z > cull_z:
+		var wx: float = item.position.x + _world_offset.x
+		var wz: float = item.position.z + _world_offset.z
+		if _generator.project_world_xz(wx, wz).x < min_keep_s:
 			item.queue_free()
 		else:
 			kept_collectibles.append(item)
@@ -315,7 +340,9 @@ func _cull_passed_props() -> void:
 	for pillar: Node3D in _pillars:
 		if not is_instance_valid(pillar):
 			continue
-		if pillar.position.z > cull_z:
+		var wx: float = pillar.position.x + _world_offset.x
+		var wz: float = pillar.position.z + _world_offset.z
+		if _generator.project_world_xz(wx, wz).x < min_keep_s:
 			pillar.queue_free()
 		else:
 			kept_pillars.append(pillar)
@@ -338,9 +365,7 @@ func _check_collectibles() -> void:
 	var prev_pos: Vector3 = _prev_player_pos + Vector3.UP * 0.9
 	var remaining: Array[Node3D] = []
 	for item: Node3D in _collectibles:
-		if not is_instance_valid(item):
-			continue
-		if item.collected:
+		if not is_instance_valid(item) or item.collected:
 			continue
 		if item.check_segment_pickup(prev_pos, curr_pos):
 			if item.kind == EndlessCollectibleScript.Kind.SKY_RING:
@@ -358,8 +383,7 @@ func _check_collectibles() -> void:
 
 
 func _update_distance_and_tricks(delta: float) -> void:
-	var world_z: float = _player.global_position.z + _world_offset.z
-	var new_distance: float = maxf(-world_z, _distance)
+	var new_distance: float = maxf(_player_s, _distance)
 	var delta_dist: float = new_distance - _distance
 	if delta_dist > 0.0:
 		_distance = new_distance
@@ -421,10 +445,10 @@ func _add_score(base_points: int) -> void:
 func _update_sandstorm(delta: float) -> void:
 	var progress: float = clampf(_distance / STORM_SPEED_RAMP_DIST, 0.0, 1.0)
 	var storm_speed: float = lerpf(STORM_BASE_SPEED, STORM_MAX_SPEED, progress)
-	var gap: float = _storm_local_z - _player.global_position.z
+	var gap: float = _player_s - _storm_s
 	if gap > STORM_RUBBERBAND_DIST:
 		storm_speed += (gap - STORM_RUBBERBAND_DIST) * 0.45
-	_storm_local_z -= storm_speed * delta
+	_storm_s += storm_speed * delta
 	_update_storm_visual()
 
 
@@ -475,10 +499,11 @@ func _build_storm_wall() -> void:
 func _update_storm_visual() -> void:
 	if _storm_node == null:
 		return
-	var storm_world_z: float = _storm_local_z + _world_offset.z
-	var center_x: float = _generator.get_center_x(storm_world_z)
-	var base_y: float = _generator.get_base_height(storm_world_z) - _world_offset.y
-	_storm_node.position = Vector3(center_x, base_y, _storm_local_z)
+	var frame: Dictionary = _generator.get_spine_frame(_storm_s)
+	var w_pos: Vector2 = frame["pos"]
+	var base_y: float = float(frame["base_y"]) - _world_offset.y
+	_storm_node.position = Vector3(w_pos.x - _world_offset.x, base_y, w_pos.y - _world_offset.z)
+	_storm_node.rotation = Vector3(0.0, -float(frame["heading"]), 0.0)
 
 
 func _trigger_game_over(reason: String) -> void:
