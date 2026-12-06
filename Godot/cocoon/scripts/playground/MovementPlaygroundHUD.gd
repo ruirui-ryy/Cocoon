@@ -12,7 +12,7 @@ const SURFACES := {
 	"ground": "普通地面",
 	"air": "腾空",
 }
-const SCULPT_LABELS := ["[1] 磁墙", "[2] 磁坡", "[3] 细笔刷"]
+const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
 const ZONES := ["斜坡实验区", "波浪丘", "磁化碗池", "自由塑形区"]
 const PARAMETERS := [
 	[&"mag_curve_max_angle_deg", "磁附最大倾角 (°)", 55.0, 86.0, 1.0, 0],

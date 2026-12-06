@@ -1963,9 +1963,10 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		for p: Vector3 in sm_pts:
 			pts_xz.append(_vector_local_xz(p))
 			pt_bases.append(_vector_base_height(p))
-		var crest_hw: float = maxf(half_thickness * 0.48, 0.25)
-		var outer_hw: float = maxf(half_thickness * 1.45, crest_hw + 0.35)
-		var clamped_rise: float = clampf(wall_height, 0.8, 5.5)
+		var clamped_rise: float = clampf(wall_height, 0.8, 12.0)
+		var crest_hw: float = maxf(half_thickness * 0.55, 0.45)
+		var slope_run: float = maxf(clamped_rise * 0.65, half_thickness * 2.2)
+		var outer_hw: float = crest_hw + slope_run
 		var bounds: Rect2i = _vector_grid_bounds(pts_xz, outer_hw + cell_size)
 		_preview_min_x = mini(_preview_min_x, bounds.position.x)
 		_preview_max_x = maxi(_preview_max_x, bounds.end.x)
@@ -1980,7 +1981,8 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 				var db: Vector2 = _nearest_polyline_dist_and_base(Vector2(vx, vz), pts_xz, pt_bases)
 				if db.x >= outer_hw:
 					continue
-				var w: float = clampf((outer_hw - db.x) / maxf(outer_hw - crest_hw, 0.05), 0.0, 1.0)
+				var u: float = clampf((outer_hw - db.x) / maxf(slope_run, 0.05), 0.0, 1.0)
+				var w: float = pow(u, 2.6)
 				var target_h: float = clampf(db.y + clamped_rise, minimum_height, maximum_height)
 				var add_h: float = clampf(maxf(target_h - heights[idx], 0.0) * w, 0.0, maxf(maximum_height - heights[idx], 0.0))
 				_preview_profile[idx] = w

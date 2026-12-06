@@ -331,16 +331,17 @@ func _handle_movement(delta: float) -> void:
 	if legacy_controls:
 		run_speed_override = sprint_speed if shift_held else move_speed
 
+	var surface_probe_pos: Vector3 = _surface_contact_pos if _on_mag_curve else global_position
 	if _on_mag_curve and (_sand_terrain == null or not MovementSolverScript.can_adhere_magnetic_curve(
-		_surface_contact_normal, velocity.length(), slide_held, _sand_terrain.is_magnetized_at_world_pos(global_position), cfg
+		_surface_contact_normal, velocity.length(), slide_held, _sand_terrain.is_magnetized_at_world_pos(surface_probe_pos), cfg
 	)):
 		_on_mag_curve = false
 	var on_surface_now: bool = on_floor_now or (_on_mag_curve and _launch_grace_remaining <= 0.0)
 	var contact_normal: Vector3 = get_floor_normal() if on_floor_now else _surface_contact_normal
 	var sand_floor: bool = on_surface_now and (_surface_kind == "magnetized" or _surface_kind == "loose")
-	var on_magnetized: bool = sand_floor and _sand_terrain.is_magnetized_at_world_pos(global_position)
+	var on_magnetized: bool = sand_floor and _sand_terrain.is_magnetized_at_world_pos(surface_probe_pos)
 	if on_surface_now:
-		var sampled: Vector3 = _sample_ground_normal(contact_normal, sand_floor)
+		var sampled: Vector3 = _sample_ground_normal(contact_normal, sand_floor, surface_probe_pos)
 		_smoothed_normal = _smoothed_normal.slerp(sampled, 1.0 - exp(-cfg.normal_smooth_rate * delta)).normalized()
 
 	var n: Vector3 = _smoothed_normal
@@ -448,14 +449,17 @@ func _handle_movement(delta: float) -> void:
 		floor_snap_length = 0.0
 		velocity -= contact_normal * (cfg.mag_curve_adhesion * delta)
 	move_and_slide()
-	if on_floor_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor():
+	var mag_contact: Dictionary = {"active": false}
+	if not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
+		mag_contact = _find_mag_curve_contact(slide_held, cfg, pre_move_velocity)
+	if on_floor_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor() and not mag_contact.active:
 		apply_floor_snap()
 
 	var grounded: bool = is_on_floor() and _launch_grace_remaining <= 0.0 and not launched
-	var mag_contact: Dictionary = {"active": false}
-	if not grounded and not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
-		mag_contact = _find_mag_curve_contact(slide_held, cfg)
-	_on_mag_curve = mag_contact.active
+	var take_mag_curve: bool = mag_contact.active and (not grounded or pre_move_velocity.dot(mag_contact.normal) <= 0.5)
+	_on_mag_curve = take_mag_curve
+	if take_mag_curve:
+		grounded = false
 	if grounded:
 		var new_floor_normal: Vector3 = get_floor_normal()
 		var new_sand_floor: bool = _has_sand_floor()
@@ -479,10 +483,10 @@ func _handle_movement(delta: float) -> void:
 		_surface_contact_normal = mag_contact.normal
 		_surface_contact_pos = mag_contact.pos
 		if not on_surface_now:
-			_resolve_surface_landing(pre_move_velocity, _surface_contact_normal, true, true, true, cfg)
+			_resolve_surface_landing(pre_move_velocity, _surface_contact_normal, true, true, true, cfg, _surface_contact_pos)
 		else:
-			velocity = MovementSolverScript.project_onto_plane(velocity, _surface_contact_normal)
-			velocity = MovementSolverScript.preserve_seam_momentum(pre_move_velocity.length(), velocity, _surface_contact_normal, contact_normal)
+			var projected: Vector3 = MovementSolverScript.project_onto_plane(pre_move_velocity, _surface_contact_normal)
+			velocity = MovementSolverScript.preserve_seam_momentum(pre_move_velocity.length(), projected, _surface_contact_normal, contact_normal)
 		_slope_deg = MovementSolverScript.slope_angle_deg(_surface_contact_normal)
 		_surface_kind = "magnetized"
 		_is_sliding = true
@@ -505,12 +509,12 @@ func _handle_movement(delta: float) -> void:
 	_was_on_floor = grounded
 
 
-func _resolve_surface_landing(incoming: Vector3, contact_normal: Vector3, sand_surface: bool, slide_held: bool, magnetized: bool, cfg) -> void:
+func _resolve_surface_landing(incoming: Vector3, contact_normal: Vector3, sand_surface: bool, slide_held: bool, magnetized: bool, cfg, sample_pos: Vector3 = Vector3(INF, INF, INF)) -> void:
 	_last_air_time = _air_elapsed
 	_last_air_distance = Vector2(global_position.x - _air_start_pos.x, global_position.z - _air_start_pos.z).length()
 	_last_air_kind = _air_origin_kind
 	_air_elapsed = 0.0
-	_smoothed_normal = _sample_ground_normal(contact_normal, sand_surface)
+	_smoothed_normal = _sample_ground_normal(contact_normal, sand_surface, sample_pos)
 	_slope_deg = MovementSolverScript.slope_angle_deg(_smoothed_normal)
 	var result: Dictionary = MovementSolverScript.resolve_landing(incoming, _smoothed_normal, slide_held, magnetized, cfg)
 	if cfg.enable_landing_conversion:
@@ -527,7 +531,7 @@ func _resolve_surface_landing(incoming: Vector3, contact_normal: Vector3, sand_s
 		_sound_manager.play_land(_last_landing_impact)
 
 
-func _find_mag_curve_contact(slide_held: bool, cfg) -> Dictionary:
+func _find_mag_curve_contact(slide_held: bool, cfg, incoming_velocity: Vector3 = Vector3.ZERO) -> Dictionary:
 	if not cfg.enable_magnetic_curve or not slide_held or _sand_terrain == null or _launch_grace_remaining > 0.0 or _just_jumped:
 		return {"active": false}
 
@@ -543,8 +547,9 @@ func _find_mag_curve_contact(slide_held: bool, cfg) -> Dictionary:
 			var normal: Vector3 = contact.get_normal(j)
 			var pos: Vector3 = contact.get_position(j)
 			var alignment: float = normal.dot(_smoothed_normal)
+			var tangent_speed: float = MovementSolverScript.project_onto_plane(incoming_velocity, normal).length()
 			if alignment > best_alignment and MovementSolverScript.can_adhere_magnetic_curve(
-				normal, speed, slide_held, _sand_terrain.is_magnetized_at_world_pos(pos), cfg
+				normal, maxf(speed, tangent_speed), slide_held, _sand_terrain.is_magnetized_at_world_pos(pos), cfg
 			):
 				best_normal = normal
 				best_pos = pos
@@ -556,10 +561,13 @@ func _find_mag_curve_contact(slide_held: bool, cfg) -> Dictionary:
 		var origin: Vector3 = global_position + Vector3.UP * 0.5
 		var query := PhysicsRayQueryParameters3D.create(origin, origin - _smoothed_normal * 1.1, collision_mask, [get_rid()])
 		var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
-		if hit.get("collider") == _sand_terrain and MovementSolverScript.can_adhere_magnetic_curve(
-			hit.normal, speed, slide_held, _sand_terrain.is_magnetized_at_world_pos(hit.position), cfg
-		):
-			return {"active": true, "normal": hit.normal, "pos": hit.position}
+		if hit.get("collider") == _sand_terrain:
+			var normal: Vector3 = hit.normal
+			var tangent_speed: float = MovementSolverScript.project_onto_plane(incoming_velocity, normal).length()
+			if MovementSolverScript.can_adhere_magnetic_curve(
+				normal, maxf(speed, tangent_speed), slide_held, _sand_terrain.is_magnetized_at_world_pos(hit.position), cfg
+			):
+				return {"active": true, "normal": normal, "pos": hit.position}
 	return {"active": false}
 
 
@@ -616,10 +624,11 @@ func _has_sand_floor() -> bool:
 	return hit.get("collider") == _sand_terrain
 
 
-func _sample_ground_normal(floor_normal: Vector3, sand_floor: bool) -> Vector3:
+func _sample_ground_normal(floor_normal: Vector3, sand_floor: bool, sample_pos: Vector3 = Vector3(INF, INF, INF)) -> Vector3:
 	if not sand_floor:
 		return floor_normal
-	var terrain_normal: Vector3 = _sand_terrain.get_smooth_normal_at_world_pos(global_position, 0.55)
+	var probe_pos: Vector3 = sample_pos if is_finite(sample_pos.x) else global_position
+	var terrain_normal: Vector3 = _sand_terrain.get_smooth_normal_at_world_pos(probe_pos, 0.55)
 	return floor_normal.slerp(terrain_normal, 0.55).normalized()
 
 
@@ -816,7 +825,7 @@ func _update_vector_preview() -> void:
 		var points: PackedVector3Array = _sculpt_points.duplicate()
 		if not points[-1].is_equal_approx(_sculpt_tip):
 			points.append(_sculpt_tip)
-		_sand_terrain.preview_sculpt_wall(points, 3.0)
+		_sand_terrain.preview_sculpt_wall(points, 6.5, 1.0)
 	else:
 		var anchor: Vector3 = _sculpt_points[0]
 		var span: float = Vector2(_sculpt_tip.x - anchor.x, _sculpt_tip.z - anchor.z).length()
