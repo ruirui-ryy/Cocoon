@@ -1,0 +1,197 @@
+class_name ScenePauseMenu
+extends CanvasLayer
+
+signal resume_requested
+signal restart_requested
+
+const BG_PANEL := Color(0.042, 0.077, 0.106, 0.94)
+const BG_BACKDROP := Color(0.02, 0.04, 0.06, 0.62)
+const ACCENT := Color(0.45, 0.93, 1.0)
+const TEXT := Color(0.89, 0.95, 0.97)
+const MUTED := Color(0.66, 0.77, 0.82)
+const BTN_BG := Color(0.11, 0.19, 0.24, 0.95)
+const BTN_HOVER := Color(0.17, 0.29, 0.36, 0.98)
+const BTN_PRESSED := Color(0.08, 0.15, 0.19, 0.98)
+const BTN_ACTIVE_BG := Color(0.14, 0.34, 0.42, 0.96)
+const DANGER_BG := Color(0.28, 0.11, 0.13, 0.92)
+const DANGER_HOVER := Color(0.40, 0.15, 0.18, 0.96)
+
+const SCENES := [
+	["沙海驰行 · Endless Drift", "res://scenes/endless/EndlessDrift.tscn"],
+	["运动实验场 · Movement Playground", "res://scenes/playground/MovementPlayground.tscn"],
+	["主场景 · Main", "res://scenes/Main.tscn"],
+]
+
+var _backdrop: ColorRect
+var _scene_buttons: Array[Dictionary] = []
+var _is_open: bool = false
+
+
+func _init() -> void:
+	layer = 20
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+
+func _ready() -> void:
+	layer = 20
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_build_ui()
+	set_open(false)
+
+
+func is_open() -> bool:
+	return _is_open
+
+
+func set_open(open: bool) -> void:
+	_is_open = open
+	visible = open
+	if _backdrop != null:
+		_backdrop.visible = open
+	if open:
+		_refresh_scene_buttons()
+
+
+func _build_ui() -> void:
+	_backdrop = ColorRect.new()
+	_backdrop.color = BG_BACKDROP
+	_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_backdrop.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(360.0, 0.0)
+	var panel_style := _style(BG_PANEL, 20, 10)
+	panel_style.border_color = Color(0.45, 0.93, 1.0, 0.28)
+	panel_style.set_border_width_all(1)
+	panel.add_theme_stylebox_override("panel", panel_style)
+	center.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	panel.add_child(vbox)
+
+	var title := _label(vbox, "暂停 / 场景切换", 22, ACCENT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	var resume_btn := _create_button(vbox, "继续游戏 (ESC)", _on_resume_pressed)
+	resume_btn.custom_minimum_size.y = 40.0
+
+	var restart_btn := _create_button(vbox, "重新开始 (R)", _on_restart_pressed)
+	restart_btn.custom_minimum_size.y = 40.0
+
+	vbox.add_child(HSeparator.new())
+
+	var switch_label := _label(vbox, "切换场景", 14, MUTED)
+	switch_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+	_scene_buttons.clear()
+	for entry: Array in SCENES:
+		var caption: String = entry[0]
+		var path: String = entry[1]
+		var btn := _create_button(vbox, caption, _on_scene_selected.bind(path))
+		btn.custom_minimum_size.y = 38.0
+		_scene_buttons.append({
+			"button": btn,
+			"caption": caption,
+			"path": path,
+		})
+
+	vbox.add_child(HSeparator.new())
+
+	var quit_btn := _create_button(vbox, "退出游戏", _on_quit_pressed, true)
+	quit_btn.custom_minimum_size.y = 38.0
+
+	_refresh_scene_buttons()
+
+
+func _refresh_scene_buttons() -> void:
+	var current_path: String = ""
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null and tree.current_scene != null:
+			current_path = tree.current_scene.scene_file_path
+
+	for item: Dictionary in _scene_buttons:
+		var btn: Button = item["button"]
+		var caption: String = item["caption"]
+		var path: String = item["path"]
+		var is_current: bool = not current_path.is_empty() and current_path == path
+		btn.disabled = is_current
+		btn.text = "%s  [当前]" % caption if is_current else caption
+		if is_current:
+			var active_style := _style(BTN_ACTIVE_BG, 10, 6)
+			active_style.border_color = ACCENT
+			active_style.set_border_width_all(1)
+			btn.add_theme_stylebox_override("disabled", active_style)
+			btn.add_theme_color_override("font_disabled_color", ACCENT)
+		else:
+			btn.remove_theme_stylebox_override("disabled")
+			btn.remove_theme_color_override("font_disabled_color")
+
+
+func _on_resume_pressed() -> void:
+	set_open(false)
+	resume_requested.emit()
+
+
+func _on_restart_pressed() -> void:
+	set_open(false)
+	restart_requested.emit()
+
+
+func _on_scene_selected(path: String) -> void:
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	set_open(false)
+	tree.paused = false
+	tree.change_scene_to_file(path)
+
+
+func _on_quit_pressed() -> void:
+	if is_inside_tree() and get_tree() != null:
+		get_tree().quit()
+
+
+func _label(parent: Control, text_value: String, font_size: int, color: Color = TEXT) -> Label:
+	var lbl := Label.new()
+	lbl.text = text_value
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	parent.add_child(lbl)
+	return lbl
+
+
+func _create_button(parent: Control, caption: String, action: Callable, danger: bool = false) -> Button:
+	var btn := Button.new()
+	btn.text = caption
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.add_theme_font_size_override("font_size", 16)
+	btn.add_theme_color_override("font_color", TEXT)
+	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn.add_theme_color_override("font_pressed_color", ACCENT if not danger else Color(1.0, 0.85, 0.85))
+	btn.add_theme_stylebox_override("normal", _style(DANGER_BG if danger else BTN_BG, 10, 6))
+	btn.add_theme_stylebox_override("hover", _style(DANGER_HOVER if danger else BTN_HOVER, 10, 6))
+	btn.add_theme_stylebox_override("pressed", _style(DANGER_BG if danger else BTN_PRESSED, 10, 6))
+	btn.add_theme_stylebox_override("focus", _style(DANGER_HOVER if danger else BTN_HOVER, 10, 6))
+	btn.pressed.connect(action)
+	parent.add_child(btn)
+	return btn
+
+
+func _style(background: Color, padding: int, radius: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = background
+	box.set_corner_radius_all(radius)
+	box.content_margin_left = padding
+	box.content_margin_right = padding
+	box.content_margin_top = padding
+	box.content_margin_bottom = padding
+	return box

@@ -15,7 +15,7 @@ const LIFT_MAX_STRETCH_RATE: float = 3.8
 const MAX_SURFACE_RISE_SPEED: float = 14.5
 const LIFT_EXPAND_PAD: int = 6
 
-const ERUPT_DURATION := 0.24
+@export var sculpt_erupt_duration: float = 0.24
 const SCULPT_PREVIEW_SHADER: Shader = preload("res://shaders/sculpt_preview.gdshader")
 const IRON_SAND_SHADER: Shader = preload("res://shaders/iron_sand.gdshader")
 
@@ -141,6 +141,7 @@ var _last_brush_pos: Vector3 = Vector3(INF, INF, INF)
 var _last_brush_radius: float = -1.0
 var _last_brush_mode: int = -1
 var _last_brush_mesh_version: int = -1
+var _world_origin_offset: Vector3 = Vector3.ZERO
 
 @onready var terrain_mesh: MeshInstance3D = get_node_or_null("TerrainMesh")
 @onready var terrain_collision: CollisionShape3D = get_node_or_null("TerrainCollision")
@@ -624,6 +625,94 @@ func set_height_profile(elevation: Callable) -> void:
 			var local_z: float = z * cell_size - _half_span
 			heights[z * grid_size + x] = elevation.call(local_x, local_z)
 	_rebuild_mesh_region(0, grid_size - 1, 0, grid_size - 1, true)
+
+
+func set_world_origin_offset(offset: Vector3) -> void:
+	_world_origin_offset = offset
+	if terrain_mesh != null and terrain_mesh.material_override is ShaderMaterial:
+		(terrain_mesh.material_override as ShaderMaterial).set_shader_parameter("world_origin_offset", _world_origin_offset)
+
+
+func reset_world_origin_offset() -> void:
+	set_world_origin_offset(Vector3.ZERO)
+
+
+func shift_window_z(shift_rows: int, dy_shift: float, sample_row_cell: Callable) -> void:
+	shift_rows = clampi(shift_rows, 0, grid_size)
+	if shift_rows <= 0:
+		return
+
+	var gs: int = grid_size
+	for z: int in range(gs - 1, shift_rows - 1, -1):
+		var dst_row: int = z * gs
+		var src_row: int = (z - shift_rows) * gs
+		for x: int in range(gs):
+			var dst: int = dst_row + x
+			var src: int = src_row + x
+			heights[dst] = clampf(heights[src] + dy_shift, minimum_height, maximum_height)
+			magnetized[dst] = magnetized[src]
+			powered[dst] = powered[src]
+			_height_velocity[dst] = _height_velocity[src]
+			_delta_heights[dst] = 0.0
+
+	for z: int in range(shift_rows):
+		var vz: float = float(z) * cell_size - _half_span
+		var row: int = z * gs
+		for x: int in range(gs):
+			var vx: float = float(x) * cell_size - _half_span
+			var idx: int = row + x
+			var sample: Vector2 = sample_row_cell.call(vx, vz)
+			heights[idx] = clampf(sample.x, minimum_height, maximum_height)
+			magnetized[idx] = clampf(sample.y, 0.0, 1.0)
+			powered[idx] = 0
+			_height_velocity[idx] = 0.0
+			_delta_heights[idx] = 0.0
+
+	if _erupt_active:
+		var kept_indices := PackedInt32Array()
+		var kept_start_h := PackedFloat32Array()
+		var kept_delta_h := PackedFloat32Array()
+		var min_x: int = gs
+		var max_x: int = -1
+		var min_z: int = gs
+		var max_z: int = -1
+		for i: int in range(_erupt_indices.size()):
+			var old_idx: int = _erupt_indices[i]
+			var ox: int = old_idx % gs
+			var oz: int = old_idx / gs
+			var new_z: int = oz + shift_rows
+			if new_z >= gs:
+				continue
+			kept_indices.append(new_z * gs + ox)
+			kept_start_h.append(_erupt_start_h[i] + dy_shift)
+			kept_delta_h.append(_erupt_delta_h[i])
+			if ox < min_x: min_x = ox
+			if ox > max_x: max_x = ox
+			if new_z < min_z: min_z = new_z
+			if new_z > max_z: max_z = new_z
+		if kept_indices.is_empty():
+			_clear_sculpt_eruption()
+		else:
+			_erupt_indices = kept_indices
+			_erupt_start_h = kept_start_h
+			_erupt_delta_h = kept_delta_h
+			_erupt_min_x = min_x
+			_erupt_max_x = max_x
+			_erupt_min_z = min_z
+			_erupt_max_z = max_z
+
+	if _active_max_z >= _active_min_z:
+		var new_active_min_z: int = _active_min_z + shift_rows
+		if new_active_min_z >= gs:
+			_clear_active_rect()
+		else:
+			_active_min_z = clampi(new_active_min_z, 0, gs - 1)
+			_active_max_z = clampi(_active_max_z + shift_rows, 0, gs - 1)
+
+	set_world_origin_offset(_world_origin_offset - Vector3(0.0, dy_shift, float(shift_rows) * cell_size))
+	_rebuild_mesh_region(0, gs - 1, 0, gs - 1, true)
+	_clear_mesh_dirty_rect()
+	is_dirty = false
 
 
 func reset_terrain() -> void:
@@ -2270,8 +2359,9 @@ func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
 		return {"ok": false, "cell_count": 0, "peak_add": 0.0}
 
 	# Finish the previous stroke before queuing the new target heights.
+	var erupt_duration: float = maxf(sculpt_erupt_duration, 0.02)
 	if _erupt_active:
-		_step_sculpt_eruption(ERUPT_DURATION)
+		_step_sculpt_eruption(erupt_duration)
 	_erupt_min_x = _preview_min_x
 	_erupt_max_x = _preview_max_x
 	_erupt_min_z = _preview_min_z
@@ -2299,7 +2389,7 @@ func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
 	_erupt_active = true
 	_power_dirty = true
 	if immediate:
-		_step_sculpt_eruption(ERUPT_DURATION)
+		_step_sculpt_eruption(erupt_duration)
 		if power_network_enabled:
 			_recompute_power_network()
 		_power_dirty = false
@@ -2313,8 +2403,9 @@ func _step_sculpt_eruption(delta: float) -> void:
 	if not _erupt_active:
 		return
 
-	_erupt_elapsed = minf(_erupt_elapsed + delta, ERUPT_DURATION)
-	var progress: float = 1.0 - pow(1.0 - _erupt_elapsed / ERUPT_DURATION, 3.0)
+	var erupt_duration: float = maxf(sculpt_erupt_duration, 0.02)
+	_erupt_elapsed = minf(_erupt_elapsed + delta, erupt_duration)
+	var progress: float = 1.0 - pow(1.0 - _erupt_elapsed / erupt_duration, 3.0)
 	for i: int in range(_erupt_indices.size()):
 		var idx: int = _erupt_indices[i]
 		if magnetized[idx] < 0.5:
@@ -2332,7 +2423,7 @@ func _step_sculpt_eruption(delta: float) -> void:
 	is_dirty = true
 	has_active_sand = true
 	_collision_cooldown = 0
-	if _erupt_elapsed >= ERUPT_DURATION:
+	if _erupt_elapsed >= erupt_duration:
 		_clear_sculpt_eruption()
 
 

@@ -4,7 +4,7 @@ extends Node
 const SAMPLE_RATE: int = 22050
 
 const SILENT_DB: float = -60.0
-const MAX_ONESHOTS: int = 2
+const MAX_ONESHOTS: int = 4
 const CLIP_COOLDOWN_MS: int = 85
 const SILENT_LOOP := Vector2(SILENT_DB, 1.0)
 
@@ -24,6 +24,8 @@ var _clip_circuit_on: AudioStreamWAV
 var _clip_circuit_off: AudioStreamWAV
 var _clip_jackal_alert: AudioStreamWAV
 var _clip_jackal_stun: AudioStreamWAV
+var _clip_collect: AudioStreamWAV
+var _clip_ring_boost: AudioStreamWAV
 
 var _magnetize: Vector2 = SILENT_LOOP
 var _vacuum: Vector2 = SILENT_LOOP
@@ -180,6 +182,18 @@ func play_jackal_stun() -> void:
 	_play_oneshot(_clip_jackal_stun, -6.0, 1.0)
 
 
+func play_collect(combo: int = 1) -> void:
+	var idx: int = clampi(combo - 1, 0, 12)
+	var pentatonic: Array[int] = [0, 2, 4, 7, 9]
+	var semitones: float = float((idx / 5) * 12 + pentatonic[idx % 5])
+	var pitch: float = pow(2.0, semitones / 12.0)
+	_play_oneshot(_clip_collect, -13.0, pitch)
+
+
+func play_ring_boost() -> void:
+	_play_oneshot(_clip_ring_boost, -10.0, 1.0)
+
+
 func _setup_players() -> void:
 	_loop_player = AudioStreamPlayer.new()
 	_loop_player.volume_db = SILENT_DB
@@ -222,6 +236,8 @@ func _synthesize_all_clips() -> void:
 	_clip_circuit_off = _make_circuit_clip(false, 0.36)
 	_clip_jackal_alert = _make_jackal_alert_clip(0.34)
 	_clip_jackal_stun = _make_jackal_stun_clip(0.55)
+	_clip_collect = _make_collect_clip(0.18)
+	_clip_ring_boost = _make_ring_boost_clip(0.36)
 
 
 func _build_wav(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
@@ -430,4 +446,40 @@ func _make_jackal_stun_clip(duration: float) -> AudioStreamWAV:
 		var env: float = minf(p * 25.0, 1.0) * (1.0 - p * 0.85) * sputter
 		lp = lerpf(lp, _rng.randf_range(-1.0, 1.0), 0.3)
 		samples[i] = clampf((sin(phase) * 0.55 + lp * 0.35) * env, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+
+func _make_collect_clip(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var p: float = float(i) / float(n)
+		var env: float = minf(p * 60.0, 1.0) * exp(-p * 6.5)
+		var ping: float = (
+			sin(TAU * 880.0 * t) * 0.52
+			+ sin(TAU * 1760.0 * t) * 0.30
+			+ sin(TAU * 2640.0 * t) * 0.16 * exp(-p * 5.0)
+		)
+		samples[i] = clampf(ping * env, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+
+func _make_ring_boost_clip(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i: int in range(n):
+		var p: float = float(i) / float(n)
+		var freq: float = lerpf(280.0, 840.0, pow(p, 0.72))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var env: float = minf(p * 28.0, 1.0) * pow(1.0 - p, 1.35)
+		var chime: float = sin(phase) * 0.45 + sin(phase * 1.5) * 0.28 + sin(phase * 2.0) * 0.16
+		var noise: float = _rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, noise, lerpf(0.12, 0.36, p))
+		var whoosh: float = (noise - lp) * 0.32 * sin(PI * p)
+		samples[i] = clampf((chime + whoosh) * env, -0.95, 0.95)
 	return _build_wav(samples, false)

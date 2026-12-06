@@ -1,0 +1,294 @@
+class_name EndlessTerrainGenerator
+extends RefCounted
+
+enum SegmentType {
+	SKY_RINGS,
+	CURVE_HIGHLINE,
+	CHASM_BOG,
+	ROCK_PILLARS,
+}
+
+const BASE_SLOPE_GRADE: float = 0.2034522854 # tan(deg_to_rad(11.5))
+const SEGMENT_LENGTH: float = 72.0
+const START_SAFE_Z: float = -36.0
+const CORRIDOR_HALF_WIDTH: float = 22.0
+
+var _seed: int = 0
+var _segments: Dictionary = {}
+
+
+func reset(seed_value: int = 0) -> void:
+	_seed = seed_value
+	_segments.clear()
+
+
+func get_center_x(world_z: float) -> float:
+	if world_z >= -20.0:
+		return 0.0
+	var damp: float = clampf((-world_z - 20.0) / 20.0, 0.0, 1.0)
+	damp = damp * damp * (3.0 - 2.0 * damp)
+	return (sin(world_z * 0.018) * 10.0 + sin(world_z * 0.0073 + 1.4) * 6.0) * damp
+
+
+func get_base_height(world_z: float) -> float:
+	return world_z * BASE_SLOPE_GRADE
+
+
+func get_segment(seg_idx: int) -> Dictionary:
+	var idx: int = maxi(seg_idx, 0)
+	if _segments.has(idx):
+		return _segments[idx]
+
+	var seg_type: int = _pick_segment_type(idx)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _hash_int(_seed ^ (idx * 73856093 + 19349663))
+
+	var z_start: float = START_SAFE_Z - float(idx) * SEGMENT_LENGTH
+	var z_end: float = z_start - SEGMENT_LENGTH
+	var curve_side: float = -1.0 if rng.randi_range(0, 1) == 0 else 1.0
+	var curve_amp: float = rng.randf_range(12.0, 18.0)
+	var chasm_z: float = z_start - SEGMENT_LENGTH * rng.randf_range(0.46, 0.56)
+	var chasm_depth: float = -7.5
+
+	var empty_props: Array[Dictionary] = []
+	var seg: Dictionary = {
+		"index": idx,
+		"type": seg_type,
+		"z_start": z_start,
+		"z_end": z_end,
+		"curve_side": curve_side,
+		"curve_amp": curve_amp,
+		"chasm_z": chasm_z,
+		"chasm_depth": chasm_depth,
+		"props": empty_props,
+	}
+	# Store before building props so sample_terrain() can read this segment without recursion.
+	_segments[idx] = seg
+	seg["props"] = _build_segment_props(seg, rng)
+	return seg
+
+
+func sample_terrain(world_x: float, world_z: float) -> Vector2:
+	var cx: float = get_center_x(world_z)
+	var dx: float = world_x - cx
+	var abs_dx: float = absf(dx)
+	var height: float = get_base_height(world_z)
+	var magnetized: float = 0.0
+
+	# Gentle rolling dunes, smoothly faded in after the launch pad.
+	var dune_damp: float = _smoothstep(10.0, 34.0, maxf(-world_z, 0.0))
+	height += 0.65 * sin(world_z * 0.09) * cos(dx * 0.08) * dune_damp
+
+	# Starter safe magnetized drop-in ramp (first 36m).
+	if world_z >= START_SAFE_Z:
+		var ramp_t: float = clampf((world_z - START_SAFE_Z) / (-START_SAFE_Z), 0.0, 1.0)
+		var corridor_mask: float = 1.0 - _smoothstep(6.5, 13.0, abs_dx)
+		height += ramp_t * ramp_t * 3.6 * corridor_mask
+		if abs_dx <= 7.0:
+			magnetized = 1.0
+	else:
+		var seg_idx: int = int(floor((START_SAFE_Z - world_z) / SEGMENT_LENGTH))
+		var seg: Dictionary = get_segment(seg_idx)
+		var local_t: float = clampf((float(seg["z_start"]) - world_z) / SEGMENT_LENGTH, 0.0, 1.0)
+		var seg_type: int = int(seg["type"])
+
+		match seg_type:
+			SegmentType.SKY_RINGS:
+				# Subtle dip before the rings to invite a sculpted or natural launch.
+				var dip_env: float = _bell(local_t, 0.10, 0.34)
+				var dip_x: float = 1.0 - _smoothstep(8.0, 17.0, abs_dx)
+				height -= 1.15 * dip_env * dip_x
+				# Magnetized 8m-wide landing strip after the rings.
+				if local_t >= 0.72 and local_t <= 0.96 and abs_dx <= 4.0:
+					magnetized = 1.0
+
+			SegmentType.CURVE_HIGHLINE:
+				var env: float = sin(local_t * PI)
+				var side: float = float(seg["curve_side"])
+				var amp: float = float(seg["curve_amp"])
+				var side_dx: float = dx * side
+				# Shift canyon bowl floor gently toward curve_side and bank the outer rim.
+				var bowl_shift: float = side * 3.5 * env
+				var shifted_dx: float = dx - bowl_shift
+				var bank_factor: float = clampf((side_dx - 2.0) / 18.0, 0.0, 1.4)
+				var bank_rise: float = bank_factor * bank_factor * (amp * 0.28) * env
+				var inner_dip: float = -0.7 * env * (1.0 - _smoothstep(4.0, 14.0, absf(shifted_dx)))
+				height += bank_rise + inner_dip
+
+			SegmentType.CHASM_BOG:
+				var chasm_z: float = float(seg["chasm_z"])
+				var chasm_depth: float = float(seg["chasm_depth"])
+				var dz: float = absf(world_z - chasm_z)
+				# 22m long chasm (half-length 11m), smooth edges from 7.5m to 11.5m.
+				var z_mask: float = 1.0 - _smoothstep(7.0, 11.5, dz)
+				# Wide across middle (|dx| < 16m), leaving narrow traversable shelves at 16..24m.
+				var x_mask: float = 1.0 - _smoothstep(12.5, 16.2, abs_dx)
+				height += chasm_depth * z_mask * x_mask
+				# Slight lip before the chasm for readability.
+				var lip_mask: float = _bell(world_z - chasm_z, 11.5, 17.5) * (1.0 - _smoothstep(10.0, 16.0, abs_dx))
+				height += 0.55 * lip_mask
+
+			SegmentType.ROCK_PILLARS:
+				var env_p: float = sin(local_t * PI)
+				var corridor_w: float = 1.0 - _smoothstep(14.0, 22.0, abs_dx)
+				height += 0.8 * env_p * sin(local_t * TAU * 1.5) * cos(dx * 0.11) * corridor_w
+
+	# Canyon side walls: gently curve upward outside +-22m (always loose sand).
+	if abs_dx > CORRIDOR_HALF_WIDTH:
+		var wall_t: float = abs_dx - CORRIDOR_HALF_WIDTH
+		height += 0.055 * wall_t * wall_t + 0.25 * wall_t
+		magnetized = 0.0
+
+	return Vector2(height, magnetized)
+
+
+func get_segment_props(seg_idx: int) -> Array[Dictionary]:
+	var seg: Dictionary = get_segment(seg_idx)
+	var props: Array[Dictionary] = seg["props"]
+	return props
+
+
+func _pick_segment_type(seg_idx: int) -> int:
+	var bag_idx: int = seg_idx / 4
+	var slot_idx: int = seg_idx % 4
+	var bag: Array[int] = [
+		SegmentType.SKY_RINGS,
+		SegmentType.CURVE_HIGHLINE,
+		SegmentType.CHASM_BOG,
+		SegmentType.ROCK_PILLARS,
+	]
+	var bag_rng := RandomNumberGenerator.new()
+	bag_rng.seed = _hash_int(_seed ^ (bag_idx * 2654435761 + 1013904223))
+	# Fisher-Yates shuffle guarantees all 4 types appear in every 4-segment block.
+	for i: int in range(bag.size() - 1, 0, -1):
+		var j: int = bag_rng.randi_range(0, i)
+		var tmp: int = bag[i]
+		bag[i] = bag[j]
+		bag[j] = tmp
+	return bag[slot_idx]
+
+
+func _build_segment_props(seg: Dictionary, rng: RandomNumberGenerator) -> Array[Dictionary]:
+	var props: Array[Dictionary] = []
+	var seg_type: int = int(seg["type"])
+	var z_start: float = float(seg["z_start"])
+	var z_end: float = float(seg["z_end"])
+
+	match seg_type:
+		SegmentType.SKY_RINGS:
+			var ring_count: int = rng.randi_range(3, 4)
+			var first_z: float = z_start - 18.0
+			var spacing: float = 12.0
+			for i: int in range(ring_count):
+				var rz: float = first_z - float(i) * spacing
+				var rx: float = get_center_x(rz) + rng.randf_range(-1.2, 1.2)
+				var ground_y: float = sample_terrain(rx, rz).x
+				var arc_t: float = float(i) / maxf(float(ring_count - 1), 1.0)
+				var arc_height: float = lerpf(6.8, 12.2, sin(arc_t * PI) * 0.85 + 0.15)
+				var yaw: float = _tangent_yaw(rz)
+				props.append({
+					"kind": "ring",
+					"pos": Vector3(rx, ground_y + arc_height, rz),
+					"yaw": yaw,
+				})
+			# Guiding crystal lead-in before the first ring.
+			for c: int in range(5):
+				var ct: float = float(c) / 4.0
+				var cz: float = lerpf(z_start - 5.0, first_z + 3.0, ct)
+				var cx: float = get_center_x(cz)
+				var cy: float = sample_terrain(cx, cz).x + lerpf(1.6, 5.2, ct)
+				props.append({
+					"kind": "crystal",
+					"pos": Vector3(cx, cy, cz),
+				})
+
+		SegmentType.CURVE_HIGHLINE:
+			var side: float = float(seg["curve_side"])
+			var count: int = rng.randi_range(6, 7)
+			for i: int in range(count):
+				var t: float = float(i + 1) / float(count + 1)
+				var cz: float = lerpf(z_start - 8.0, z_end + 8.0, t)
+				var arc: float = sin(t * PI)
+				var offset_x: float = side * lerpf(8.5, 13.5, arc)
+				var cx: float = get_center_x(cz) + offset_x
+				var ground_y: float = sample_terrain(cx, cz).x
+				var h: float = lerpf(3.5, 6.0, arc)
+				props.append({
+					"kind": "crystal",
+					"pos": Vector3(cx, ground_y + h, cz),
+				})
+
+		SegmentType.CHASM_BOG:
+			var chasm_z: float = float(seg["chasm_z"])
+			var count: int = rng.randi_range(5, 7)
+			for i: int in range(count):
+				var t: float = float(i) / maxf(float(count - 1), 1.0)
+				var cz: float = lerpf(chasm_z + 13.0, chasm_z - 13.0, t)
+				var cx: float = get_center_x(cz)
+				var base_y: float = get_base_height(cz)
+				var arch: float = sin(t * PI)
+				var cy: float = base_y + lerpf(2.8, 8.2, arch)
+				props.append({
+					"kind": "crystal",
+					"pos": Vector3(cx, cy, cz),
+				})
+
+		SegmentType.ROCK_PILLARS:
+			var pillar_count: int = rng.randi_range(5, 6)
+			var side_sign: float = -1.0 if rng.randi_range(0, 1) == 0 else 1.0
+			for i: int in range(pillar_count):
+				var t: float = (float(i) + 0.5) / float(pillar_count)
+				var pz: float = lerpf(z_start - 10.0, z_end + 10.0, t)
+				var lane: float = side_sign * rng.randf_range(3.2, 11.5)
+				if i % 3 == 1:
+					lane = rng.randf_range(-2.6, 2.6)
+				side_sign = -side_sign
+				var px: float = get_center_x(pz) + lane
+				var size := Vector3(
+					rng.randf_range(4.0, 5.2),
+					rng.randf_range(8.2, 10.6),
+					rng.randf_range(4.0, 5.2)
+				)
+				var ground_y: float = sample_terrain(px, pz).x
+				props.append({
+					"kind": "pillar",
+					"pos": Vector3(px, ground_y + size.y * 0.5 - 0.8, pz),
+					"size": size,
+				})
+				# Reward crystal weaving past or over the monolith.
+				var crystal_x: float = px - signf(lane if absf(lane) > 0.5 else 1.0) * 5.2
+				crystal_x = clampf(crystal_x, get_center_x(pz) - 15.0, get_center_x(pz) + 15.0)
+				var cy: float = sample_terrain(crystal_x, pz).x + rng.randf_range(2.2, 4.2)
+				props.append({
+					"kind": "crystal",
+					"pos": Vector3(crystal_x, cy, pz),
+				})
+
+	return props
+
+
+func _tangent_yaw(world_z: float) -> float:
+	var dz: float = 2.0
+	var dx: float = get_center_x(world_z - dz) - get_center_x(world_z + dz)
+	# Travel direction is (dx, -2*dz). Align ring forward (-Z) along travel vector.
+	return atan2(-dx, 2.0 * dz)
+
+
+func _smoothstep(edge0: float, edge1: float, x: float) -> float:
+	var t: float = clampf((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+func _bell(x: float, start_v: float, end_v: float) -> float:
+	if x <= start_v or x >= end_v:
+		return 0.0
+	var t: float = (x - start_v) / (end_v - start_v)
+	return sin(t * PI)
+
+
+func _hash_int(value: int) -> int:
+	var x: int = value & 0x7fffffff
+	x = (((x >> 16) ^ x) * 0x45d9f3b) & 0x7fffffff
+	x = (((x >> 16) ^ x) * 0x45d9f3b) & 0x7fffffff
+	x = ((x >> 16) ^ x) & 0x7fffffff
+	return x

@@ -37,6 +37,10 @@ signal sculpt_shape_changed(new_shape: int)
 @export var brush_enabled: bool = true
 @export var lift_enabled: bool = true
 @export var lift_drag_sensitivity: float = 6.2
+@export var auto_slide: bool = false
+@export var enable_fall_respawn: bool = true
+@export var sculpt_wall_height: float = 6.5
+@export var sculpt_ramp_half_width: float = 2.2
 
 var brush_radius: float = 3.0
 var sculpt_shape: int = SculptShape.RAMP
@@ -191,7 +195,7 @@ func _physics_process(delta: float) -> void:
 		var wind_intensity: float = clampf((speed_3d - 8.0) / 22.0, 0.0, 1.0) if not _was_on_floor and not _on_mag_curve else 0.0
 		_sound_manager.set_air_wind_loop(wind_intensity, clampf(speed_3d / 32.0, 0.0, 1.0))
 
-	if global_position.y < -18.0:
+	if enable_fall_respawn and global_position.y < -18.0:
 		respawn()
 
 
@@ -201,6 +205,39 @@ func respawn() -> void:
 
 func set_checkpoint(checkpoint_position: Vector3) -> void:
 	_spawn_position = checkpoint_position
+
+
+func apply_world_origin_shift(offset: Vector3) -> void:
+	global_position += offset
+	_air_start_pos += offset
+	_surface_contact_pos += offset
+	_spawn_position += offset
+	if _sculpt_dragging:
+		_sculpt_tip += offset
+		for i: int in range(_sculpt_points.size()):
+			_sculpt_points[i] = _sculpt_points[i] + offset
+		if is_finite(_sculpt_ledge_y):
+			_sculpt_ledge_y += offset.y
+		_preview_dirty = true
+	if _is_magnetic_lifting:
+		_lift_anchor_world += offset
+		_lift_last_y += offset.y
+
+
+func add_speed_boost(delta_speed: float, fallback_dir: Vector3 = Vector3.ZERO) -> void:
+	if delta_speed <= 0.0:
+		return
+	var speed: float = velocity.length()
+	var dir: Vector3
+	if speed > 0.25:
+		dir = velocity / speed
+	elif fallback_dir.length_squared() > 0.0001:
+		dir = fallback_dir.normalized()
+	else:
+		var horiz_fwd := Vector3(-global_basis.z.x, 0.0, -global_basis.z.z)
+		dir = horiz_fwd.normalized() if horiz_fwd.length_squared() > 0.0001 else Vector3.FORWARD
+	var max_speed: float = movement_config.slide_max_speed_safety
+	velocity = dir * minf(speed + delta_speed, max_speed)
 
 
 func teleport_to(pos: Vector3, yaw_rad: float) -> void:
@@ -326,7 +363,7 @@ func _handle_movement(delta: float) -> void:
 	var input_dir: Vector2 = Vector2.ZERO if _controls_paused else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var shift_held: bool = not _controls_paused and Input.is_key_pressed(KEY_SHIFT)
-	var slide_held: bool = not _controls_paused and (Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
+	var slide_held: bool = not _controls_paused and (auto_slide or Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
 	var run_speed_override: float = -1.0
 	if legacy_controls:
 		run_speed_override = sprint_speed if shift_held else move_speed
@@ -828,14 +865,14 @@ func _update_vector_preview() -> void:
 		var points: PackedVector3Array = _sculpt_points.duplicate()
 		if not points[-1].is_equal_approx(_sculpt_tip):
 			points.append(_sculpt_tip)
-		_sand_terrain.preview_sculpt_wall(points, 6.5, 1.0)
+		_sand_terrain.preview_sculpt_wall(points, sculpt_wall_height, 1.0)
 	else:
 		var anchor: Vector3 = _sculpt_points[0]
 		var span: float = Vector2(_sculpt_tip.x - anchor.x, _sculpt_tip.z - anchor.z).length()
 		var top: float = _sculpt_ledge_y
 		if not is_finite(top):
 			top = maxf(_sculpt_tip.y + 0.85, anchor.y + clampf(span * 0.62, 2.0, 8.0))
-		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top, 2.2)
+		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top, sculpt_ramp_half_width)
 
 
 func _commit_vector_drag() -> void:

@@ -1,6 +1,7 @@
 extends Node3D
 
 const MovementPlaygroundHUDScript = preload("res://scripts/playground/MovementPlaygroundHUD.gd")
+const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
 
 const DROP_IN_POSITION := Vector3(-12.0, 19.4, 56.5)
 const ZONE_SPAWNS := [
@@ -12,6 +13,7 @@ const ZONE_SPAWNS := [
 const ZONE_YAWS := [0.0, 0.0, -1.25, 0.0]
 
 var _capture_before_tuning: bool = true
+var _pause_menu = null
 
 @onready var _sand_terrain: SandTerrain = $SandTerrain
 @onready var _player: Player = $Player
@@ -26,6 +28,13 @@ func _ready() -> void:
 	_hud.bind_player(_player)
 	_hud.terrain_reset_requested.connect(reset_playground_terrain)
 	_hud.zone_requested.connect(teleport_to_zone)
+	_pause_menu = ScenePauseMenuScript.new()
+	_pause_menu.resume_requested.connect(func() -> void: _set_pause_open(false))
+	_pause_menu.restart_requested.connect(func() -> void:
+		_set_pause_open(false)
+		reset_playground_terrain()
+	)
+	add_child(_pause_menu)
 	reset_playground_terrain()
 
 
@@ -40,11 +49,16 @@ func _input(event: InputEvent) -> void:
 		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		match key:
 			KEY_TAB:
+				if _pause_menu != null and _pause_menu.is_open():
+					_set_pause_open(false)
 				_set_tuning_open(not _hud.is_drawer_open())
 			KEY_ESCAPE:
-				if not _hud.is_drawer_open():
+				if _hud.is_drawer_open():
+					_set_tuning_open(false)
+				elif _pause_menu != null:
+					_set_pause_open(not _pause_menu.is_open())
+				else:
 					return
-				_set_tuning_open(false)
 			KEY_BACKSPACE:
 				_player.reset_peak_speed()
 			KEY_F1, KEY_F2, KEY_F3, KEY_F4:
@@ -60,6 +74,16 @@ func _set_tuning_open(open: bool) -> void:
 	if open:
 		_capture_before_tuning = DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
 	_hud.set_drawer_open(open)
+	_player.set_controls_paused(open)
+	_player.set_mouse_captured(not open and _capture_before_tuning)
+
+
+func _set_pause_open(open: bool) -> void:
+	if _pause_menu == null:
+		return
+	if open:
+		_capture_before_tuning = DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
+	_pause_menu.set_open(open)
 	_player.set_controls_paused(open)
 	_player.set_mouse_captured(not open and _capture_before_tuning)
 

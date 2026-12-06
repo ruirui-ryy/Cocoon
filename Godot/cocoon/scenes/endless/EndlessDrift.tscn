@@ -1,0 +1,76 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/endless/EndlessDrift.gd" id="1_drift"]
+[ext_resource type="Script" path="res://scripts/SandTerrain.gd" id="2_sand"]
+[ext_resource type="PackedScene" path="res://scenes/Player.tscn" id="3_player"]
+[ext_resource type="Script" path="res://scripts/SoundManager.gd" id="4_sound"]
+[ext_resource type="Script" path="res://scripts/endless/EndlessHUD.gd" id="5_hud"]
+[ext_resource type="Script" path="res://scripts/ui/ScenePauseMenu.gd" id="6_pause"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.09, 0.16, 0.27, 1)
+sky_horizon_color = Color(0.68, 0.56, 0.48, 1)
+ground_horizon_color = Color(0.55, 0.44, 0.38, 1)
+ground_bottom_color = Color(0.16, 0.12, 0.11, 1)
+sun_angle_max = 22.0
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.75, 0.72, 0.68, 1)
+ambient_light_energy = 0.78
+tonemap_mode = 2
+glow_enabled = true
+fog_enabled = true
+fog_light_color = Color(0.66, 0.54, 0.46, 1)
+fog_density = 0.0045
+fog_sky_affect = 0.35
+
+[node name="EndlessDrift" type="Node3D"]
+process_mode = 3
+script = ExtResource("1_drift")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-42, -28, 0)
+light_color = Color(1, 0.89, 0.74, 1)
+light_energy = 1.15
+shadow_enabled = true
+
+[node name="SandTerrain" type="StaticBody3D" parent="."]
+process_mode = 1
+collision_layer = 2
+script = ExtResource("2_sand")
+grid_size = 160
+cell_size = 0.8
+minimum_height = -36.0
+maximum_height = 48.0
+power_network_enabled = false
+sculpt_erupt_duration = 0.14
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+process_mode = 1
+position = Vector3(0, 8, 34)
+lift_enabled = false
+ray_length = 80.0
+enable_fall_respawn = false
+sculpt_wall_height = 6.8
+sculpt_ramp_half_width = 2.6
+
+[node name="SoundManager" type="Node" parent="."]
+process_mode = 1
+script = ExtResource("4_sound")
+
+[node name="EndlessHUD" type="CanvasLayer" parent="."]
+process_mode = 1
+script = ExtResource("5_hud")
+
+[node name="ScenePauseMenu" type="CanvasLayer" parent="."]
+process_mode = 3
+script = ExtResource("6_pause")

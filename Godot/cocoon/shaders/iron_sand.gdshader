@@ -9,6 +9,7 @@ uniform float em_rim_strength : hint_range(0.0, 4.0) = 1.15;
 uniform float em_edge_strength : hint_range(0.0, 4.0) = 0.90;
 uniform float power_glow_strength : hint_range(0.0, 6.0) = 2.40;
 uniform float grain_strength : hint_range(0.0, 0.3) = 0.08;
+uniform vec3 world_origin_offset = vec3(0.0, 0.0, 0.0);
 
 varying vec3 world_pos;
 
@@ -39,9 +40,11 @@ void fragment() {
 	float slope_shade = clamp(COLOR.b, 0.0, 1.0);
 	float powered = clamp(COLOR.a, 0.0, 1.0);
 
+	vec3 sample_pos = world_pos + world_origin_offset;
+
 	// Multi-scale procedural grain in world XZ space
-	float fine_grain = value_noise(world_pos.xz * 26.0);
-	float coarse_grain = value_noise(world_pos.xz * 5.5 + vec2(13.7, -8.2));
+	float fine_grain = value_noise(sample_pos.xz * 26.0);
+	float coarse_grain = value_noise(sample_pos.xz * 5.5 + vec2(13.7, -8.2));
 	float grain = mix(fine_grain, coarse_grain, 0.45) - 0.5;
 
 	vec3 base_loose = loose_color * (1.0 + grain * grain_strength * 1.4);
@@ -57,14 +60,14 @@ void fragment() {
 	// Fresnel electromagnetic rim + boundary highlight on magnetized sand
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float fresnel = pow(1.0 - ndotv, 2.8);
-	float pulse = 0.85 + 0.15 * sin(TIME * 3.0 + world_pos.y * 3.5);
+	float pulse = 0.85 + 0.15 * sin(TIME * 3.0 + sample_pos.y * 3.5);
 
 	float em_factor = (fresnel * mag * em_rim_strength + mag_edge * em_edge_strength) * pulse;
 	vec3 em_emission = em_glow_color * em_factor;
 
 	// Flowing electric current on energized magnetized paths
-	float arc_wave = 0.5 + 0.5 * sin(world_pos.x * 3.0 - world_pos.z * 2.5 - TIME * 7.5);
-	float sparkle = smoothstep(0.62, 0.95, value_noise(world_pos.xz * 7.0 + vec2(TIME * 2.4, -TIME * 1.7)));
+	float arc_wave = 0.5 + 0.5 * sin(sample_pos.x * 3.0 - sample_pos.z * 2.5 - TIME * 7.5);
+	float sparkle = smoothstep(0.62, 0.95, value_noise(sample_pos.xz * 7.0 + vec2(TIME * 2.4, -TIME * 1.7)));
 	float power_intensity = powered * (0.38 + 0.42 * arc_wave + 0.55 * sparkle) * power_glow_strength;
 	vec3 power_emission = mix(em_glow_color, power_color, arc_wave * 0.75 + sparkle * 0.25) * power_intensity;
 

@@ -1,0 +1,499 @@
+extends Node3D
+
+const EndlessTerrainGeneratorScript = preload("res://scripts/endless/EndlessTerrainGenerator.gd")
+const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectible.gd")
+const EndlessHUDScript = preload("res://scripts/endless/EndlessHUD.gd")
+const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
+
+const SHIFT_ROWS: int = 24
+const START_LOCAL_Z: float = 34.0
+const INITIAL_WORLD_OFFSET_Y: float = -4.0
+const STORM_START_BEHIND: float = 24.0
+const STORM_BASE_SPEED: float = 11.0
+const STORM_MAX_SPEED: float = 22.0
+const STORM_SPEED_RAMP_DIST: float = 1500.0
+const STORM_RUBBERBAND_DIST: float = 55.0
+const COMBO_MAX: int = 8
+const COMBO_DURATION: float = 4.5
+const HIGH_SPEED_THRESHOLD: float = 25.0
+
+const ACCENT_CYAN := Color(0.45, 0.93, 1.0)
+const ACCENT_GOLD := Color(1.0, 0.84, 0.35)
+const ACCENT_GREEN := Color(0.45, 0.96, 0.68)
+
+var _generator = EndlessTerrainGeneratorScript.new()
+var _world_offset: Vector3 = Vector3.ZERO
+var _run_seed: int = 1001
+var _spawned_segments: Dictionary = {}
+
+var _collectibles: Array[Node3D] = []
+var _pillars: Array[Node3D] = []
+var _props_root: Node3D
+var _storm_node: Node3D
+var _storm_particles: CPUParticles3D
+var _pillar_material: StandardMaterial3D
+
+var _run_active: bool = false
+var _game_over: bool = false
+var _pause_open: bool = false
+
+var _distance: float = 0.0
+var _score: int = 0
+var _combo: int = 1
+var _max_combo: int = 1
+var _combo_timer: float = 0.0
+var _best_score: int = 0
+var _best_distance: float = 0.0
+
+var _storm_local_z: float = START_LOCAL_Z + STORM_START_BEHIND
+var _prev_player_pos: Vector3 = Vector3.ZERO
+var _mag_curve_elapsed: float = 0.0
+var _high_speed_elapsed: float = 0.0
+var _capture_before_pause: bool = true
+
+@onready var _sand_terrain: SandTerrain = $SandTerrain
+@onready var _player: Player = $Player
+@onready var _sound: SoundManager = $SoundManager
+@onready var _hud = $EndlessHUD
+@onready var _pause_menu = $ScenePauseMenu
+
+
+func _ready() -> void:
+	_props_root = Node3D.new()
+	_props_root.name = "EndlessProps"
+	add_child(_props_root)
+
+	_pillar_material = StandardMaterial3D.new()
+	_pillar_material.albedo_color = Color(0.16, 0.17, 0.20, 1.0)
+	_pillar_material.metallic = 0.25
+	_pillar_material.roughness = 0.78
+
+	_build_storm_wall()
+
+	_player.set_sand_terrain(_sand_terrain)
+	_player.set_sound_manager(_sound)
+	_player.auto_slide = false
+	_player.enable_fall_respawn = false
+	_player.lift_enabled = false
+	_player.ray_length = 80.0
+	_player.sculpt_ramp_half_width = 2.6
+	_player.sculpt_wall_height = 6.8
+
+	_player.natural_launched.connect(_on_player_natural_launched)
+	_player.landed_with_momentum.connect(_on_player_landed_with_momentum)
+	_player.reset_requested.connect(_on_restart_requested)
+
+	_hud.bind_player(_player)
+	_hud.restart_requested.connect(_on_restart_requested)
+
+	_pause_menu.resume_requested.connect(_on_pause_resume)
+	_pause_menu.restart_requested.connect(_on_restart_requested)
+
+	_start_new_run()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+		if key == KEY_ESCAPE:
+			_set_pause_open(not _pause_open)
+			get_viewport().set_input_as_handled()
+			return
+		if _game_over and (key == KEY_R or key == KEY_SPACE):
+			_start_new_run()
+			get_viewport().set_input_as_handled()
+			return
+		if not _pause_open and key == KEY_R:
+			_start_new_run()
+			get_viewport().set_input_as_handled()
+			return
+
+
+func _physics_process(delta: float) -> void:
+	if not _run_active or _game_over or _pause_open:
+		return
+
+	_check_world_window_shift()
+	_update_distance_and_tricks(delta)
+	_check_collectibles()
+	_update_sandstorm(delta)
+
+	var storm_dist: float = maxf(_storm_local_z - _player.global_position.z, 0.0)
+	var combo_ratio: float = clampf(_combo_timer / COMBO_DURATION, 0.0, 1.0) if _combo > 1 else 0.0
+	_hud.update_run_state(_distance, _score, _combo, combo_ratio, storm_dist)
+
+	var avalanche_prox: float = clampf(1.0 - storm_dist / 42.0, 0.0, 1.0)
+	_sound.set_avalanche_loop(maxf(_sand_terrain.active_collapse_intensity, avalanche_prox * 0.85))
+
+	if _storm_local_z <= _player.global_position.z + 1.5:
+		_trigger_game_over("被坍塌沙暴吞没")
+		return
+
+	var ground_y: float = _sand_terrain.get_height_at_world_pos(_player.global_position)
+	if _player.global_position.y < minf(ground_y - 14.0, -24.0):
+		_trigger_game_over("坠入无尽沙渊")
+		return
+
+	_prev_player_pos = _player.global_position
+
+
+func _start_new_run() -> void:
+	_set_pause_open(false, false)
+	_game_over = false
+	_run_active = true
+	_run_seed += 1
+	_generator.reset(_run_seed)
+	_spawned_segments.clear()
+	_clear_all_props()
+
+	_world_offset = Vector3(0.0, INITIAL_WORLD_OFFSET_Y, -START_LOCAL_Z)
+	_sand_terrain.reset_world_origin_offset()
+	_sand_terrain.set_world_origin_offset(_world_offset)
+	_sand_terrain.set_terrain_preset(_initial_height_sample, _initial_mag_sample)
+
+	_distance = 0.0
+	_score = 0
+	_combo = 1
+	_max_combo = 1
+	_combo_timer = 0.0
+	_mag_curve_elapsed = 0.0
+	_high_speed_elapsed = 0.0
+	_storm_local_z = START_LOCAL_Z + STORM_START_BEHIND
+
+	var spawn_local := Vector3(0.0, 0.0, START_LOCAL_Z)
+	spawn_local.y = _sand_terrain.get_height_at_world_pos(spawn_local) + 0.9
+	_player.teleport_to(spawn_local, 0.0)
+	_player.reset_peak_speed()
+	_player.set_controls_paused(false)
+	_player.set_mouse_captured(true)
+	_player.velocity = Vector3(0.0, 0.0, -10.0)
+	_prev_player_pos = _player.global_position
+
+	_hud.hide_game_over()
+	_hud.set_crosshair_visible(true)
+	_spawn_visible_segments()
+	_update_storm_visual()
+	_hud.update_run_state(0.0, 0, 1, 0.0, STORM_START_BEHIND)
+
+
+func _initial_height_sample(local_x: float, local_z: float) -> float:
+	var sample: Vector2 = _sample_local_terrain(local_x, local_z)
+	return sample.x
+
+
+func _initial_mag_sample(local_x: float, local_z: float) -> bool:
+	var sample: Vector2 = _sample_local_terrain(local_x, local_z)
+	return sample.y >= 0.5
+
+
+func _sample_local_terrain(local_x: float, local_z: float) -> Vector2:
+	var world_x: float = local_x + _world_offset.x
+	var world_z: float = local_z + _world_offset.z
+	var sample: Vector2 = _generator.sample_terrain(world_x, world_z)
+	return Vector2(sample.x - _world_offset.y, sample.y)
+
+
+func _check_world_window_shift() -> void:
+	var dz_shift: float = float(SHIFT_ROWS) * _sand_terrain.cell_size
+	if _player.global_position.z > START_LOCAL_Z - dz_shift:
+		return
+
+	var dy_shift: float = dz_shift * EndlessTerrainGeneratorScript.BASE_SLOPE_GRADE
+	var shift_vec := Vector3(0.0, dy_shift, dz_shift)
+
+	# Update world_offset before sampling new front rows so new cells match world coords seamlessly.
+	_world_offset -= shift_vec
+	_sand_terrain.shift_window_z(SHIFT_ROWS, dy_shift, _sample_local_terrain)
+	_player.apply_world_origin_shift(shift_vec)
+	_prev_player_pos += shift_vec
+	_storm_local_z += dz_shift
+
+	for item: Node3D in _collectibles:
+		if is_instance_valid(item):
+			item.position += shift_vec
+	for pillar: Node3D in _pillars:
+		if is_instance_valid(pillar):
+			pillar.position += shift_vec
+
+	_spawn_visible_segments()
+	_cull_passed_props()
+
+
+func _spawn_visible_segments() -> void:
+	var half_span: float = float(_sand_terrain.grid_size - 1) * 0.5 * _sand_terrain.cell_size
+	var front_world_z: float = -half_span + _world_offset.z - 20.0
+	if front_world_z >= EndlessTerrainGeneratorScript.START_SAFE_Z:
+		return
+	var max_seg: int = int(floor((EndlessTerrainGeneratorScript.START_SAFE_Z - front_world_z) / EndlessTerrainGeneratorScript.SEGMENT_LENGTH)) + 1
+	for seg_idx: int in range(0, max_seg + 1):
+		if _spawned_segments.has(seg_idx):
+			continue
+		_spawned_segments[seg_idx] = true
+		var props: Array[Dictionary] = _generator.get_segment_props(seg_idx)
+		for desc: Dictionary in props:
+			var kind: String = str(desc.get("kind", ""))
+			var world_pos: Vector3 = desc.get("pos", Vector3.ZERO)
+			var local_pos: Vector3 = world_pos - _world_offset
+			match kind:
+				"ring":
+					var ring = EndlessCollectibleScript.new()
+					ring.setup(EndlessCollectibleScript.Kind.SKY_RING, local_pos, float(desc.get("yaw", 0.0)))
+					_props_root.add_child(ring)
+					_collectibles.append(ring)
+				"crystal":
+					var crystal = EndlessCollectibleScript.new()
+					crystal.setup(EndlessCollectibleScript.Kind.CRYSTAL, local_pos, 0.0)
+					_props_root.add_child(crystal)
+					_collectibles.append(crystal)
+				"pillar":
+					var pillar_size: Vector3 = desc.get("size", Vector3(4.5, 9.0, 4.5))
+					var pillar := _create_rock_pillar(local_pos, pillar_size)
+					_props_root.add_child(pillar)
+					_pillars.append(pillar)
+
+
+func _create_rock_pillar(local_pos: Vector3, size: Vector3) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.position = local_pos
+
+	var mesh_inst := MeshInstance3D.new()
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = size
+	mesh_inst.mesh = box_mesh
+	mesh_inst.material_override = _pillar_material
+	body.add_child(mesh_inst)
+
+	var col := CollisionShape3D.new()
+	var box_shape := BoxShape3D.new()
+	box_shape.size = size
+	col.shape = box_shape
+	body.add_child(col)
+	return body
+
+
+func _cull_passed_props() -> void:
+	var cull_z: float = maxf(_storm_local_z + 18.0, START_LOCAL_Z + 48.0)
+
+	var kept_collectibles: Array[Node3D] = []
+	for item: Node3D in _collectibles:
+		if not is_instance_valid(item):
+			continue
+		if item.position.z > cull_z:
+			item.queue_free()
+		else:
+			kept_collectibles.append(item)
+	_collectibles = kept_collectibles
+
+	var kept_pillars: Array[Node3D] = []
+	for pillar: Node3D in _pillars:
+		if not is_instance_valid(pillar):
+			continue
+		if pillar.position.z > cull_z:
+			pillar.queue_free()
+		else:
+			kept_pillars.append(pillar)
+	_pillars = kept_pillars
+
+
+func _clear_all_props() -> void:
+	for item: Node3D in _collectibles:
+		if is_instance_valid(item):
+			item.queue_free()
+	_collectibles.clear()
+	for pillar: Node3D in _pillars:
+		if is_instance_valid(pillar):
+			pillar.queue_free()
+	_pillars.clear()
+
+
+func _check_collectibles() -> void:
+	var curr_pos: Vector3 = _player.global_position + Vector3.UP * 0.9
+	var prev_pos: Vector3 = _prev_player_pos + Vector3.UP * 0.9
+	var remaining: Array[Node3D] = []
+	for item: Node3D in _collectibles:
+		if not is_instance_valid(item):
+			continue
+		if item.collected:
+			continue
+		if item.check_segment_pickup(prev_pos, curr_pos):
+			if item.kind == EndlessCollectibleScript.Kind.SKY_RING:
+				_award_trick("穿环加速  +%d" % (500 * _combo), 500, 1, ACCENT_CYAN)
+				_player.add_speed_boost(3.2, -_player.global_basis.z)
+				_sound.play_ring_boost()
+			else:
+				_add_score(100)
+				_refresh_combo(0)
+				_player.add_speed_boost(0.8, -_player.global_basis.z)
+				_sound.play_collect(_combo)
+			continue
+		remaining.append(item)
+	_collectibles = remaining
+
+
+func _update_distance_and_tricks(delta: float) -> void:
+	var world_z: float = _player.global_position.z + _world_offset.z
+	var new_distance: float = maxf(-world_z, _distance)
+	var delta_dist: float = new_distance - _distance
+	if delta_dist > 0.0:
+		_distance = new_distance
+		_score += int(round(delta_dist * 2.0 * float(_combo)))
+
+	if _combo > 1:
+		_combo_timer = maxf(_combo_timer - delta, 0.0)
+		if _combo_timer <= 0.0:
+			_combo = 1
+
+	var telem: Dictionary = _player.get_movement_telemetry()
+	if telem.get("on_mag_curve", false):
+		_mag_curve_elapsed += delta
+		if _mag_curve_elapsed >= 0.75:
+			_mag_curve_elapsed = 0.0
+			_award_trick("磁壁过弯  MAG CURVE", 220, 1, ACCENT_CYAN)
+	else:
+		_mag_curve_elapsed = 0.0
+
+	if float(telem.get("speed_3d", 0.0)) >= HIGH_SPEED_THRESHOLD:
+		_high_speed_elapsed += delta
+		if _high_speed_elapsed >= 1.8:
+			_high_speed_elapsed = 0.0
+			_award_trick("极速狂飙  >25 m/s", 180, 1, ACCENT_GOLD)
+	else:
+		_high_speed_elapsed = maxf(_high_speed_elapsed - delta * 2.0, 0.0)
+
+
+func _on_player_natural_launched(_origin: Vector3, launch_velocity: Vector3, _angle_deg: float) -> void:
+	if not _run_active or _game_over:
+		return
+	if launch_velocity.length() >= 13.0:
+		_award_trick("自然起飞  %.0f m/s" % launch_velocity.length(), 200, 1, ACCENT_CYAN)
+
+
+func _on_player_landed_with_momentum(_pos: Vector3, incoming: Vector3, _outgoing: Vector3, retention: float) -> void:
+	if not _run_active or _game_over:
+		return
+	if incoming.length() >= 14.0 and retention >= 0.75:
+		_award_trick("完美落地  %d%%" % int(round(retention * 100.0)), 260, 1, ACCENT_GREEN)
+
+
+func _award_trick(label: String, base_points: int, combo_inc: int, color: Color) -> void:
+	_refresh_combo(combo_inc)
+	_add_score(base_points)
+	_hud.push_trick(label, color)
+
+
+func _refresh_combo(combo_inc: int) -> void:
+	_combo = clampi(_combo + combo_inc, 1, COMBO_MAX)
+	_max_combo = maxi(_max_combo, _combo)
+	_combo_timer = COMBO_DURATION
+
+
+func _add_score(base_points: int) -> void:
+	_score += base_points * _combo
+
+
+func _update_sandstorm(delta: float) -> void:
+	var progress: float = clampf(_distance / STORM_SPEED_RAMP_DIST, 0.0, 1.0)
+	var storm_speed: float = lerpf(STORM_BASE_SPEED, STORM_MAX_SPEED, progress)
+	var gap: float = _storm_local_z - _player.global_position.z
+	if gap > STORM_RUBBERBAND_DIST:
+		storm_speed += (gap - STORM_RUBBERBAND_DIST) * 0.45
+	_storm_local_z -= storm_speed * delta
+	_update_storm_visual()
+
+
+func _build_storm_wall() -> void:
+	_storm_node = Node3D.new()
+	_storm_node.name = "SandstormWall"
+	add_child(_storm_node)
+
+	var wall_mesh_inst := MeshInstance3D.new()
+	var wall_mesh := BoxMesh.new()
+	wall_mesh.size = Vector3(140.0, 48.0, 8.0)
+	wall_mesh_inst.mesh = wall_mesh
+	wall_mesh_inst.position = Vector3(0.0, 18.0, 4.0)
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = Color(0.82, 0.27, 0.12, 0.88)
+	wall_mat.emission_enabled = true
+	wall_mat.emission = Color(0.95, 0.34, 0.10, 1.0)
+	wall_mat.emission_energy_multiplier = 1.65
+	wall_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wall_mat.roughness = 0.9
+	wall_mesh_inst.material_override = wall_mat
+	wall_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_storm_node.add_child(wall_mesh_inst)
+
+	_storm_particles = CPUParticles3D.new()
+	_storm_particles.amount = 90
+	_storm_particles.lifetime = 1.4
+	_storm_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_storm_particles.emission_box_extents = Vector3(48.0, 14.0, 2.5)
+	_storm_particles.direction = Vector3(0.0, 0.35, -1.0)
+	_storm_particles.spread = 28.0
+	_storm_particles.initial_velocity_min = 9.0
+	_storm_particles.initial_velocity_max = 18.0
+	_storm_particles.gravity = Vector3(0.0, -3.5, 0.0)
+	var p_mesh := BoxMesh.new()
+	p_mesh.size = Vector3(0.7, 0.7, 0.7)
+	var p_mat := StandardMaterial3D.new()
+	p_mat.albedo_color = Color(0.98, 0.48, 0.22, 0.85)
+	p_mat.emission_enabled = true
+	p_mat.emission = Color(1.0, 0.45, 0.16, 1.0)
+	p_mat.emission_energy_multiplier = 1.3
+	p_mesh.material = p_mat
+	_storm_particles.mesh = p_mesh
+	_storm_particles.position = Vector3(0.0, 8.0, -1.0)
+	_storm_node.add_child(_storm_particles)
+
+
+func _update_storm_visual() -> void:
+	if _storm_node == null:
+		return
+	var storm_world_z: float = _storm_local_z + _world_offset.z
+	var center_x: float = _generator.get_center_x(storm_world_z)
+	var base_y: float = _generator.get_base_height(storm_world_z) - _world_offset.y
+	_storm_node.position = Vector3(center_x, base_y, _storm_local_z)
+
+
+func _trigger_game_over(reason: String) -> void:
+	_game_over = true
+	_run_active = false
+	_best_score = maxi(_best_score, _score)
+	_best_distance = maxf(_best_distance, _distance)
+	_player.set_controls_paused(true)
+	_player.set_mouse_captured(false)
+	_sound.stop_loops()
+	_hud.set_crosshair_visible(false)
+	var telem: Dictionary = _player.get_movement_telemetry()
+	_hud.show_game_over(reason, {
+		"distance": _distance,
+		"score": _score,
+		"peak_speed": float(telem.get("peak_speed", 0.0)),
+		"max_combo": _max_combo,
+		"best_score": _best_score,
+		"best_distance": _best_distance,
+	})
+
+
+func _set_pause_open(open: bool, restore_mouse: bool = true) -> void:
+	if open == _pause_open:
+		return
+	if open:
+		_capture_before_pause = DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
+	_pause_open = open
+	_pause_menu.set_open(open)
+	get_tree().paused = open
+	if not _game_over:
+		_player.set_controls_paused(open)
+		_hud.set_crosshair_visible(not open)
+		if open:
+			_player.set_mouse_captured(false)
+		elif restore_mouse:
+			_player.set_mouse_captured(_capture_before_pause)
+
+
+func _on_pause_resume() -> void:
+	_set_pause_open(false)
+
+
+func _on_restart_requested() -> void:
+	_start_new_run()
