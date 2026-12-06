@@ -112,6 +112,8 @@ var _lift_anchor_world: Vector3 = Vector3.ZERO
 var _lift_last_y: float = 0.0
 var _lift_last_pitch: float = 0.0
 var _current_prompt: String = ""
+var _slide_sparks: CPUParticles3D
+var _slide_spark_mat: StandardMaterial3D
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
@@ -133,6 +135,7 @@ func _ready() -> void:
 
 	set_mouse_captured(true)
 	brush_radius_changed.emit(brush_radius)
+	_setup_slide_sparks()
 
 
 func set_sand_terrain(terrain: SandTerrain) -> void:
@@ -202,6 +205,7 @@ func _physics_process(delta: float) -> void:
 		_handle_movement(delta)
 	_handle_interaction_and_sculpting(delta)
 	_update_camera_feel(delta)
+	_update_slide_sparks()
 
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
 	var speed_3d: float = velocity.length()
@@ -1105,3 +1109,47 @@ func _clear_highlight() -> void:
 	if _highlighted_block != null:
 		_highlighted_block = null
 		_set_prompt("")
+
+
+func _setup_slide_sparks() -> void:
+	_slide_sparks = CPUParticles3D.new()
+	_slide_sparks.name = "SlideSparks"
+	_slide_sparks.emitting = false
+	_slide_sparks.amount = 24
+	_slide_sparks.lifetime = 0.34
+	_slide_sparks.position = Vector3(0.0, 0.16, 0.35)
+	_slide_sparks.direction = Vector3(0.0, 0.55, 1.0)
+	_slide_sparks.spread = 36.0
+	_slide_sparks.initial_velocity_min = 3.0
+	_slide_sparks.initial_velocity_max = 7.5
+	_slide_sparks.gravity = Vector3(0.0, -9.0, 0.0)
+	_slide_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var spark_mesh := BoxMesh.new()
+	spark_mesh.size = Vector3(0.07, 0.07, 0.24)
+	_slide_spark_mat = StandardMaterial3D.new()
+	_slide_spark_mat.albedo_color = Color(0.32, 0.94, 1.0)
+	_slide_spark_mat.emission_enabled = true
+	_slide_spark_mat.emission = Color(0.28, 0.92, 1.0)
+	_slide_spark_mat.emission_energy_multiplier = 3.0
+	spark_mesh.material = _slide_spark_mat
+	_slide_sparks.mesh = spark_mesh
+	add_child(_slide_sparks)
+
+
+func _update_slide_sparks() -> void:
+	if _slide_sparks == null:
+		return
+	var speed: float = velocity.length()
+	var active: bool = not _movement_frozen and (_was_on_floor or _on_mag_curve) and (_is_sliding or speed > 13.0) and speed > 7.0
+	_slide_sparks.emitting = active
+	if not active:
+		return
+	var is_mag: bool = _on_mag_curve or _surface_kind == "magnetized"
+	if is_mag:
+		_slide_spark_mat.albedo_color = Color(0.35, 0.96, 1.0)
+		_slide_spark_mat.emission = Color(0.25, 0.92, 1.0) if not _on_mag_curve else Color(1.0, 0.85, 0.32)
+		_slide_spark_mat.emission_energy_multiplier = 3.6 if _on_mag_curve else 2.6
+	else:
+		_slide_spark_mat.albedo_color = Color(0.76, 0.36, 0.24)
+		_slide_spark_mat.emission = Color(0.55, 0.24, 0.14)
+		_slide_spark_mat.emission_energy_multiplier = 0.6

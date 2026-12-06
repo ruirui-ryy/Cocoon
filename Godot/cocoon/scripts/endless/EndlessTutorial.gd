@@ -1,6 +1,7 @@
 extends Node3D
 
 const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectible.gd")
+const DesertMonolithScript = preload("res://scripts/endless/DesertMonolith.gd")
 const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
 
 enum Stage {
@@ -382,25 +383,10 @@ func _rebuild_props() -> void:
 		_props_root.add_child(c)
 		_collectibles.append(c)
 
-	# Lesson 2: Outer-left corner beacon placed well outside the sculpted curve wall (zero overlap!).
-	var pillar_mat := StandardMaterial3D.new()
-	pillar_mat.albedo_color = Color(0.16, 0.17, 0.20, 1.0)
-	pillar_mat.roughness = 0.8
+	# Lesson 2: Outer-left corner monolith placed well outside the sculpted curve wall (zero overlap!).
 	for pt: Vector2 in [Vector2(LANE_X - 13.5, -43.0)]:
-		var body := StaticBody3D.new()
 		var py: float = _sand_terrain.get_height_at_world_pos(Vector3(pt.x, 0.0, pt.y))
-		body.position = Vector3(pt.x, py + 4.5, pt.y)
-		var mesh_inst := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(4.2, 10.0, 4.2)
-		mesh_inst.mesh = box
-		mesh_inst.material_override = pillar_mat
-		body.add_child(mesh_inst)
-		var col := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = box.size
-		col.shape = shape
-		body.add_child(col)
+		var body := DesertMonolithScript.create(Vector3(pt.x, py + 4.5, pt.y), Vector3(4.5, 11.0, 4.5), pt.x + pt.y)
 		_props_root.add_child(body)
 
 	# Lesson 2: Crystals curving right along the sculpted wall-ride arc

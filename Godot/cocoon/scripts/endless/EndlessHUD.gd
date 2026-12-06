@@ -3,6 +3,7 @@ extends CanvasLayer
 
 signal restart_requested
 
+const SPEED_LINES_SHADER: Shader = preload("res://shaders/speed_lines.gdshader")
 const BG_PANEL := Color(0.042, 0.077, 0.106, 0.94)
 const ACCENT := Color(0.45, 0.93, 1.0)
 const TEXT := Color(0.89, 0.95, 0.97)
@@ -36,6 +37,7 @@ var _storm_bar_fill: StyleBoxFlat
 var _storm_dist: float = 100.0
 var _edge_flash: Panel
 var _edge_flash_style: StyleBoxFlat
+var _speed_lines_mat: ShaderMaterial
 var _pulse_time: float = 0.0
 
 # Floating trick feed
@@ -200,6 +202,12 @@ func _update_player_telemetry() -> void:
 	_state_label.text = state_text
 	_state_label.add_theme_color_override("font_color", state_color)
 
+	if _speed_lines_mat != null:
+		var line_int: float = clampf((speed_3d - 18.0) / 18.0, 0.0, 1.0)
+		if on_mag_curve:
+			line_int = clampf(line_int + 0.22, 0.0, 1.0)
+		_speed_lines_mat.set_shader_parameter("intensity", line_int)
+
 
 func _update_sandstorm_visuals() -> void:
 	if _storm_bar_fill == null or _storm_label == null:
@@ -253,6 +261,15 @@ func _build_edge_flash() -> void:
 	_edge_flash.add_theme_stylebox_override("panel", _edge_flash_style)
 	_edge_flash.visible = false
 	_root.add_child(_edge_flash)
+
+	var speed_lines := ColorRect.new()
+	speed_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	speed_lines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_speed_lines_mat = ShaderMaterial.new()
+	_speed_lines_mat.shader = SPEED_LINES_SHADER
+	_speed_lines_mat.set_shader_parameter("intensity", 0.0)
+	speed_lines.material = _speed_lines_mat
+	_root.add_child(speed_lines)
 
 
 func _build_top_left_panel() -> void:

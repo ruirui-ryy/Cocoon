@@ -8,11 +8,13 @@
 [ext_resource type="Script" path="res://scripts/ui/ScenePauseMenu.gd" id="6_pause"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
-sky_top_color = Color(0.09, 0.16, 0.27, 1)
-sky_horizon_color = Color(0.68, 0.56, 0.48, 1)
-ground_horizon_color = Color(0.55, 0.44, 0.38, 1)
-ground_bottom_color = Color(0.16, 0.12, 0.11, 1)
-sun_angle_max = 22.0
+sky_top_color = Color(0.06, 0.11, 0.22, 1)
+sky_horizon_color = Color(0.86, 0.56, 0.36, 1)
+sky_curve = 0.14
+ground_horizon_color = Color(0.68, 0.42, 0.30, 1)
+ground_bottom_color = Color(0.14, 0.09, 0.10, 1)
+sun_angle_max = 16.0
+sun_curve = 0.08
 
 [sub_resource type="Sky" id="Sky"]
 sky_material = SubResource("SkyMaterial")
@@ -21,14 +23,18 @@ sky_material = SubResource("SkyMaterial")
 background_mode = 2
 sky = SubResource("Sky")
 ambient_light_source = 3
-ambient_light_color = Color(0.75, 0.72, 0.68, 1)
-ambient_light_energy = 0.78
-tonemap_mode = 2
+ambient_light_color = Color(0.76, 0.60, 0.54, 1)
+ambient_light_energy = 0.65
+tonemap_mode = 3
+tonemap_exposure = 1.05
 glow_enabled = true
+glow_intensity = 0.72
+glow_bloom = 0.14
+glow_hdr_threshold = 1.05
 fog_enabled = true
-fog_light_color = Color(0.66, 0.54, 0.46, 1)
-fog_density = 0.0045
-fog_sky_affect = 0.35
+fog_light_color = Color(0.82, 0.54, 0.38, 1)
+fog_density = 0.0052
+fog_sky_affect = 0.42
 
 [node name="EndlessDrift" type="Node3D"]
 process_mode = 3
@@ -38,9 +44,9 @@ script = ExtResource("1_drift")
 environment = SubResource("Environment")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-42, -28, 0)
-light_color = Color(1, 0.89, 0.74, 1)
-light_energy = 1.15
+rotation_degrees = Vector3(-19, -38, 0)
+light_color = Color(1, 0.83, 0.58, 1)
+light_energy = 1.48
 shadow_enabled = true
 
 [node name="SandTerrain" type="StaticBody3D" parent="."]

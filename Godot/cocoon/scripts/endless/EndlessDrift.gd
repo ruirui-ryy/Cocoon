@@ -2,6 +2,7 @@ extends Node3D
 
 const EndlessTerrainGeneratorScript = preload("res://scripts/endless/EndlessTerrainGenerator.gd")
 const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectible.gd")
+const DesertMonolithScript = preload("res://scripts/endless/DesertMonolith.gd")
 const EndlessHUDScript = preload("res://scripts/endless/EndlessHUD.gd")
 const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
 
@@ -305,22 +306,7 @@ func _spawn_visible_segments() -> void:
 
 
 func _create_rock_pillar(local_pos: Vector3, size: Vector3) -> StaticBody3D:
-	var body := StaticBody3D.new()
-	body.position = local_pos
-
-	var mesh_inst := MeshInstance3D.new()
-	var box_mesh := BoxMesh.new()
-	box_mesh.size = size
-	mesh_inst.mesh = box_mesh
-	mesh_inst.material_override = _pillar_material
-	body.add_child(mesh_inst)
-
-	var col := CollisionShape3D.new()
-	var box_shape := BoxShape3D.new()
-	box_shape.size = size
-	col.shape = box_shape
-	body.add_child(col)
-	return body
+	return DesertMonolithScript.create(local_pos, size, local_pos.x * 0.37 + local_pos.z * 0.19)
 
 
 func _cull_passed_props() -> void:
