@@ -114,6 +114,9 @@ func _build_ui() -> void:
 
 	vbox.add_child(HSeparator.new())
 
+	var menu_btn := _create_button(vbox, "返回主界面 · Main Menu", _on_scene_selected.bind("res://scenes/ui/MainMenu.tscn"))
+	menu_btn.custom_minimum_size.y = 38.0
+
 	var quit_btn := _create_button(vbox, "退出游戏", _on_quit_pressed, true)
 	quit_btn.custom_minimum_size.y = 38.0
 

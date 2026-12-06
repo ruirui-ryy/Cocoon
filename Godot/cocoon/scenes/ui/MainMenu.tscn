@@ -1,0 +1,53 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/MainMenu.gd" id="1_menu"]
+[ext_resource type="Script" path="res://scripts/SandTerrain.gd" id="2_sand"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.08, 0.15, 0.26, 1)
+sky_horizon_color = Color(0.72, 0.56, 0.45, 1)
+ground_horizon_color = Color(0.55, 0.43, 0.37, 1)
+ground_bottom_color = Color(0.15, 0.11, 0.10, 1)
+sun_angle_max = 24.0
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.75, 0.72, 0.68, 1)
+ambient_light_energy = 0.78
+tonemap_mode = 2
+glow_enabled = true
+fog_enabled = true
+fog_light_color = Color(0.68, 0.54, 0.44, 1)
+fog_density = 0.006
+fog_sky_affect = 0.35
+
+[node name="MainMenu" type="Node3D"]
+script = ExtResource("1_menu")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-36, -32, 0)
+light_color = Color(1, 0.88, 0.72, 1)
+light_energy = 1.15
+shadow_enabled = false
+
+[node name="SandTerrain" type="StaticBody3D" parent="."]
+collision_layer = 2
+script = ExtResource("2_sand")
+grid_size = 96
+cell_size = 1.0
+minimum_height = -24.0
+maximum_height = 36.0
+power_network_enabled = false
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(-10, 13.5, 28)
+fov = 68.0
+current = true
