@@ -7,6 +7,7 @@ var _magnetize_player: AudioStreamPlayer
 var _avalanche_player: AudioStreamPlayer
 var _vacuum_player: AudioStreamPlayer
 var _slide_player: AudioStreamPlayer
+var _air_wind_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _sfx_cursor: int = 0
 
@@ -30,6 +31,8 @@ var _aval_target_pitch: float = 1.0
 var _vacuum_target_db: float = -60.0
 var _slide_target_db: float = -60.0
 var _slide_target_pitch: float = 1.0
+var _air_wind_target_db: float = -60.0
+var _air_wind_target_pitch: float = 1.0
 
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -45,6 +48,7 @@ func _process(delta: float) -> void:
 	_update_loop_player(_avalanche_player, _aval_target_db, _aval_target_pitch, delta, 10.0)
 	_update_loop_player(_vacuum_player, _vacuum_target_db, 1.45, delta, 24.0)
 	_update_loop_player(_slide_player, _slide_target_db, _slide_target_pitch, delta, 14.0)
+	_update_loop_player(_air_wind_player, _air_wind_target_db, _air_wind_target_pitch, delta, 10.0)
 
 
 func set_magnetize_loop(active: bool, intensity: float = 1.0, height_factor: float = 0.0) -> void:
@@ -71,6 +75,14 @@ func set_slide_loop(intensity: float, speed_norm: float) -> void:
 		_slide_target_pitch = lerpf(0.85, 1.38, clampf(speed_norm, 0.0, 1.0))
 	else:
 		_slide_target_db = -60.0
+
+
+func set_air_wind_loop(intensity: float, speed_norm: float) -> void:
+	if intensity > 0.02:
+		_air_wind_target_db = lerpf(-28.0, -11.0, clampf(intensity, 0.0, 1.0))
+		_air_wind_target_pitch = lerpf(0.72, 1.35, clampf(speed_norm, 0.0, 1.0))
+	else:
+		_air_wind_target_db = -60.0
 
 
 func set_vacuum_loop(active: bool) -> void:
@@ -140,6 +152,11 @@ func _setup_players() -> void:
 	_slide_player.stream = _clip_slide_loop
 	_slide_player.volume_db = -60.0
 	add_child(_slide_player)
+
+	_air_wind_player = AudioStreamPlayer.new()
+	_air_wind_player.stream = _clip_slide_loop
+	_air_wind_player.volume_db = -60.0
+	add_child(_air_wind_player)
 
 	for _i: int in range(6):
 		var p: AudioStreamPlayer = AudioStreamPlayer.new()

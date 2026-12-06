@@ -2,12 +2,12 @@ extends Node3D
 
 const MovementPlaygroundHUDScript = preload("res://scripts/playground/MovementPlaygroundHUD.gd")
 
-const DROP_IN_POSITION := Vector3(-5.0, 10.3, 25.5)
+const DROP_IN_POSITION := Vector3(-12.0, 19.4, 56.5)
 const ZONE_SPAWNS := [
 	DROP_IN_POSITION,
-	Vector3(-22.0, 0.0, 20.0),
-	Vector3(8.5, 0.0, 14.0),
-	Vector3(17.5, 0.0, -14.0),
+	Vector3(-47.0, 0.0, 48.0),
+	Vector3(16.0, 0.0, 32.0),
+	Vector3(36.0, 0.0, -26.0),
 ]
 const ZONE_YAWS := [0.0, 0.0, -PI * 0.5, 0.0]
 
@@ -79,37 +79,37 @@ func teleport_to_zone(zone: int) -> void:
 
 
 func _preset_elevation(x: float, z: float) -> float:
-	var slope_weight: float = _zone_weight(x, -14.0, -13.0, 3.0, 4.0) * _zone_weight(z, -27.0, -25.0, 25.0, 29.0)
+	var slope_weight: float = _zone_weight(x, -26.0, -24.0, 0.0, 2.0) * _zone_weight(z, -68.0, -62.0, 58.0, 64.0)
 	var slope_y: float
-	if z >= -2.0:
-		var t: float = clampf((z + 2.0) / 26.0, 0.0, 1.0)
-		# Cubic Hermite, level at the trough and still sloped at the deck.
-		slope_y = -1.5 + 10.5 * t * t * (3.0 - 2.0 * t) + 8.32 * t * t * (t - 1.0)
-		slope_y += maxf(z - 24.0, 0.0) * 0.32
-	elif z >= -20.0:
-		var distance: float = -z - 2.0
-		# Ease into a constant 27-degree ramp over the first 8 meters.
-		var entry: float = minf(distance, 8.0) / 8.0
-		var rise: float = 8.0 * entry * entry * (entry - 0.5 * entry * entry)
-		slope_y = -1.5 + tan(deg_to_rad(27.0)) * (rise + maxf(distance - 8.0, 0.0))
+	if z >= 6.0:
+		var t: float = clampf((z - 6.0) / 48.0, 0.0, 1.0)
+		# Match the deck lip's slope at the top and ease into the level trough.
+		var drop_in_grade: float = tan(deg_to_rad(24.0))
+		slope_y = -2.5 + 20.5 * t * t * (3.0 - 2.0 * t) + 48.0 * drop_in_grade * t * t * (t - 1.0)
+		slope_y += clampf(z - 54.0, 0.0, 1.0) * drop_in_grade
+	elif z >= -12.0:
+		var t: float = (6.0 - z) / 18.0
+		# A concave Hermite ramp with a level entrance and a 32-degree exit.
+		slope_y = -2.5 + 6.5 * t * t * (3.0 - 2.0 * t) + 18.0 * tan(deg_to_rad(32.0)) * t * t * (t - 1.0)
+	elif z >= -18.0:
+		slope_y = lerpf(4.0, -1.0, smoothstep(12.0, 18.0, -z))
 	else:
-		slope_y = lerpf(5.63, 0.0, smoothstep(20.0, 25.0, -z))
+		slope_y = lerpf(-1.0, -3.5, clampf((-z - 18.0) / 42.0, 0.0, 1.0))
 
-	var roller_weight: float = _zone_weight(x, -29.0, -28.0, -16.0, -15.0) * _zone_weight(z, -28.0, -26.0, 24.0, 26.0)
-	var roller_y: float = 2.4 * cos((z - 20.0) * TAU / 16.0)
+	var roller_weight: float = _zone_weight(x, -66.0, -62.0, -32.0, -28.0) * _zone_weight(z, -61.0, -56.0, 54.0, 59.0)
+	var roller_y: float = 3.8 * cos((z - 48.0) * TAU / 28.0)
 
-	var bowl_weight: float = _zone_weight(x, 5.0, 7.0, 28.0, 29.0) * _zone_weight(z, 2.0, 5.0, 23.0, 26.0)
-	var bowl_side: float = absf(x - 17.5) / 10.5
-	var bowl_y: float = lerpf(-2.0, 6.5, smoothstep(0.0, 1.0, bowl_side))
+	var bowl_weight: float = _zone_weight(x, 6.0, 10.0, 62.0, 68.0) * _zone_weight(z, 2.0, 6.0, 58.0, 64.0)
+	var bowl_side: float = (x - 36.0) / 26.0
+	var bowl_y: float = lerpf(-4.0, 12.0, minf(bowl_side * bowl_side, 1.0))
 
-	# The areas between the slopes are at ground level, including the free sculpt pit.
 	return slope_y * slope_weight + roller_y * roller_weight + bowl_y * bowl_weight
 
 
 func _preset_magnetized(x: float, z: float) -> bool:
-	var left_lane: bool = x >= -13.0 and x <= -6.0 and z >= -26.0 and z <= 25.0
-	var rollers: bool = x >= -28.0 and x <= -16.0 and z >= -26.0 and z <= 24.0
-	var bowl: bool = x >= 7.0 and x <= 28.0 and z >= 2.0 and z <= 26.0
+	var left_lane: bool = x >= -24.0 and x <= -13.0 and z >= -62.0 and z <= 58.0
+	var rollers: bool = x >= -62.0 and x <= -32.0 and z >= -56.0 and z <= 54.0
+	var bowl: bool = x >= 10.0 and x <= 62.0 and z >= 6.0 and z <= 58.0
 	return left_lane or rollers or bowl
 
 

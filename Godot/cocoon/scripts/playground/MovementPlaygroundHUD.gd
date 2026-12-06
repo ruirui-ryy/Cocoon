@@ -16,6 +16,7 @@ const SCULPT_LABELS := ["[1] 磁墙", "[2] 磁坡", "[3] 细笔刷"]
 const ZONES := ["斜坡实验区", "波浪丘", "磁化碗池", "自由塑形区"]
 const PARAMETERS := [
 	[&"gravity", "重力 (m/s²)", 5.0, 40.0, 0.5, 1],
+	[&"air_gravity_scale", "空中重力倍率", 0.25, 1.00, 0.05, 2],
 	[&"slide_friction_magnetized", "磁化滑动摩擦", 0.0, 0.25, 0.005, 3],
 	[&"slide_friction_loose", "散沙滑动摩擦", 0.0, 0.40, 0.005, 3],
 	[&"slide_air_drag_quad", "二次风阻", 0.0, 0.025, 0.0005, 4],

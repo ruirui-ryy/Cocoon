@@ -29,7 +29,7 @@ signal sculpt_shape_changed(new_shape: int)
 @export var brush_radius_step: float = 0.25
 @export var fine_brush_radius: float = 1.6
 @export var legacy_controls: bool = false
-@export var ray_length: float = 28.0
+@export var ray_length: float = 38.0
 @export var interact_length: float = 16.0
 
 @export var sand_terrain_path: NodePath
@@ -171,7 +171,8 @@ func _physics_process(delta: float) -> void:
 	_update_camera_feel(delta)
 
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
-	_peak_speed = maxf(_peak_speed, velocity.length())
+	var speed_3d: float = velocity.length()
+	_peak_speed = maxf(_peak_speed, speed_3d)
 	speed_changed.emit(horiz_speed, _is_sliding)
 
 	if _sound_manager != null:
@@ -179,8 +180,10 @@ func _physics_process(delta: float) -> void:
 		if is_on_floor() and (_is_sliding or horiz_speed > 11.0):
 			slide_intensity = clampf((horiz_speed - 3.5) / 14.0, 0.0, 1.0)
 		_sound_manager.set_slide_loop(slide_intensity, horiz_speed / movement_config.slide_max_speed_safety)
+		var wind_intensity: float = clampf((speed_3d - 8.0) / 22.0, 0.0, 1.0) if not _was_on_floor else 0.0
+		_sound_manager.set_air_wind_loop(wind_intensity, clampf(speed_3d / 32.0, 0.0, 1.0))
 
-	if global_position.y < -8.0:
+	if global_position.y < -18.0:
 		respawn()
 
 
@@ -717,8 +720,8 @@ func _update_vector_preview() -> void:
 		var span: float = Vector2(_sculpt_tip.x - anchor.x, _sculpt_tip.z - anchor.z).length()
 		var top: float = _sculpt_ledge_y
 		if not is_finite(top):
-			top = maxf(_sculpt_tip.y + 0.85, anchor.y + clampf(span * 0.55, 1.8, 5.0))
-		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top)
+			top = maxf(_sculpt_tip.y + 0.85, anchor.y + clampf(span * 0.62, 2.0, 8.0))
+		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top, 2.2)
 
 
 func _commit_vector_drag() -> void:
@@ -769,6 +772,8 @@ func _update_camera_feel(delta: float) -> void:
 	var target_eye_y: float = _crouch_head_y if _is_crouching else _base_head_y
 	head.position.y = lerpf(head.position.y, target_eye_y, 1.0 - exp(-12.0 * delta))
 	var target_fov: float = lerpf(75.0, 94.0, clampf((velocity.length() - 10.0) / 22.0, 0.0, 1.0))
+	var launch_fov_bonus: float = 5.5 if not _was_on_floor and _air_origin_kind == "launch" else 0.0
+	target_fov += launch_fov_bonus
 	var camera_weight: float = 1.0 - exp(-8.0 * delta)
 	camera.fov = lerpf(camera.fov, target_fov, camera_weight)
 	camera.rotation.z = lerpf(camera.rotation.z, _carve_roll, camera_weight)

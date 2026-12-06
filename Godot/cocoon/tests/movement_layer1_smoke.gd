@@ -19,6 +19,7 @@ func _run() -> void:
 	_test_natural_launch_solver()
 	var sand: SandTerrain = SandTerrain.new()
 	sand.grid_size = 32
+	sand.cell_size = 0.8
 	sand.power_network_enabled = false
 	add_child(sand)
 	await _test_sculpting(sand)
@@ -73,10 +74,31 @@ func _test_solver() -> void:
 	var reversing: Vector3 = MovementSolverScript.step_air(Vector3.FORWARD, Vector3.BACK, cfg, 0.1)
 	_check(reversing.z > 0.0, "air countersteering should reverse momentum at low speed")
 
+	_check(is_equal_approx(cfg.air_gravity_scale, 0.55), "default airborne gravity scale should be 0.55")
+	var jump: Vector3 = Vector3.UP * cfg.jump_velocity
+	var reduced_gravity: Vector2 = _measure_air_jump(jump, cfg)
+	cfg.air_gravity_scale = 1.0
+	var full_gravity: Vector2 = _measure_air_jump(jump, cfg)
+	_check(reduced_gravity.x > full_gravity.x and reduced_gravity.y > full_gravity.y,
+		"reduced airborne gravity should increase airtime and apex at the same jump speed")
+	_check(absf(reduced_gravity.y - 1.57) < 0.1, "default jump should retain an apex near 1.57 m")
+
 	var facet: Vector3 = Vector3.UP.rotated(Vector3.RIGHT, deg_to_rad(5.0))
 	var clipped: Vector3 = MovementSolverScript.project_onto_plane(start, facet)
 	var restored: Vector3 = MovementSolverScript.preserve_seam_momentum(start.length(), clipped, facet, Vector3.UP)
 	_check(is_equal_approx(restored.length(), start.length()) and absf(restored.dot(facet)) < 0.0001, "seam restoration should recover minor clipping without leaving the tangent plane")
+
+
+func _measure_air_jump(velocity: Vector3, cfg) -> Vector2:
+	var height: float = 0.0
+	var apex: float = 0.0
+	var seconds: float = 0.0
+	while height >= 0.0:
+		velocity = MovementSolverScript.step_air(velocity, Vector3.ZERO, cfg, PHYSICS_DELTA)
+		height += velocity.y * PHYSICS_DELTA
+		apex = maxf(apex, height)
+		seconds += PHYSICS_DELTA
+	return Vector2(seconds, apex)
 
 
 func _test_natural_launch_solver() -> void:
@@ -112,6 +134,17 @@ func _slide(start: Vector3, normal: Vector3, steer: Vector3, magnetized: bool, c
 
 
 func _test_sculpting(sand: SandTerrain) -> void:
+	sand.set_terrain_preset(func(_x: float, z: float) -> float: return 2.0 + 0.25 * z)
+	await _physics_frames(2)
+	var sample := Vector3(1.2, 0.0, 2.0)
+	var expected_normal := Vector3(0.0, 1.0, -0.25).normalized()
+	_check(is_equal_approx(sand.get_height_at_world_pos(sample), 2.5), "0.8 m terrain should sample world heights")
+	_check(sand.get_smooth_normal_at_world_pos(sample).is_equal_approx(expected_normal), "0.8 m terrain should sample world normals")
+	var ray := PhysicsRayQueryParameters3D.create(sample + Vector3.UP * 6.0, sample - Vector3.UP * 6.0)
+	var collision: Dictionary = sand.get_world_3d().direct_space_state.intersect_ray(ray)
+	_check(not collision.is_empty() and is_equal_approx(collision.position.y, 2.5), "heightmap collision should match world heights at 0.8 m spacing")
+	sand.set_terrain_preset(func(_x: float, _z: float) -> float: return 0.0)
+
 	var wall_point := Vector3(-4.0, 0.0, 0.0)
 	sand.begin_sculpt_preview()
 	var wall: Dictionary = sand.preview_sculpt_wall(PackedVector3Array([wall_point, wall_point + Vector3.BACK * 4.0]), 2.8)
@@ -142,7 +175,7 @@ func _test_sculpting(sand: SandTerrain) -> void:
 	_check(sand.get_height_at_world_pos(brush) < raised and not sand.is_magnetized_at_world_pos(brush), "vacuum should lower and demagnetize the brush cells")
 
 	sand.set_terrain_preset(func(_x: float, _z: float) -> float: return 0.0)
-	var eruption_point := Vector3(5.25, 0.0, -4.25)
+	var eruption_point := Vector3(5.2, 0.0, -4.4)
 	sand.preview_sculpt_wall(PackedVector3Array([eruption_point]), 3.0)
 	_check(sand.commit_sculpt_preview(false).ok, "animated wall commit should enqueue an eruption")
 	await _physics_frames(4)
@@ -175,9 +208,9 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 		_check(player.movement_config.get(property) == MovementConfigScript.DEFAULTS[property], "reset_defaults failed to restore %s" % property)
 
 	var loose_lane := Vector3(-2.0, 0.0, 14.0)
-	var magnetic_lane := Vector3(-9.0, 0.0, loose_lane.z)
+	var magnetic_lane := Vector3(-18.5, 0.0, loose_lane.z)
 	var pit := Vector3(17.5, 0.0, -14.0)
-	_check(sand.grid_size == 128 and not player.lift_enabled, "playground scene should use the 128 grid and disable E lift")
+	_check(sand.grid_size == 180 and is_equal_approx(sand.cell_size, 0.8) and not player.lift_enabled, "playground scene should use a 180 grid at 0.8 m spacing and disable E lift")
 	_check(sand.is_magnetized_at_world_pos(magnetic_lane) and not sand.is_magnetized_at_world_pos(loose_lane), "slope lab should provide two different surfaces")
 	_check(is_equal_approx(sand.get_height_at_world_pos(magnetic_lane), sand.get_height_at_world_pos(loose_lane)), "both slope lanes should have the same profile")
 	sand.apply_brush_raise(pit, 1.6, 0.5)
@@ -193,13 +226,13 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 	await _physics_frames(35)
 	var telemetry: Dictionary = player.get_movement_telemetry()
 	_check(telemetry.on_floor and telemetry.surface_kind == "ground", "drop-in spawn should settle on the static deck")
-	player.teleport_to(Vector3(-9.0, sand.get_height_at_world_pos(magnetic_lane) + 0.7, magnetic_lane.z), 0.0)
+	player.teleport_to(Vector3(magnetic_lane.x, sand.get_height_at_world_pos(magnetic_lane) + 0.7, magnetic_lane.z), 0.0)
 	await _physics_frames(35)
 	telemetry = player.get_movement_telemetry()
 	_check(telemetry.on_floor and telemetry.surface_kind == "magnetized", "left lane should register a magnetized floor contact")
 
 	var loose_speed: float = await _test_drop_in(player, -2.0, "loose")
-	var magnetized_speed: float = await _test_drop_in(player, -9.0, "magnetized")
+	var magnetized_speed: float = await _test_drop_in(player, magnetic_lane.x, "magnetized")
 	_check(magnetized_speed > loose_speed, "player should carry more speed down the magnetic lane (%.2f vs %.2f m/s)" % [magnetized_speed, loose_speed])
 
 	_key_event(KEY_SPACE, true)
@@ -208,7 +241,7 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 	telemetry = player.get_movement_telemetry()
 	_check(not telemetry.on_floor and not telemetry.is_sliding and telemetry.vert_speed > 1.0, "jump should leave the downhill slide without sticking to the floor")
 
-	await _test_kicker_launch(player)
+	await _test_kicker_launch(player, playground.get_node("SkyRings"))
 
 	var hud: MovementPlaygroundHUDScript = playground.get_node("MovementPlaygroundHUD")
 	_key_event(KEY_TAB, true)
@@ -224,7 +257,7 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 
 
 func _test_drop_in(player: Player, x: float, surface: String) -> float:
-	player.teleport_to(Vector3(x, 10.3, 26.0), 0.0)
+	player.teleport_to(Vector3(x, 19.4, 56.5), 0.0)
 	await _physics_frames(35)
 	Input.action_press("move_forward")
 	# Enter the deck lip below the launch speed so the run tests the slope itself.
@@ -243,36 +276,52 @@ func _test_drop_in(player: Player, x: float, surface: String) -> float:
 	return speed
 
 
-func _test_kicker_launch(player: Player) -> void:
-	player.teleport_to(Vector3(-9.0, 10.3, 26.0), 0.0)
+func _test_kicker_launch(player: Player, sky_rings: Node3D) -> void:
+	player.teleport_to(Vector3(-18.5, 19.4, 56.5), 0.0)
 	await _physics_frames(35)
 	Input.action_press("move_forward")
 	await _physics_frames(11)
 	_key_event(KEY_C, true)
 	var trough_speed: float = 0.0
 	var launch: Dictionary = {}
-	for i: int in range(220):
+	var launch_position: Vector3
+	for i: int in range(360):
 		await get_tree().physics_frame
 		var data: Dictionary = player.get_movement_telemetry()
-		if absf(player.global_position.z + 2.0) < 2.0 and data.is_sliding:
+		if absf(player.global_position.z - 6.0) < 2.0 and data.is_sliding:
 			trough_speed = maxf(trough_speed, data.speed_3d)
 		if not data.on_floor and data.air_origin_kind == "launch":
+			launch_position = player.global_position
 			launch = data
 			break
 	_key_event(KEY_C, false)
 	Input.action_release("move_forward")
 	_check(trough_speed > 15.0, "magnetic lane should build speed through the trough (%.2f m/s)" % trough_speed)
-	_check(not launch.is_empty() and player.global_position.z < -17.0 and launch.vert_speed > 2.0 and launch.last_launch_speed > 10.5 and launch.last_launch_angle_deg > 10.0,
+	_check(not launch.is_empty() and player.global_position.z < -10.0 and launch.vert_speed > 2.0 and launch.last_launch_speed >= 18.0 and launch.last_launch_angle_deg > 10.0,
 		"kicker should launch without jump input (position %s, telemetry %s)" % [player.global_position, launch])
 	if not launch.is_empty():
-		for i: int in range(120):
+		var rings: Array[Node] = sky_rings.get_children()
+		var next_ring: int = 0
+		var previous: Vector3 = launch_position
+		for i: int in range(180):
 			await get_tree().physics_frame
 			var data: Dictionary = player.get_movement_telemetry()
+			var current: Vector3 = player.global_position
+			if next_ring < rings.size():
+				var ring: CSGTorus3D = rings[next_ring]
+				if current.z <= ring.global_position.z and previous.z > ring.global_position.z:
+					var crossing: Vector3 = previous.lerp(current, inverse_lerp(previous.z, current.z, ring.global_position.z))
+					_check(crossing.distance_to(ring.global_position) < ring.inner_radius and not ring.use_collision,
+						"kicker flight should pass through visual sky ring %d" % (next_ring + 1))
+					next_ring += 1
+			previous = current
 			if data.on_floor:
 				break
+		_check(rings.size() == 3 and next_ring == 3, "kicker flight should reach all three sky rings")
 		var landing: Dictionary = player.get_movement_telemetry()
-		_check(landing.on_floor and landing.last_air_kind == "launch" and landing.last_air_time > 0.0 and landing.last_air_distance > 0.0,
-			"kicker landing should report launch flight time and distance")
+		print("[movement_l1_smoke] kicker %s -> %s, %.2f m/s at %.2f deg, %.2f s, %.2f m" % [launch_position, player.global_position, landing.last_launch_speed, landing.last_launch_angle_deg, landing.last_air_time, landing.last_air_distance])
+		_check(landing.on_floor and landing.last_air_kind == "launch" and landing.last_air_time >= 1.0 and landing.last_air_distance >= 20.0,
+			"kicker landing should report at least 1 s and 20 m of flight (telemetry %s)" % landing)
 
 
 func _test_halfpipe() -> void:
@@ -282,8 +331,8 @@ func _test_halfpipe() -> void:
 	# Check the landing without letting the tutorial change the test scene.
 	room.set_physics_process(false)
 	var player: Player = room.get_node("Player")
-	_check(player.movement_config.gravity == 30.0 and player.movement_config.jump_velocity == 9.3 and player.movement_config.enable_natural_launch,
-		"HalfPipe should use the Layer 2 defaults")
+	_check(player.movement_config.gravity == 30.0 and player.movement_config.jump_velocity == 7.2 and player.movement_config.air_gravity_scale == 0.55 and player.movement_config.enable_natural_launch,
+		"HalfPipe should use the reduced airborne gravity and updated jump defaults")
 	_check(player.legacy_controls and player.lift_enabled, "HalfPipe should preserve its tutorial controls")
 	await _physics_frames(24)
 	Input.action_press("move_forward")
@@ -293,6 +342,9 @@ func _test_halfpipe() -> void:
 	var landed: bool = false
 	var closest_z: float = player.global_position.z
 	var height_at_edge: float = -INF
+	var deck: CSGBox3D = room.get_node("SkyGoalPlatform")
+	var deck_back: float = deck.global_position.z - deck.size.z * 0.5
+	var deck_top: float = deck.global_position.y + deck.size.y * 0.5
 	for i: int in range(220):
 		await get_tree().physics_frame
 		var pos: Vector3 = player.global_position
@@ -304,7 +356,7 @@ func _test_halfpipe() -> void:
 			_key_event(KEY_SPACE, false)
 		if pos.z <= -15.95:
 			height_at_edge = maxf(height_at_edge, pos.y)
-		if pos.z < -16.2 and pos.y >= 3.2 and player.get_movement_telemetry().on_floor:
+		if pos.z < -16.2 and pos.z > deck_back and pos.y >= deck_top and player.get_movement_telemetry().on_floor:
 			landed = player.get_movement_telemetry().last_air_kind == "jump"
 			break
 	_key_event(KEY_C, false)

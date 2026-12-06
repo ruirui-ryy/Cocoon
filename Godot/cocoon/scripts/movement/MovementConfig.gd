@@ -8,6 +8,7 @@ const DEFAULTS := {
 	"enable_wall_parkour": false,
 	"enable_banked_turn": false,
 	"gravity": 30.0,
+	"air_gravity_scale": 0.55,
 	"run_speed": 9.5,
 	"ground_accel": 42.0,
 	"ground_friction": 28.0,
@@ -22,7 +23,7 @@ const DEFAULTS := {
 	"slide_entry_boost": 1.4,
 	"slide_entry_cooldown": 0.55,
 	"normal_smooth_rate": 18.0,
-	"jump_velocity": 9.3,
+	"jump_velocity": 7.2,
 	"launch_min_speed": 10.5,
 	"launch_curvature_threshold": 0.85,
 	"launch_lookahead_time": 0.08,
@@ -43,6 +44,7 @@ var enable_wall_parkour: bool = DEFAULTS.enable_wall_parkour
 var enable_banked_turn: bool = DEFAULTS.enable_banked_turn
 
 var gravity: float = DEFAULTS.gravity
+var air_gravity_scale: float = DEFAULTS.air_gravity_scale
 var run_speed: float = DEFAULTS.run_speed
 var ground_accel: float = DEFAULTS.ground_accel
 var ground_friction: float = DEFAULTS.ground_friction

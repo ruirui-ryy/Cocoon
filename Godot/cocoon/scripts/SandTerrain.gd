@@ -3,7 +3,7 @@ extends StaticBody3D
 
 signal power_circuit_changed(is_powered: bool)
 
-const CELL_SIZE: float = 0.5
+@export var cell_size: float = 0.5
 
 const TALUS_ANGLE_DEG: float = 32.0
 const EROSION_ITERATIONS: int = 1
@@ -149,8 +149,8 @@ var _last_brush_mesh_version: int = -1
 
 func _ready() -> void:
 	_vertex_count = grid_size * grid_size
-	_half_span = float(grid_size - 1) * 0.5 * CELL_SIZE
-	_talus_ortho = CELL_SIZE * tan(deg_to_rad(TALUS_ANGLE_DEG))
+	_half_span = float(grid_size - 1) * 0.5 * cell_size
+	_talus_ortho = cell_size * tan(deg_to_rad(TALUS_ANGLE_DEG))
 	_talus_diag = _talus_ortho * 1.41421356
 	_lift_min_x = grid_size
 	_lift_min_z = grid_size
@@ -217,6 +217,7 @@ func step_simulation(delta: float = 1.0 / 60.0) -> void:
 
 
 func _allocate_buffers() -> void:
+	cell_size = maxf(cell_size, 0.25)
 	_preview_profile.resize(_vertex_count)
 	_preview_add.resize(_vertex_count)
 	_preview_target_h.resize(_vertex_count)
@@ -265,10 +266,10 @@ func _allocate_buffers() -> void:
 	_uvs.resize(_vertex_count)
 
 	for z: int in range(grid_size):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var v: float = float(z) / float(grid_size - 1)
 		for x: int in range(grid_size):
-			var vx: float = float(x) * CELL_SIZE - _half_span
+			var vx: float = float(x) * cell_size - _half_span
 			var u: float = float(x) / float(grid_size - 1)
 			var idx: int = z * grid_size + x
 			_vertices[idx] = Vector3(vx, 0.0, vz)
@@ -325,8 +326,8 @@ func _setup_visuals_and_collision() -> void:
 	_heightmap_shape.map_width = grid_size
 	_heightmap_shape.map_depth = grid_size
 	terrain_collision.shape = _heightmap_shape
-	# Uniform scale avoids Jolt Physics non-uniform scale warnings; map_data is divided by CELL_SIZE
-	terrain_collision.scale = Vector3(CELL_SIZE, CELL_SIZE, CELL_SIZE)
+	# Uniform scale avoids Jolt Physics non-uniform scale warnings; map_data is divided by cell_size
+	terrain_collision.scale = Vector3(cell_size, cell_size, cell_size)
 
 	_brush_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_brush_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -471,10 +472,10 @@ func apply_brush_raise(world_pos: Vector3, radius: float, delta: float, raise_sp
 	var modified: bool = false
 
 	for z: int in range(bounds.position.y, bounds.end.y + 1):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var dz: float = vz - local_pos.z
 		for x: int in range(bounds.position.x, bounds.end.x + 1):
-			var vx: float = float(x) * CELL_SIZE - _half_span
+			var vx: float = float(x) * cell_size - _half_span
 			var dx: float = vx - local_pos.x
 			var dist_sq: float = dx * dx + dz * dz
 			if dist_sq > r_sq:
@@ -509,12 +510,12 @@ func apply_vacuum_suction(world_pos: Vector3, radius: float, delta: float, dig_s
 	var modified: bool = false
 	var demag_count: int = 0
 	var vol_removed: float = 0.0
-	var cell_area: float = CELL_SIZE * CELL_SIZE
+	var cell_area: float = cell_size * cell_size
 
 	for z: int in range(bounds.position.y, bounds.end.y + 1):
-		var dz: float = float(z) * CELL_SIZE - _half_span - local_pos.z
+		var dz: float = float(z) * cell_size - _half_span - local_pos.z
 		for x: int in range(bounds.position.x, bounds.end.x + 1):
-			var dx: float = float(x) * CELL_SIZE - _half_span - local_pos.x
+			var dx: float = float(x) * cell_size - _half_span - local_pos.x
 			var dist_sq: float = dx * dx + dz * dz
 			if dist_sq > r_sq:
 				continue
@@ -552,10 +553,10 @@ func apply_brush_demagnetize(world_pos: Vector3, radius: float) -> int:
 	var demagnetized_count: int = 0
 
 	for z: int in range(bounds.position.y, bounds.end.y + 1):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var dz: float = vz - local_pos.z
 		for x: int in range(bounds.position.x, bounds.end.x + 1):
-			var vx: float = float(x) * CELL_SIZE - _half_span
+			var vx: float = float(x) * cell_size - _half_span
 			var dx: float = vx - local_pos.x
 			if dx * dx + dz * dz <= r_sq:
 				var idx: int = z * grid_size + x
@@ -590,10 +591,10 @@ func add_loose_sand_pile(world_pos: Vector3, radius: float = 2.8, peak_height: f
 	var modified: bool = false
 
 	for z: int in range(bounds.position.y, bounds.end.y + 1):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var dz: float = vz - local_pos.z
 		for x: int in range(bounds.position.x, bounds.end.x + 1):
-			var vx: float = float(x) * CELL_SIZE - _half_span
+			var vx: float = float(x) * cell_size - _half_span
 			var dx: float = vx - local_pos.x
 			var dist_sq: float = dx * dx + dz * dz
 			if dist_sq > r_sq:
@@ -619,8 +620,8 @@ func add_loose_sand_pile(world_pos: Vector3, radius: float = 2.8, peak_height: f
 func set_height_profile(elevation: Callable) -> void:
 	for z in range(grid_size):
 		for x in range(grid_size):
-			var local_x: float = x * CELL_SIZE - _half_span
-			var local_z: float = z * CELL_SIZE - _half_span
+			var local_x: float = x * cell_size - _half_span
+			var local_z: float = z * cell_size - _half_span
 			heights[z * grid_size + x] = elevation.call(local_x, local_z)
 	_rebuild_mesh_region(0, grid_size - 1, 0, grid_size - 1, true)
 
@@ -635,7 +636,7 @@ func set_terrain_preset(elevation: Callable, magnetize_fn: Callable = Callable()
 	var has_magnetization: bool = magnetize_fn.is_valid()
 	for z: int in range(grid_size):
 		for x: int in range(grid_size):
-			var world: Vector3 = to_global(Vector3(x * CELL_SIZE - _half_span, 0.0, z * CELL_SIZE - _half_span))
+			var world: Vector3 = to_global(Vector3(x * cell_size - _half_span, 0.0, z * cell_size - _half_span))
 			var idx: int = z * grid_size + x
 			heights[idx] = clampf(elevation.call(world.x, world.z), minimum_height, maximum_height)
 			magnetized[idx] = 1.0 if has_magnetization and bool(magnetize_fn.call(world.x, world.z)) else 0.0
@@ -679,8 +680,8 @@ func is_within_bounds(world_pos: Vector3) -> bool:
 
 func get_height_at_world_pos(world_pos: Vector3) -> float:
 	var local_pos: Vector3 = to_local(world_pos)
-	var gx: float = clampf((local_pos.x + _half_span) / CELL_SIZE, 0.0, float(grid_size - 1))
-	var gz: float = clampf((local_pos.z + _half_span) / CELL_SIZE, 0.0, float(grid_size - 1))
+	var gx: float = clampf((local_pos.x + _half_span) / cell_size, 0.0, float(grid_size - 1))
+	var gz: float = clampf((local_pos.z + _half_span) / cell_size, 0.0, float(grid_size - 1))
 
 	var x0: int = int(floor(gx))
 	var z0: int = int(floor(gz))
@@ -702,8 +703,8 @@ func get_height_at_world_pos(world_pos: Vector3) -> float:
 
 func get_normal_at_world_pos(world_pos: Vector3) -> Vector3:
 	var local_pos: Vector3 = to_local(world_pos)
-	var x: int = clampi(int(round((local_pos.x + _half_span) / CELL_SIZE)), 0, grid_size - 1)
-	var z: int = clampi(int(round((local_pos.z + _half_span) / CELL_SIZE)), 0, grid_size - 1)
+	var x: int = clampi(int(round((local_pos.x + _half_span) / cell_size)), 0, grid_size - 1)
+	var z: int = clampi(int(round((local_pos.z + _half_span) / cell_size)), 0, grid_size - 1)
 
 	var xm: int = maxi(x - 1, 0)
 	var xp: int = mini(x + 1, grid_size - 1)
@@ -715,8 +716,8 @@ func get_normal_at_world_pos(world_pos: Vector3) -> Vector3:
 	var h_d: float = heights[zm * grid_size + x]
 	var h_u: float = heights[zp * grid_size + x]
 
-	var span_x: float = float(maxi(xp - xm, 1)) * CELL_SIZE
-	var span_z: float = float(maxi(zp - zm, 1)) * CELL_SIZE
+	var span_x: float = float(maxi(xp - xm, 1)) * cell_size
+	var span_z: float = float(maxi(zp - zm, 1)) * cell_size
 	return Vector3((h_l - h_r) / span_x, 1.0, (h_d - h_u) / span_z).normalized()
 
 
@@ -731,8 +732,8 @@ func get_smooth_normal_at_world_pos(world_pos: Vector3, sample_radius: float = 0
 
 func get_surface_velocity_at_world_pos(world_pos: Vector3) -> Vector3:
 	var local_pos: Vector3 = to_local(world_pos)
-	var x: int = clampi(int(round((local_pos.x + _half_span) / CELL_SIZE)), 0, grid_size - 1)
-	var z: int = clampi(int(round((local_pos.z + _half_span) / CELL_SIZE)), 0, grid_size - 1)
+	var x: int = clampi(int(round((local_pos.x + _half_span) / cell_size)), 0, grid_size - 1)
+	var z: int = clampi(int(round((local_pos.z + _half_span) / cell_size)), 0, grid_size - 1)
 	var idx: int = z * grid_size + x
 
 	var vy: float = _height_velocity[idx]
@@ -753,8 +754,8 @@ func get_surface_velocity_at_world_pos(world_pos: Vector3) -> Vector3:
 
 func is_magnetized_at_world_pos(world_pos: Vector3) -> bool:
 	var local_pos: Vector3 = to_local(world_pos)
-	var gx: int = clampi(int(round((local_pos.x + _half_span) / CELL_SIZE)), 0, grid_size - 1)
-	var gz: int = clampi(int(round((local_pos.z + _half_span) / CELL_SIZE)), 0, grid_size - 1)
+	var gx: int = clampi(int(round((local_pos.x + _half_span) / cell_size)), 0, grid_size - 1)
+	var gz: int = clampi(int(round((local_pos.z + _half_span) / cell_size)), 0, grid_size - 1)
 	return magnetized[gz * grid_size + gx] >= 0.5
 
 
@@ -770,7 +771,7 @@ func find_em_target(from_pos: Vector3, max_radius: float) -> Dictionary:
 	var start_z: int = bounds.position.y & ~1
 	var start_x: int = bounds.position.x & ~1
 	for z: int in range(maxi(start_z, 0), bounds.end.y + 1, 2):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var dz: float = vz - local_from.z
 		var row: int = z * grid_size
 		for x: int in range(maxi(start_x, 0), bounds.end.x + 1, 2):
@@ -778,7 +779,7 @@ func find_em_target(from_pos: Vector3, max_radius: float) -> Dictionary:
 			if magnetized[idx] < 0.5:
 				continue
 
-			var vx: float = float(x) * CELL_SIZE - _half_span
+			var vx: float = float(x) * cell_size - _half_span
 			var dx: float = vx - local_from.x
 			var dist_sq: float = dx * dx + dz * dz
 			if dist_sq > r_sq:
@@ -805,8 +806,8 @@ func disrupt_magnetized_patch(world_pos: Vector3, radius: float = 1.8) -> void:
 
 func begin_magnetic_lift(world_pos: Vector3, max_cluster_radius: float = 12.0) -> Dictionary:
 	var local_pos: Vector3 = to_local(world_pos)
-	var gx: int = clampi(int(round((local_pos.x + _half_span) / CELL_SIZE)), 0, grid_size - 1)
-	var gz: int = clampi(int(round((local_pos.z + _half_span) / CELL_SIZE)), 0, grid_size - 1)
+	var gx: int = clampi(int(round((local_pos.x + _half_span) / cell_size)), 0, grid_size - 1)
+	var gz: int = clampi(int(round((local_pos.z + _half_span) / cell_size)), 0, grid_size - 1)
 
 	# Locate nearest sand seed vertex within 2.0m
 	var seed_idx: int = -1
@@ -856,8 +857,8 @@ func begin_magnetic_lift(world_pos: Vector3, max_cluster_radius: float = 12.0) -
 		var x: int = idx % gs
 		var z: int = idx / gs
 		var h: float = heights[idx]
-		var vx: float = float(x) * CELL_SIZE - _half_span
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vx: float = float(x) * cell_size - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 
 		if x < _lift_min_x: _lift_min_x = x
 		if x > _lift_max_x: _lift_max_x = x
@@ -912,8 +913,8 @@ func begin_magnetic_lift(world_pos: Vector3, max_cluster_radius: float = 12.0) -
 				continue
 			if heights[n_idx] <= 0.06 and magnetized[n_idx] < 0.5:
 				continue
-			var nvx: float = float(nx) * CELL_SIZE - _half_span
-			var nvz: float = float(nz) * CELL_SIZE - _half_span
+			var nvx: float = float(nx) * cell_size - _half_span
+			var nvz: float = float(nz) * cell_size - _half_span
 			var ddx: float = nvx - local_pos.x
 			var ddz: float = nvz - local_pos.z
 			if ddx * ddx + ddz * ddz <= r_sq:
@@ -1443,14 +1444,14 @@ func _recompute_power_network() -> void:
 	var gs: int = grid_size
 
 	for z: int in range(src_bounds.position.y, src_bounds.end.y + 1):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var dz: float = vz - local_src.z
 		var row: int = z * gs
 		for x: int in range(src_bounds.position.x, src_bounds.end.x + 1):
 			var idx: int = row + x
 			if magnetized[idx] < 0.5:
 				continue
-			var vx: float = float(x) * CELL_SIZE - _half_span
+			var vx: float = float(x) * cell_size - _half_span
 			var dx: float = vx - local_src.x
 			if dx * dx + dz * dz <= src_r_sq:
 				powered[idx] = 1
@@ -1507,13 +1508,13 @@ func _recompute_power_network() -> void:
 	var new_gate_powered: bool = false
 
 	for z: int in range(dst_bounds.position.y, dst_bounds.end.y + 1):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var dz: float = vz - local_dst.z
 		var row: int = z * gs
 		for x: int in range(dst_bounds.position.x, dst_bounds.end.x + 1):
 			var idx: int = row + x
 			if powered[idx] == 1:
-				var vx: float = float(x) * CELL_SIZE - _half_span
+				var vx: float = float(x) * cell_size - _half_span
 				var dx: float = vx - local_dst.x
 				if dx * dx + dz * dz <= dst_r_sq:
 					new_gate_powered = true
@@ -1545,10 +1546,10 @@ func _recompute_power_network() -> void:
 
 
 func _get_brush_grid_bounds(local_x: float, local_z: float, radius: float) -> Rect2i:
-	var min_x: int = clampi(int(floor((local_x - radius + _half_span) / CELL_SIZE)), 0, grid_size - 1)
-	var max_x: int = clampi(int(ceil((local_x + radius + _half_span) / CELL_SIZE)), 0, grid_size - 1)
-	var min_z: int = clampi(int(floor((local_z - radius + _half_span) / CELL_SIZE)), 0, grid_size - 1)
-	var max_z: int = clampi(int(ceil((local_z + radius + _half_span) / CELL_SIZE)), 0, grid_size - 1)
+	var min_x: int = clampi(int(floor((local_x - radius + _half_span) / cell_size)), 0, grid_size - 1)
+	var max_x: int = clampi(int(ceil((local_x + radius + _half_span) / cell_size)), 0, grid_size - 1)
+	var min_z: int = clampi(int(floor((local_z - radius + _half_span) / cell_size)), 0, grid_size - 1)
+	var max_z: int = clampi(int(ceil((local_z + radius + _half_span) / cell_size)), 0, grid_size - 1)
 	return Rect2i(min_x, min_z, max_x - min_x, max_z - min_z)
 
 
@@ -1749,7 +1750,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 		for z: int in range(apply_min_z, apply_max_z + 1):
 			var row: int = z * gs
-			var vz: float = float(z) * CELL_SIZE - _half_span
+			var vz: float = float(z) * cell_size - _half_span
 			for x: int in range(apply_min_x, apply_max_x + 1):
 				var i: int = row + x
 				var d: float = _delta_heights[i]
@@ -1762,7 +1763,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 						_height_velocity[i] = (new_h - old_h) / safe_delta
 
 					var w: float = absf(d)
-					var vx: float = float(x) * CELL_SIZE - _half_span
+					var vx: float = float(x) * cell_size - _half_span
 					weighted_pos += Vector3(vx, new_h, vz) * w
 					total_weight += w
 
@@ -1804,13 +1805,13 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 			var idx: int = row + x
 			var h: float = heights[idx]
 			_vertices[idx].y = h
-			_collision_heights[idx] = h / CELL_SIZE
+			_collision_heights[idx] = h / cell_size
 
 	var n_min_x: int = maxi(min_x - 1, 0)
 	var n_max_x: int = mini(max_x + 1, gs - 1)
 	var n_min_z: int = maxi(min_z - 1, 0)
 	var n_max_z: int = mini(max_z + 1, gs - 1)
-	var two_cell: float = CELL_SIZE * 2.0
+	var two_cell: float = cell_size * 2.0
 
 	for z: int in range(n_min_z, n_max_z + 1):
 		var row: int = z * gs
@@ -1877,8 +1878,8 @@ func get_preview_add_at_world_pos(world_pos: Vector3) -> float:
 	if not _preview_active or not is_within_bounds(world_pos):
 		return 0.0
 	var local_pos: Vector3 = to_local(world_pos)
-	var gx: float = clampf((local_pos.x + _half_span) / CELL_SIZE, 0.0, float(grid_size - 1))
-	var gz: float = clampf((local_pos.z + _half_span) / CELL_SIZE, 0.0, float(grid_size - 1))
+	var gx: float = clampf((local_pos.x + _half_span) / cell_size, 0.0, float(grid_size - 1))
+	var gz: float = clampf((local_pos.z + _half_span) / cell_size, 0.0, float(grid_size - 1))
 	var x0: int = int(floor(gx))
 	var z0: int = int(floor(gz))
 	var x1: int = mini(x0 + 1, grid_size - 1)
@@ -1939,10 +1940,10 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		_preview_min_z = mini(_preview_min_z, bounds.position.y)
 		_preview_max_z = maxi(_preview_max_z, bounds.end.y)
 		for z: int in range(bounds.position.y, bounds.end.y + 1):
-			var vz: float = float(z) * CELL_SIZE - _half_span
+			var vz: float = float(z) * cell_size - _half_span
 			var row: int = z * gs
 			for x: int in range(bounds.position.x, bounds.end.x + 1):
-				var vx: float = float(x) * CELL_SIZE - _half_span
+				var vx: float = float(x) * cell_size - _half_span
 				var idx: int = row + x
 				var dist: float = Vector2(vx - loc.x, vz - loc.z).length()
 				if dist > r:
@@ -1965,16 +1966,16 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		var crest_hw: float = maxf(half_thickness * 0.48, 0.25)
 		var outer_hw: float = maxf(half_thickness * 1.45, crest_hw + 0.35)
 		var clamped_rise: float = clampf(wall_height, 0.8, 5.5)
-		var bounds: Rect2i = _vector_grid_bounds(pts_xz, outer_hw + CELL_SIZE)
+		var bounds: Rect2i = _vector_grid_bounds(pts_xz, outer_hw + cell_size)
 		_preview_min_x = mini(_preview_min_x, bounds.position.x)
 		_preview_max_x = maxi(_preview_max_x, bounds.end.x)
 		_preview_min_z = mini(_preview_min_z, bounds.position.y)
 		_preview_max_z = maxi(_preview_max_z, bounds.end.y)
 		for z: int in range(bounds.position.y, bounds.end.y + 1):
-			var vz: float = float(z) * CELL_SIZE - _half_span
+			var vz: float = float(z) * cell_size - _half_span
 			var row: int = z * gs
 			for x: int in range(bounds.position.x, bounds.end.x + 1):
-				var vx: float = float(x) * CELL_SIZE - _half_span
+				var vx: float = float(x) * cell_size - _half_span
 				var idx: int = row + x
 				var db: Vector2 = _nearest_polyline_dist_and_base(Vector2(vx, vz), pts_xz, pt_bases)
 				if db.x >= outer_hw:
@@ -1993,7 +1994,7 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 	return {"ok": touched > 0, "peak_add": peak_add, "is_pillar": is_pillar, "cell_count": touched}
 
 
-func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world: float, half_width: float = 1.65) -> Dictionary:
+func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world: float, half_width: float = 2.2) -> Dictionary:
 	var a_xz: Vector2 = _vector_local_xz(point_a)
 	var b_xz: Vector2 = _vector_local_xz(point_b)
 	var ab: Vector2 = b_xz - a_xz
@@ -2008,7 +2009,7 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 	var perp: Vector2 = Vector2(-dir.y, dir.x)
 	var base_y: float = _vector_base_height(point_a)
 	var local_top_y: float = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
-	var hw: float = clampf(half_width, 0.8, 3.2)
+	var hw: float = clampf(half_width, 0.8, 4.0)
 	var outer_lat: float = hw + 0.55
 	var flat_lat: float = hw * 0.78
 	var crest_start: float = maxf(span - 0.35, span * 0.86)
@@ -2023,10 +2024,10 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 	_preview_min_z = mini(_preview_min_z, bounds.position.y)
 	_preview_max_z = maxi(_preview_max_z, bounds.end.y)
 	for z: int in range(bounds.position.y, bounds.end.y + 1):
-		var vz: float = float(z) * CELL_SIZE - _half_span
+		var vz: float = float(z) * cell_size - _half_span
 		var row: int = z * gs
 		for x: int in range(bounds.position.x, bounds.end.x + 1):
-			var vx: float = float(x) * CELL_SIZE - _half_span
+			var vx: float = float(x) * cell_size - _half_span
 			var idx: int = row + x
 			var rel: Vector2 = Vector2(vx, vz) - a_xz
 			var u: float = rel.dot(dir)
@@ -2035,7 +2036,8 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 				continue
 			var long_w: float
 			if u < crest_start:
-				long_w = clampf(u / maxf(crest_start, 0.05), 0.0, 1.0)
+				var u_norm: float = clampf(u / maxf(crest_start, 0.05), 0.0, 1.0)
+				long_w = pow(u_norm, 1.35)
 			elif u <= crest_end:
 				long_w = 1.0
 			else:
@@ -2083,7 +2085,7 @@ func _rebuild_sculpt_preview_mesh() -> void:
 	var norms: PackedVector3Array = PackedVector3Array()
 	var uvs: PackedVector2Array = PackedVector2Array()
 	var tris: PackedInt32Array = PackedInt32Array()
-	var two_cell: float = CELL_SIZE * 2.0
+	var two_cell: float = cell_size * 2.0
 
 	for lz: int in range(h - 1):
 		var gz: int = pz0 + lz
@@ -2126,8 +2128,8 @@ func _rebuild_sculpt_preview_mesh() -> void:
 					var hd: float = heights[zm * gs + cx] + _preview_add[zm * gs + cx]
 					var hu: float = heights[zp * gs + cx] + _preview_add[zp * gs + cx]
 					var n: Vector3 = Vector3(hl - hr, two_cell, hd - hu).normalized()
-					var vx: float = float(cx) * CELL_SIZE - _half_span
-					var vz: float = float(cz) * CELL_SIZE - _half_span
+					var vx: float = float(cx) * cell_size - _half_span
+					var vz: float = float(cz) * cell_size - _half_span
 					var vy: float = heights[g_idx] + _preview_add[g_idx] + 0.015
 					mapped = verts.size()
 					remap[li] = mapped
@@ -2197,10 +2199,10 @@ func _vector_grid_bounds(pts_xz: PackedVector2Array, padding: float) -> Rect2i:
 	for point: Vector2 in pts_xz:
 		lower = lower.min(point)
 		upper = upper.max(point)
-	var min_x: int = clampi(floori((lower.x - padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
-	var max_x: int = clampi(ceili((upper.x + padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
-	var min_z: int = clampi(floori((lower.y - padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
-	var max_z: int = clampi(ceili((upper.y + padding + _half_span) / CELL_SIZE), 0, grid_size - 1)
+	var min_x: int = clampi(floori((lower.x - padding + _half_span) / cell_size), 0, grid_size - 1)
+	var max_x: int = clampi(ceili((upper.x + padding + _half_span) / cell_size), 0, grid_size - 1)
+	var min_z: int = clampi(floori((lower.y - padding + _half_span) / cell_size), 0, grid_size - 1)
+	var max_z: int = clampi(ceili((upper.y + padding + _half_span) / cell_size), 0, grid_size - 1)
 	return Rect2i(min_x, min_z, max_x - min_x, max_z - min_z)
 
 
