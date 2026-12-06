@@ -22,7 +22,7 @@ const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
 
 const LANE_X: float = -24.0
 const RAMP_ANCHOR_XZ := Vector2(LANE_X, 15.0)
-const RAMP_TARGET_HEIGHT: float = 5.8
+const RAMP_TARGET_HEIGHT: float = 3.0
 const WALL_ANCHOR_XZ := Vector2(LANE_X - 2.2, -31.0)
 const WALL_TARGET_CURVE: float = 0.64 # ~70 deg right bend
 
@@ -183,7 +183,7 @@ func _enter_sculpt_ramp_lesson() -> void:
 		"forward": Vector3(0.0, 0.0, -1.0),
 		"snap_radius": 14.0,
 		"target_height": RAMP_TARGET_HEIGHT,
-		"height_tol": 2.3,
+		"height_tol": 0.85,
 	})
 	_show_ramp_ghost(anchor, Vector3(0.0, 0.0, -1.0), RAMP_TARGET_HEIGHT)
 	_refresh_lesson_banner()
@@ -288,8 +288,8 @@ func _refresh_lesson_banner() -> void:
 			)
 		else:
 			_set_banner(
-				"【教学 1/2 · 磁坡飞跃】绘制磁坡",
-				"瞄准前方金色圆环，按住左键上下微调对齐虚影（靠近会自动吸附），松手成型！",
+				"【教学 1/2 · 磁坡飞跃】绘制低平磁坡",
+				"瞄准前方金色圆环，按住左键「向下拖动」调低坡度对齐虚影（靠近自动吸附），松手成型！",
 				ACCENT_CYAN
 			)
 	elif _stage == Stage.PAUSE_SCULPT_WALL:
@@ -369,22 +369,24 @@ func _rebuild_props() -> void:
 	_collectibles.clear()
 	_finish_ring = null
 
-	# Lesson 1: Guiding crystals arching cleanly over the chasm
+	# Lesson 1: Exact parabolic trajectory for RAMP_TARGET_HEIGHT = 3.0m (span ~11.8m, crest at z = +3.2m, y = 4.05m,
+	# launch v0 ~ 19.5 m/s at 21.8 deg -> vz = -18.1 m/s, vy = +7.24 m/s, g_air = 24.0 m/s^2).
+	var z_crest: float = 3.23
+	var y_crest: float = 4.05
 	for i: int in range(5):
-		var t: float = float(i) / 4.0
-		var cz: float = lerpf(8.0, -12.0, t)
-		var base_y: float = (cz - 10.0) * 0.21
-		var cy: float = base_y + lerpf(3.2, 8.0, sin(t * PI))
+		var cz: float = lerpf(1.0, -13.0, float(i) / 4.0)
+		var flight_t: float = maxf((z_crest - cz) / 18.1, 0.0)
+		var cy: float = y_crest + 7.24 * flight_t - 12.0 * flight_t * flight_t + 0.9
 		var c = EndlessCollectibleScript.new()
 		c.setup(EndlessCollectibleScript.Kind.CRYSTAL, Vector3(LANE_X, cy, cz), 0.0)
 		_props_root.add_child(c)
 		_collectibles.append(c)
 
-	# Lesson 2: Dark basalt corner beacons at the outer edge of the 70 deg right bend
+	# Lesson 2: Outer-left corner beacon placed well outside the sculpted curve wall (zero overlap!).
 	var pillar_mat := StandardMaterial3D.new()
 	pillar_mat.albedo_color = Color(0.16, 0.17, 0.20, 1.0)
 	pillar_mat.roughness = 0.8
-	for pt: Vector2 in [Vector2(LANE_X - 11.0, -44.0), Vector2(LANE_X - 2.0, -49.0), Vector2(LANE_X + 10.0, -49.0)]:
+	for pt: Vector2 in [Vector2(LANE_X - 13.5, -43.0)]:
 		var body := StaticBody3D.new()
 		var py: float = _sand_terrain.get_height_at_world_pos(Vector3(pt.x, 0.0, pt.y))
 		body.position = Vector3(pt.x, py + 4.5, pt.y)
