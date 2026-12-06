@@ -100,12 +100,12 @@ func _build_ui() -> void:
 	# Main menu card on the left-center
 	var panel := PanelContainer.new()
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
-	panel.offset_left = 56.0
-	panel.offset_right = 466.0
-	panel.offset_top = -255.0
-	panel.offset_bottom = 255.0
-	var p_style := _style(BG_PANEL, 28, 12)
-	p_style.border_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.30)
+	panel.offset_left = 64.0
+	panel.offset_right = 344.0
+	panel.offset_top = -175.0
+	panel.offset_bottom = 175.0
+	var p_style := _style(BG_PANEL, 26, 12)
+	p_style.border_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.28)
 	p_style.set_border_width_all(1)
 	panel.add_theme_stylebox_override("panel", p_style)
 	root.add_child(panel)
@@ -114,90 +114,44 @@ func _build_ui() -> void:
 	vbox.add_theme_constant_override("separation", 12)
 	panel.add_child(vbox)
 
-	var title := _label(vbox, "COCOON", 46, TEXT)
+	var title := _label(vbox, "COCOON", 44, TEXT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.09, 0.9))
 	title.add_theme_constant_override("outline_size", 4)
 
-	var subtitle := _label(vbox, "沙海驰行 · ENDLESS DRIFT", 17, ACCENT)
-	var tagline := _label(vbox, "以 30 m/s 狂飙，实时把荒漠铁砂塑成你的专属赛道", 13, MUTED)
-	tagline.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-
 	var spacer := Control.new()
-	spacer.custom_minimum_size.y = 8.0
+	spacer.custom_minimum_size.y = 6.0
 	vbox.add_child(spacer)
 
-	_add_mode_button(
-		vbox,
-		"开始无尽驰行 · Endless Drift",
-		"无限 2D 峡谷 · 超级大弯 · 沙暴追逐 · 特技连击",
-		"res://scenes/endless/EndlessDrift.tscn",
-		true
-	)
-	_add_mode_button(
-		vbox,
-		"新手教学 · Tutorial",
-		"2 分钟交互上手「磁坡飞跃」与「磁弧墙过弯」",
-		"res://scenes/endless/EndlessTutorial.tscn",
-		false
-	)
-	_add_mode_button(
-		vbox,
-		"运动实验场 · Movement Playground",
-		"自由滑行、实时调参与物理手感测试沙盒",
-		"res://scenes/playground/MovementPlayground.tscn",
-		false
-	)
+	_add_mode_button(vbox, "开始驰行", "res://scenes/endless/EndlessDrift.tscn", true)
+	_add_mode_button(vbox, "新手教学", "res://scenes/endless/EndlessTutorial.tscn", false)
+	_add_mode_button(vbox, "运动实验场", "res://scenes/playground/MovementPlayground.tscn", false)
 
 	vbox.add_child(HSeparator.new())
 
-	var footer_row := HBoxContainer.new()
-	footer_row.add_theme_constant_override("separation", 10)
-	vbox.add_child(footer_row)
-
-	var legacy_btn := _simple_button(footer_row, "原始场景 Main", false)
-	legacy_btn.pressed.connect(_open_scene.bind("res://scenes/Main.tscn"))
-
-	var quit_btn := _simple_button(footer_row, "退出游戏", true)
+	var quit_btn := _simple_button(vbox, "退出", true)
 	quit_btn.pressed.connect(func() -> void: get_tree().quit())
 
-	# Bottom-right quick controls badge
-	var hint_panel := PanelContainer.new()
-	hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	hint_panel.offset_left = -520.0
-	hint_panel.offset_right = -24.0
-	hint_panel.offset_top = -78.0
-	hint_panel.offset_bottom = -24.0
-	hint_panel.add_theme_stylebox_override("panel", _style(Color(0.036, 0.068, 0.096, 0.78), 12, 8))
-	root.add_child(hint_panel)
-	var hint := _label(
-		hint_panel,
-		"Shift/C 滑行 · Space 跳跃 · LMB 航向塑形(左右调弧/上下调高)\n1-3 / 滚轮切换模块 · Q 慢放塑形开关 · ESC 暂停与切场景",
-		13,
-		MUTED
-	)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
-
-func _add_mode_button(parent: VBoxContainer, title_text: String, desc_text: String, scene_path: String, primary: bool) -> void:
+func _add_mode_button(parent: VBoxContainer, title_text: String, scene_path: String, primary: bool) -> void:
 	var btn := Button.new()
-	btn.custom_minimum_size.y = 62.0 if primary else 56.0
+	btn.custom_minimum_size.y = 48.0 if primary else 44.0
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	btn.text = "%s\n%s" % [title_text, desc_text]
-	btn.add_theme_font_size_override("font_size", 16 if primary else 15)
+	btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	btn.text = title_text
+	btn.add_theme_font_size_override("font_size", 18 if primary else 16)
 	btn.add_theme_color_override("font_color", TEXT)
 	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	var normal := _style(BTN_PRIMARY_BG if primary else BTN_BG, 14, 8)
+	var normal := _style(BTN_PRIMARY_BG if primary else BTN_BG, 10, 8)
 	if primary:
 		normal.border_color = ACCENT
 		normal.set_border_width_all(1)
-	var hover := _style(BTN_PRIMARY_HOVER if primary else BTN_HOVER, 14, 8)
+	var hover := _style(BTN_PRIMARY_HOVER if primary else BTN_HOVER, 10, 8)
 	hover.border_color = ACCENT
 	hover.set_border_width_all(1)
 	btn.add_theme_stylebox_override("normal", normal)
 	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", _style(BTN_PRESSED, 14, 8))
+	btn.add_theme_stylebox_override("pressed", _style(BTN_PRESSED, 10, 8))
 	btn.pressed.connect(_open_scene.bind(scene_path))
 	parent.add_child(btn)
 
