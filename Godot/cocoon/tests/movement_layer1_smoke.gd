@@ -242,6 +242,7 @@ func _test_playground(playground: MovementPlaygroundScript) -> void:
 	_check(not telemetry.on_floor and not telemetry.is_sliding and telemetry.vert_speed > 1.0, "jump should leave the downhill slide without sticking to the floor")
 
 	await _test_kicker_launch(player, playground.get_node("SkyRings"))
+	await _test_flat_bunny_hop(player)
 
 	var hud: MovementPlaygroundHUDScript = playground.get_node("MovementPlaygroundHUD")
 	_key_event(KEY_TAB, true)
@@ -322,6 +323,31 @@ func _test_kicker_launch(player: Player, sky_rings: Node3D) -> void:
 		print("[movement_l1_smoke] kicker %s -> %s, %.2f m/s at %.2f deg, %.2f s, %.2f m" % [launch_position, player.global_position, landing.last_launch_speed, landing.last_launch_angle_deg, landing.last_air_time, landing.last_air_distance])
 		_check(landing.on_floor and landing.last_air_kind == "launch" and landing.last_air_time >= 1.0 and landing.last_air_distance >= 20.0,
 			"kicker landing should report at least 1 s and 20 m of flight (telemetry %s)" % landing)
+
+
+func _test_flat_bunny_hop(player: Player) -> void:
+	player.teleport_to(Vector3(36.0, 0.55, -10.0), 0.0)
+	await _physics_frames(20)
+	Input.action_press("move_forward")
+	await _physics_frames(24)
+	var peak_horiz: float = 0.0
+	for _cycle: int in range(4):
+		_key_event(KEY_C, true)
+		await _physics_frames(6)
+		peak_horiz = maxf(peak_horiz, player.get_movement_telemetry().horiz_speed)
+		_key_event(KEY_SPACE, true)
+		await _physics_frames(3)
+		_key_event(KEY_SPACE, false)
+		_key_event(KEY_C, false)
+		for _f: int in range(70):
+			await get_tree().physics_frame
+			var telemetry: Dictionary = player.get_movement_telemetry()
+			peak_horiz = maxf(peak_horiz, telemetry.horiz_speed)
+			if telemetry.on_floor and _f >= 40:
+				break
+	Input.action_release("move_forward")
+	var cap: float = player.movement_config.run_speed + player.movement_config.slide_entry_boost + 0.5
+	_check(peak_horiz <= cap, "bunny-hopping flat ground must not stack slide boost past %.2f m/s (got %.2f m/s)" % [cap, peak_horiz])
 
 
 func _test_halfpipe() -> void:

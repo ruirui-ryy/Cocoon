@@ -338,8 +338,11 @@ func _handle_movement(delta: float) -> void:
 		if not _was_sliding and _slide_kick_cooldown <= 0.0:
 			var forward: Vector3 = steer.normalized() if not steer.is_zero_approx() else tangent.normalized()
 			if not forward.is_zero_approx():
-				solver_velocity = tangent + forward * cfg.slide_entry_boost
-				_slide_kick_cooldown = cfg.slide_entry_cooldown
+				var entry_cap: float = (run_speed_override if run_speed_override >= 0.0 else cfg.run_speed) + cfg.slide_entry_boost
+				var add_speed: float = clampf(entry_cap - tangent.dot(forward), 0.0, cfg.slide_entry_boost)
+				if add_speed > 0.001:
+					solver_velocity = tangent + forward * add_speed
+					_slide_kick_cooldown = cfg.slide_entry_cooldown
 		var slide: Dictionary = MovementSolverScript.step_gravity_slide(solver_velocity, n, move_dir, on_magnetized, cfg, delta)
 		velocity = slide.velocity
 		_accel_signed = slide.accel_signed
