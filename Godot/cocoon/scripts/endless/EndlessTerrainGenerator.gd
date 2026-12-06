@@ -48,7 +48,7 @@ func get_segment(seg_idx: int) -> Dictionary:
 	var curve_side: float = -1.0 if rng.randi_range(0, 1) == 0 else 1.0
 	var curve_amp: float = rng.randf_range(12.0, 18.0)
 	var chasm_z: float = z_start - SEGMENT_LENGTH * rng.randf_range(0.46, 0.56)
-	var chasm_depth: float = -7.5
+	var chasm_depth: float = -5.2
 
 	var empty_props: Array[Dictionary] = []
 	var seg: Dictionary = {
@@ -79,12 +79,16 @@ func sample_terrain(world_x: float, world_z: float) -> Vector2:
 	var dune_damp: float = _smoothstep(10.0, 34.0, maxf(-world_z, 0.0))
 	height += 0.65 * sin(world_z * 0.09) * cos(dx * 0.08) * dune_damp
 
+	# Flowing magnetized speed ribbon (~40-50% of corridor) so players keep flow without spamming fine brush.
+	var ribbon_x: float = sin(world_z * 0.032 + 0.7) * 5.8
+	var on_main_ribbon: bool = absf(dx - ribbon_x) <= 5.5
+
 	# Starter safe magnetized drop-in ramp (first 36m).
 	if world_z >= START_SAFE_Z:
 		var ramp_t: float = clampf((world_z - START_SAFE_Z) / (-START_SAFE_Z), 0.0, 1.0)
 		var corridor_mask: float = 1.0 - _smoothstep(6.5, 13.0, abs_dx)
 		height += ramp_t * ramp_t * 3.6 * corridor_mask
-		if abs_dx <= 7.0:
+		if abs_dx <= 7.5:
 			magnetized = 1.0
 	else:
 		var seg_idx: int = int(floor((START_SAFE_Z - world_z) / SEGMENT_LENGTH))
@@ -94,12 +98,14 @@ func sample_terrain(world_x: float, world_z: float) -> Vector2:
 
 		match seg_type:
 			SegmentType.SKY_RINGS:
-				# Subtle dip before the rings to invite a sculpted or natural launch.
-				var dip_env: float = _bell(local_t, 0.10, 0.34)
+				# Subtle dip before the rings to invite a sculpted ramp launch.
+				var dip_env: float = _bell(local_t, 0.12, 0.36)
 				var dip_x: float = 1.0 - _smoothstep(8.0, 17.0, abs_dx)
-				height -= 1.15 * dip_env * dip_x
-				# Magnetized 8m-wide landing strip after the rings.
-				if local_t >= 0.72 and local_t <= 0.96 and abs_dx <= 4.0:
+				height -= 1.05 * dip_env * dip_x
+				# Magnetized lead-in and generous landing runway; loose pocket in middle for sculpting.
+				if (local_t <= 0.20 or local_t >= 0.62) and abs_dx <= 6.5:
+					magnetized = 1.0
+				elif on_main_ribbon and abs_dx > 7.0:
 					magnetized = 1.0
 
 			SegmentType.CURVE_HIGHLINE:
@@ -107,36 +113,45 @@ func sample_terrain(world_x: float, world_z: float) -> Vector2:
 				var side: float = float(seg["curve_side"])
 				var amp: float = float(seg["curve_amp"])
 				var side_dx: float = dx * side
-				# Shift canyon bowl floor gently toward curve_side and bank the outer rim.
+				# Shift canyon bowl floor gently toward curve_side and bank the outer rim (kept below talus angle).
 				var bowl_shift: float = side * 3.5 * env
 				var shifted_dx: float = dx - bowl_shift
-				var bank_factor: float = clampf((side_dx - 2.0) / 18.0, 0.0, 1.4)
-				var bank_rise: float = bank_factor * bank_factor * (amp * 0.28) * env
-				var inner_dip: float = -0.7 * env * (1.0 - _smoothstep(4.0, 14.0, absf(shifted_dx)))
+				var bank_factor: float = clampf((side_dx - 2.0) / 18.0, 0.0, 1.15)
+				var bank_rise: float = bank_factor * bank_factor * (amp * 0.22) * env
+				var inner_dip: float = -0.65 * env * (1.0 - _smoothstep(4.0, 14.0, absf(shifted_dx)))
 				height += bank_rise + inner_dip
+				# Keep a wide magnetized racing line through the bend so players carry speed into sculpted outer walls.
+				if absf(shifted_dx) <= 6.0 or on_main_ribbon:
+					magnetized = 1.0
 
 			SegmentType.CHASM_BOG:
 				var chasm_z: float = float(seg["chasm_z"])
 				var chasm_depth: float = float(seg["chasm_depth"])
 				var dz: float = absf(world_z - chasm_z)
-				# 22m long chasm (half-length 11m), smooth edges from 7.5m to 11.5m.
-				var z_mask: float = 1.0 - _smoothstep(7.0, 11.5, dz)
-				# Wide across middle (|dx| < 16m), leaving narrow traversable shelves at 16..24m.
-				var x_mask: float = 1.0 - _smoothstep(12.5, 16.2, abs_dx)
+				# Smooth wide transitions keep loose-sand pit walls strictly below the 32 deg talus angle.
+				var z_mask: float = 1.0 - _smoothstep(5.5, 17.0, dz)
+				var x_mask: float = 1.0 - _smoothstep(8.5, 20.5, abs_dx)
 				height += chasm_depth * z_mask * x_mask
 				# Slight lip before the chasm for readability.
-				var lip_mask: float = _bell(world_z - chasm_z, 11.5, 17.5) * (1.0 - _smoothstep(10.0, 16.0, abs_dx))
-				height += 0.55 * lip_mask
+				var lip_mask: float = _bell(world_z - chasm_z, 13.0, 20.0) * (1.0 - _smoothstep(10.0, 16.0, abs_dx))
+				height += 0.45 * lip_mask
+				# Magnetized approach/exit runways + magnetized outer bypass shelves; central bog stays loose sand.
+				var in_bog: bool = dz < 13.5 and abs_dx < 14.5
+				if not in_bog and (on_main_ribbon or (abs_dx >= 15.0 and abs_dx <= 21.5)):
+					magnetized = 1.0
 
 			SegmentType.ROCK_PILLARS:
 				var env_p: float = sin(local_t * PI)
 				var corridor_w: float = 1.0 - _smoothstep(14.0, 22.0, abs_dx)
-				height += 0.8 * env_p * sin(local_t * TAU * 1.5) * cos(dx * 0.11) * corridor_w
+				height += 0.75 * env_p * sin(local_t * TAU * 1.5) * cos(dx * 0.11) * corridor_w
+				if on_main_ribbon or absf(dx + ribbon_x * 0.6) <= 4.5:
+					magnetized = 1.0
 
-	# Canyon side walls: gently curve upward outside +-22m (always loose sand).
+	# Canyon side walls: gentle slope strictly below 32 deg talus angle (grade <= 0.36) so sculpting never triggers massive avalanches.
 	if abs_dx > CORRIDOR_HALF_WIDTH:
 		var wall_t: float = abs_dx - CORRIDOR_HALF_WIDTH
-		height += 0.055 * wall_t * wall_t + 0.25 * wall_t
+		var ease_t: float = minf(wall_t / 8.0, 1.0)
+		height += (0.18 * ease_t * wall_t) + maxf(wall_t - 8.0, 0.0) * 0.18
 		magnetized = 0.0
 
 	return Vector2(height, magnetized)

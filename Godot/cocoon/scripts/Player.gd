@@ -165,7 +165,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if legacy_controls:
 			_adjust_brush_radius(step * brush_radius_step)
 		else:
-			set_sculpt_shape(posmod(sculpt_shape + step, SculptShape.size()))
+			set_sculpt_shape(posmod(sculpt_shape - step, SculptShape.size()))
 	elif event is InputEventKey and event.pressed and not event.echo and not legacy_controls:
 		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		match key:
