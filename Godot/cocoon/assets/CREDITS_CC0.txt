@@ -1,0 +1,24 @@
+CC0 Assets Used in Cocoon
+===========================
+
+All assets below are licensed under CC0 1.0 Universal (Public Domain).
+
+1. Ground098 (Wind-Rippled Desert Sand)
+   - Source: ambientCG (Lennart Demes)
+   - Page: https://ambientcg.com/a/Ground098
+   - Files: Ground098_2K-JPG_Color.jpg, Ground098_2K-JPG_NormalGL.jpg, Ground098_2K-JPG_Roughness.jpg
+
+2. Metal055A (Magnetized Dark Iron / Brushed Gunmetal)
+   - Source: ambientCG (Lennart Demes)
+   - Page: https://ambientcg.com/a/Metal055A
+   - Files: Metal055A_2K-JPG_Color.jpg, Metal055A_2K-JPG_NormalGL.jpg, Metal055A_2K-JPG_Roughness.jpg
+
+3. Rock058 (Weathered Dark Basalt with Desert Dust)
+   - Source: ambientCG (Lennart Demes)
+   - Page: https://ambientcg.com/a/Rock058
+   - Files: Rock058_2K-JPG_Color.jpg, Rock058_2K-JPG_NormalGL.jpg, Rock058_2K-JPG_Roughness.jpg, Rock058_2K-JPG_AmbientOcclusion.jpg
+
+4. Qwantani Sunset (Pure Sky) — qwantani_sunset_puresky
+   - Source: Poly Haven (Greg Zaal / Jarod Guest)
+   - Page: https://polyhaven.com/a/qwantani_sunset_puresky
+   - File: qwantani_sunset_puresky_2k.hdr

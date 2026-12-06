@@ -8,9 +8,31 @@ static var _accent_mat: StandardMaterial3D
 static func _ensure_materials() -> void:
 	if _stone_mat == null:
 		_stone_mat = StandardMaterial3D.new()
-		_stone_mat.albedo_color = Color(0.15, 0.14, 0.16, 1.0)
-		_stone_mat.metallic = 0.18
-		_stone_mat.roughness = 0.86
+		_stone_mat.albedo_color = Color(0.56, 0.50, 0.48, 1.0)
+		_stone_mat.metallic = 0.08
+		_stone_mat.roughness = 0.92
+		_stone_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		_stone_mat.normal_scale = 1.25
+		_stone_mat.ao_light_affect = 0.55
+		_stone_mat.uv1_triplanar = true
+		_stone_mat.uv1_world_triplanar = true
+		_stone_mat.uv1_scale = Vector3(0.18, 0.18, 0.18)
+
+		const BASALT_PATH := "res://assets/textures/basalt/Rock058_2K-JPG_"
+		var albedo_path := BASALT_PATH + "Color.jpg"
+		var normal_path := BASALT_PATH + "NormalGL.jpg"
+		var roughness_path := BASALT_PATH + "Roughness.jpg"
+		var ao_path := BASALT_PATH + "AmbientOcclusion.jpg"
+		if ResourceLoader.exists(albedo_path):
+			_stone_mat.albedo_texture = load(albedo_path) as Texture2D
+		if ResourceLoader.exists(normal_path):
+			_stone_mat.normal_texture = load(normal_path) as Texture2D
+			_stone_mat.normal_enabled = _stone_mat.normal_texture != null
+		if ResourceLoader.exists(roughness_path):
+			_stone_mat.roughness_texture = load(roughness_path) as Texture2D
+		if ResourceLoader.exists(ao_path):
+			_stone_mat.ao_texture = load(ao_path) as Texture2D
+			_stone_mat.ao_enabled = _stone_mat.ao_texture != null
 
 	if _accent_mat == null:
 		_accent_mat = StandardMaterial3D.new()

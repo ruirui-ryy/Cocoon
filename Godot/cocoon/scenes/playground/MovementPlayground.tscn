@@ -1,4 +1,4 @@
-﻿[gd_scene format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/playground/MovementPlayground.gd" id="1_playground"]
 [ext_resource type="Script" path="res://scripts/SandTerrain.gd" id="2_sand"]
@@ -6,12 +6,11 @@
 [ext_resource type="Script" path="res://scripts/SoundManager.gd" id="4_sound"]
 [ext_resource type="Script" path="res://scripts/playground/MovementPlaygroundHUD.gd" id="5_hud"]
 
-[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
-sky_top_color = Color(0.08, 0.17, 0.29, 1)
-sky_horizon_color = Color(0.54, 0.67, 0.74, 1)
-ground_horizon_color = Color(0.54, 0.58, 0.60, 1)
-ground_bottom_color = Color(0.15, 0.15, 0.18, 1)
-sun_angle_max = 18.0
+[ext_resource type="Texture2D" path="res://assets/hdri/qwantani_sunset_puresky_2k.hdr" id="Texture2D_sunset"]
+
+[sub_resource type="PanoramaSkyMaterial" id="SkyMaterial"]
+panorama = ExtResource("Texture2D_sunset")
+energy_multiplier = 1.05
 
 [sub_resource type="Sky" id="Sky"]
 sky_material = SubResource("SkyMaterial")
@@ -19,11 +18,21 @@ sky_material = SubResource("SkyMaterial")
 [sub_resource type="Environment" id="Environment"]
 background_mode = 2
 sky = SubResource("Sky")
+sky_rotation = Vector3(0, 0, 0)
 ambient_light_source = 3
-ambient_light_color = Color(0.65, 0.79, 0.89, 1)
+ambient_light_sky_contribution = 0.85
 ambient_light_energy = 0.72
-tonemap_mode = 2
+reflected_light_source = 2
+tonemap_mode = 3
+tonemap_exposure = 1.05
 glow_enabled = true
+glow_intensity = 0.68
+glow_bloom = 0.12
+glow_hdr_threshold = 1.08
+fog_enabled = true
+fog_light_color = Color(0.86, 0.45, 0.27, 1)
+fog_density = 0.0022
+fog_sky_affect = 0.24
 
 [sub_resource type="StandardMaterial3D" id="DeckMaterial"]
 albedo_color = Color(0.22, 0.32, 0.38, 1)
@@ -43,9 +52,9 @@ script = ExtResource("1_playground")
 environment = SubResource("Environment")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-48, -32, 0)
-light_color = Color(1, 0.9, 0.77, 1)
-light_energy = 1.1
+rotation_degrees = Vector3(-22, -38, 0)
+light_color = Color(1, 0.74, 0.46, 1)
+light_energy = 1.65
 shadow_enabled = true
 
 [node name="SandTerrain" type="StaticBody3D" parent="."]

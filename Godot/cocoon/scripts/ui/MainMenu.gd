@@ -1,5 +1,6 @@
 extends Node3D
 
+const DesertMonolithScript = preload("res://scripts/endless/DesertMonolith.gd")
 const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectible.gd")
 
 const BG_PANEL := Color(0.036, 0.068, 0.096, 0.88)
@@ -78,6 +79,18 @@ func _spawn_backdrop_props() -> void:
 		var crystal = EndlessCollectibleScript.new()
 		crystal.setup(EndlessCollectibleScript.Kind.CRYSTAL, Vector3(cx, cy, cz), 0.0)
 		props.add_child(crystal)
+
+	var monolith_placements: Array[Vector3] = [
+		Vector3(-20.0, 9.0, -14.0),
+		Vector3(-23.0, 12.0, -27.0),
+		Vector3(-17.5, 8.0, -39.0),
+	]
+	for i: int in range(monolith_placements.size()):
+		var placement := monolith_placements[i]
+		var size := Vector3(2.4, placement.y, 2.2)
+		var world_pos := Vector3(placement.x, 0.0, placement.z)
+		world_pos.y = _sand_terrain.get_height_at_world_pos(world_pos) + size.y * 0.5 - 0.6
+		props.add_child(DesertMonolithScript.create(props.to_local(world_pos), size, float(i + 1)))
 
 
 func _build_ui() -> void:

@@ -320,6 +320,28 @@ func _setup_visuals_and_collision() -> void:
 		add_child(terrain_mesh)
 	var sand_mat: ShaderMaterial = ShaderMaterial.new()
 	sand_mat.shader = IRON_SAND_SHADER
+	var terrain_textures: Dictionary = {
+		"loose_normal_tex": "res://assets/textures/sand/Ground098_2K-JPG_NormalGL.jpg",
+		"loose_roughness_tex": "res://assets/textures/sand/Ground098_2K-JPG_Roughness.jpg",
+		"loose_albedo_tex": "res://assets/textures/sand/Ground098_2K-JPG_Color.jpg",
+		"mag_normal_tex": "res://assets/textures/iron/Metal055A_2K-JPG_NormalGL.jpg",
+		"mag_roughness_tex": "res://assets/textures/iron/Metal055A_2K-JPG_Roughness.jpg",
+		"mag_albedo_tex": "res://assets/textures/iron/Metal055A_2K-JPG_Color.jpg",
+	}
+	var loaded_textures: Dictionary = {}
+	for parameter: String in terrain_textures:
+		var path: String = terrain_textures[parameter]
+		if ResourceLoader.exists(path):
+			var texture := load(path) as Texture2D
+			if texture != null:
+				sand_mat.set_shader_parameter(parameter, texture)
+				loaded_textures[parameter] = true
+	if loaded_textures.has_all(["loose_normal_tex", "mag_normal_tex"]):
+		sand_mat.set_shader_parameter("custom_normal_blend", 0.82)
+	if loaded_textures.has_all(["loose_albedo_tex", "loose_roughness_tex", "mag_albedo_tex", "mag_roughness_tex"]):
+		sand_mat.set_shader_parameter("custom_detail_blend", 0.68)
+	sand_mat.set_shader_parameter("custom_tex_scale", 0.13)
+	sand_mat.set_shader_parameter("flip_dx_normal_y", false)
 	terrain_mesh.mesh = _array_mesh
 	terrain_mesh.material_override = sand_mat
 
