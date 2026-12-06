@@ -20,6 +20,7 @@ signal sand_raised(at_position: Vector3)
 signal sand_demagnetized(at_position: Vector3)
 signal sand_lifted(anchor: Vector3, peak_height: float)
 signal sculpt_shape_changed(new_shape: int)
+signal sculpt_preview_changed(active: bool)
 
 @export var move_speed: float = 6.8
 @export var sprint_speed: float = 10.5
@@ -41,6 +42,8 @@ signal sculpt_shape_changed(new_shape: int)
 @export var enable_fall_respawn: bool = true
 @export var sculpt_wall_height: float = 6.5
 @export var sculpt_ramp_half_width: float = 2.2
+@export var heading_aligned_sculpt: bool = true
+@export var sculpt_wall_length: float = 28.0
 
 var brush_radius: float = 3.0
 var sculpt_shape: int = SculptShape.RAMP
@@ -90,6 +93,11 @@ var _sculpt_dragging: bool = false
 var _sculpt_points: PackedVector3Array = PackedVector3Array()
 var _sculpt_tip: Vector3
 var _sculpt_ledge_y: float = -INF
+var _sculpt_anchor: Vector3 = Vector3.ZERO
+var _sculpt_forward: Vector3 = Vector3.FORWARD
+var _sculpt_right: Vector3 = Vector3.RIGHT
+var _sculpt_wall_curve: float = 0.0
+var _sculpt_ramp_height: float = 5.0
 var _preview_dirty: bool = false
 var _demag_sfx_cooldown: float = 0.0
 var _base_head_y: float = 1.6
@@ -150,6 +158,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
+		if _sculpt_dragging and heading_aligned_sculpt and sculpt_shape != SculptShape.FINE_BRUSH:
+			if sculpt_shape == SculptShape.WALL:
+				_sculpt_wall_curve = clampf(_sculpt_wall_curve + motion.relative.x * 0.0045, -1.0, 1.0)
+			else:
+				_sculpt_ramp_height = clampf(_sculpt_ramp_height - motion.relative.y * 0.018, 2.2, 9.5)
+			_preview_dirty = true
+			return
 		rotate_y(-motion.relative.x * mouse_sensitivity)
 		_pitch = clampf(_pitch - motion.relative.y * mouse_sensitivity, deg_to_rad(-85.0), deg_to_rad(85.0))
 		head.rotation.x = _pitch
@@ -213,6 +228,7 @@ func apply_world_origin_shift(offset: Vector3) -> void:
 	_surface_contact_pos += offset
 	_spawn_position += offset
 	if _sculpt_dragging:
+		_sculpt_anchor += offset
 		_sculpt_tip += offset
 		for i: int in range(_sculpt_points.size()):
 			_sculpt_points[i] = _sculpt_points[i] + offset
@@ -725,7 +741,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		return
 
 	if _sculpt_dragging:
-		if on_sand or (sculpt_shape == SculptShape.RAMP and _is_sculpt_ledge(collider)):
+		if not heading_aligned_sculpt and (on_sand or (sculpt_shape == SculptShape.RAMP and _is_sculpt_ledge(collider))):
 			_update_sculpt_tip(hit_pos)
 		_update_vector_preview()
 		if not primary:
@@ -823,11 +839,32 @@ func _handle_magnetic_lift(on_sand: bool, hit_pos: Vector3, delta: float) -> boo
 func _begin_vector_drag(hit_pos: Vector3) -> void:
 	_stop_brush_effects()
 	_sculpt_dragging = true
-	_sculpt_tip = _sand_terrain.clamp_world_pos_to_bounds(hit_pos)
+	_sculpt_anchor = _sand_terrain.clamp_world_pos_to_bounds(hit_pos)
+	_sculpt_tip = _sculpt_anchor
 	_sculpt_points = PackedVector3Array([_sculpt_tip])
 	_sculpt_ledge_y = -INF
+
+	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
+	if horiz_vel.length_squared() >= 16.0:
+		_sculpt_forward = horiz_vel.normalized()
+	else:
+		var cam_fwd := Vector3(-camera.global_basis.z.x, 0.0, -camera.global_basis.z.z)
+		_sculpt_forward = cam_fwd.normalized() if cam_fwd.length_squared() > 0.001 else Vector3.FORWARD
+	_sculpt_right = _sculpt_forward.cross(Vector3.UP).normalized()
+
+	# Default wall curve bends gently inward to catch the player based on which side they aimed.
+	var side_offset: float = (_sculpt_anchor - global_position).dot(_sculpt_right)
+	if side_offset > 1.8:
+		_sculpt_wall_curve = -0.35
+	elif side_offset < -1.8:
+		_sculpt_wall_curve = 0.35
+	else:
+		_sculpt_wall_curve = 0.0
+	_sculpt_ramp_height = 5.0
+
 	_preview_dirty = true
 	_sand_terrain.begin_sculpt_preview()
+	sculpt_preview_changed.emit(true)
 	_update_vector_preview()
 
 
@@ -861,6 +898,22 @@ func _update_vector_preview() -> void:
 	if not _preview_dirty:
 		return
 	_preview_dirty = false
+	if heading_aligned_sculpt:
+		if sculpt_shape == SculptShape.WALL:
+			var pts: PackedVector3Array = _build_heading_wall_points()
+			_sculpt_points = pts
+			_sculpt_tip = pts[-1] if not pts.is_empty() else _sculpt_anchor
+			_sand_terrain.preview_sculpt_wall(pts, sculpt_wall_height, 1.05)
+		else:
+			var height_t: float = clampf((_sculpt_ramp_height - 2.2) / (9.5 - 2.2), 0.0, 1.0)
+			var span: float = lerpf(11.0, 18.0, height_t)
+			var tip: Vector3 = _sand_terrain.clamp_world_pos_to_bounds(_sculpt_anchor + _sculpt_forward * span)
+			tip.y = _sand_terrain.get_height_at_world_pos(tip)
+			_sculpt_tip = tip
+			var base_y: float = _sand_terrain.get_height_at_world_pos(_sculpt_anchor)
+			_sand_terrain.preview_sculpt_ramp(_sculpt_anchor, tip, base_y + _sculpt_ramp_height, sculpt_ramp_half_width)
+		return
+
 	if sculpt_shape == SculptShape.WALL:
 		var points: PackedVector3Array = _sculpt_points.duplicate()
 		if not points[-1].is_equal_approx(_sculpt_tip):
@@ -873,6 +926,27 @@ func _update_vector_preview() -> void:
 		if not is_finite(top):
 			top = maxf(_sculpt_tip.y + 0.85, anchor.y + clampf(span * 0.62, 2.0, 8.0))
 		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top, sculpt_ramp_half_width)
+
+
+func _build_heading_wall_points() -> PackedVector3Array:
+	var pts := PackedVector3Array()
+	var steps: int = 13
+	var total_len: float = maxf(sculpt_wall_length, 8.0)
+	var step_len: float = total_len / float(steps)
+	var max_turn_rad: float = deg_to_rad(56.0)
+	var total_turn: float = _sculpt_wall_curve * max_turn_rad
+
+	var cursor: Vector3 = _sculpt_anchor
+	cursor.y = _sand_terrain.get_height_at_world_pos(cursor)
+	pts.append(cursor)
+
+	for i: int in range(1, steps + 1):
+		var t: float = float(i) / float(steps)
+		var heading: Vector3 = _sculpt_forward.rotated(Vector3.UP, -total_turn * t)
+		cursor = _sand_terrain.clamp_world_pos_to_bounds(cursor + heading * step_len)
+		cursor.y = _sand_terrain.get_height_at_world_pos(cursor)
+		pts.append(cursor)
+	return pts
 
 
 func _commit_vector_drag() -> void:
@@ -893,11 +967,14 @@ func cancel_sculpting() -> void:
 
 
 func _cancel_vector_drag() -> void:
+	var was_dragging: bool = _sculpt_dragging
 	_sculpt_dragging = false
 	_sculpt_points.clear()
 	_preview_dirty = false
 	if _sand_terrain != null:
 		_sand_terrain.clear_sculpt_preview()
+	if was_dragging:
+		sculpt_preview_changed.emit(false)
 
 
 func _stop_brush_effects() -> void:

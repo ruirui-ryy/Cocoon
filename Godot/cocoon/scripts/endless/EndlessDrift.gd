@@ -16,6 +16,7 @@ const STORM_RUBBERBAND_DIST: float = 55.0
 const COMBO_MAX: int = 8
 const COMBO_DURATION: float = 4.5
 const HIGH_SPEED_THRESHOLD: float = 25.0
+const SLOWMO_TIME_SCALE: float = 0.30
 
 const ACCENT_CYAN := Color(0.45, 0.93, 1.0)
 const ACCENT_GOLD := Color(1.0, 0.84, 0.35)
@@ -36,6 +37,8 @@ var _pillar_material: StandardMaterial3D
 var _run_active: bool = false
 var _game_over: bool = false
 var _pause_open: bool = false
+var _slowmo_sculpt_enabled: bool = false
+var _sculpt_preview_active: bool = false
 
 var _distance: float = 0.0
 var _score: int = 0
@@ -82,14 +85,32 @@ func _ready() -> void:
 	_player.natural_launched.connect(_on_player_natural_launched)
 	_player.landed_with_momentum.connect(_on_player_landed_with_momentum)
 	_player.reset_requested.connect(_on_restart_requested)
+	_player.sculpt_preview_changed.connect(_on_sculpt_preview_changed)
 
 	_hud.bind_player(_player)
 	_hud.restart_requested.connect(_on_restart_requested)
 
 	_pause_menu.resume_requested.connect(_on_pause_resume)
 	_pause_menu.restart_requested.connect(_on_restart_requested)
+	_pause_menu.slowmo_sculpt_toggled.connect(_on_slowmo_sculpt_toggled)
+	_pause_menu.set_slowmo_option(true, _slowmo_sculpt_enabled)
 
 	_start_new_run()
+
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+
+func _process(delta: float) -> void:
+	var want_slowmo: bool = _slowmo_sculpt_enabled and _sculpt_preview_active and _run_active and not _game_over and not _pause_open
+	var target_scale: float = SLOWMO_TIME_SCALE if want_slowmo else 1.0
+	if not is_equal_approx(Engine.time_scale, target_scale):
+		var real_delta: float = delta / maxf(Engine.time_scale, 0.05)
+		var rate: float = 16.0 if want_slowmo else 20.0
+		Engine.time_scale = lerpf(Engine.time_scale, target_scale, 1.0 - exp(-rate * real_delta))
+		if absf(Engine.time_scale - target_scale) < 0.01:
+			Engine.time_scale = target_scale
 
 
 func _input(event: InputEvent) -> void:
@@ -105,6 +126,10 @@ func _input(event: InputEvent) -> void:
 			return
 		if not _pause_open and key == KEY_R:
 			_start_new_run()
+			get_viewport().set_input_as_handled()
+			return
+		if not _pause_open and not _game_over and key == KEY_Q:
+			_on_slowmo_sculpt_toggled(not _slowmo_sculpt_enabled)
 			get_viewport().set_input_as_handled()
 			return
 
@@ -138,6 +163,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _start_new_run() -> void:
+	Engine.time_scale = 1.0
+	_sculpt_preview_active = false
 	_set_pause_open(false, false)
 	_game_over = false
 	_run_active = true
@@ -455,6 +482,8 @@ func _update_storm_visual() -> void:
 
 
 func _trigger_game_over(reason: String) -> void:
+	Engine.time_scale = 1.0
+	_sculpt_preview_active = false
 	_game_over = true
 	_run_active = false
 	_best_score = maxi(_best_score, _score)
@@ -478,6 +507,8 @@ func _set_pause_open(open: bool, restore_mouse: bool = true) -> void:
 	if open == _pause_open:
 		return
 	if open:
+		Engine.time_scale = 1.0
+		_sculpt_preview_active = false
 		_capture_before_pause = DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
 	_pause_open = open
 	_pause_menu.set_open(open)
@@ -497,3 +528,16 @@ func _on_pause_resume() -> void:
 
 func _on_restart_requested() -> void:
 	_start_new_run()
+
+
+func _on_sculpt_preview_changed(active: bool) -> void:
+	_sculpt_preview_active = active
+
+
+func _on_slowmo_sculpt_toggled(enabled: bool) -> void:
+	_slowmo_sculpt_enabled = enabled
+	_pause_menu.set_slowmo_option(true, enabled)
+	if not enabled:
+		Engine.time_scale = 1.0
+	if _hud != null and _run_active and not _game_over:
+		_hud.push_trick("塑形慢放：开启" if enabled else "塑形慢放：关闭", ACCENT_CYAN if enabled else ACCENT_GOLD)

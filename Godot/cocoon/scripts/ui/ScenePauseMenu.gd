@@ -3,6 +3,7 @@ extends CanvasLayer
 
 signal resume_requested
 signal restart_requested
+signal slowmo_sculpt_toggled(enabled: bool)
 
 const BG_PANEL := Color(0.042, 0.077, 0.106, 0.94)
 const BG_BACKDROP := Color(0.02, 0.04, 0.06, 0.62)
@@ -24,6 +25,7 @@ const SCENES := [
 
 var _backdrop: ColorRect
 var _scene_buttons: Array[Dictionary] = []
+var _slowmo_toggle: CheckButton
 var _is_open: bool = false
 
 
@@ -83,6 +85,14 @@ func _build_ui() -> void:
 
 	var restart_btn := _create_button(vbox, "重新开始 (R)", _on_restart_pressed)
 	restart_btn.custom_minimum_size.y = 40.0
+
+	_slowmo_toggle = CheckButton.new()
+	_slowmo_toggle.text = "塑形战术慢放 · Bullet-Time (Q)"
+	_slowmo_toggle.add_theme_font_size_override("font_size", 15)
+	_slowmo_toggle.add_theme_color_override("font_color", TEXT)
+	_slowmo_toggle.visible = false
+	_slowmo_toggle.toggled.connect(func(pressed: bool) -> void: slowmo_sculpt_toggled.emit(pressed))
+	vbox.add_child(_slowmo_toggle)
 
 	vbox.add_child(HSeparator.new())
 
@@ -144,12 +154,20 @@ func _on_restart_pressed() -> void:
 	restart_requested.emit()
 
 
+func set_slowmo_option(show_option: bool, enabled: bool) -> void:
+	if _slowmo_toggle == null:
+		return
+	_slowmo_toggle.visible = show_option
+	_slowmo_toggle.set_pressed_no_signal(enabled)
+
+
 func _on_scene_selected(path: String) -> void:
 	if not is_inside_tree():
 		return
 	var tree := get_tree()
 	if tree == null:
 		return
+	Engine.time_scale = 1.0
 	set_open(false)
 	tree.paused = false
 	tree.change_scene_to_file(path)
