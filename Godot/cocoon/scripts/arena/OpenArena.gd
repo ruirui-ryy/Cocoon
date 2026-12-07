@@ -1,0 +1,541 @@
+extends Node3D
+
+const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
+const GATE_SPEED := 30.0
+const GATE_HALF_WIDTH := 5.2
+const GATE_HEIGHT := 6.0
+const CHAIN_WINDOW := 5.0
+const CHAIN_RESPAWN := 4.0
+const CHAIN_RADIUS := 3.4
+const GOLD := Color(1.0, 0.74, 0.20)
+const CYAN := Color(0.47, 0.92, 1.0)
+const AMBER := Color(1.0, 0.28, 0.08)
+const BRUSH_NAMES := ["磁弧墙", "磁坡", "细笔刷"]
+
+class Gate:
+	var root: Node3D
+	var energy: Node3D
+	var material: StandardMaterial3D
+	var broken := false
+
+
+var _preset: Presets
+var _props: Node3D
+var _targets: Array[EndlessCollectible] = []
+var _gates: Array[Gate] = []
+var _chain: Array[MeshInstance3D] = []
+var _chain_taken := 0
+var _chain_time := 0.0
+var _chain_respawn := 0.0
+var _rings_taken := 0
+var _crystals_taken := 0
+var _gates_broken := 0
+var _previous_position: Vector3
+var _playable_limit: float
+var _paused := false
+var _capture_before_pause := true
+var _slowmo_enabled := true
+var _preview_active := false
+var _recovery: Tween
+var _feedback_time := 0.0
+var _stone := StandardMaterial3D.new()
+var _chain_glow: StandardMaterial3D
+
+var _map_badge: Label
+var _subtitle: Label
+var _speed: Label
+var _progress: Label
+var _feedback: Label
+var _crosshair: Label
+var _fade: ColorRect
+
+@onready var _sand_terrain: SandTerrain = $SandTerrain
+@onready var _player: Player = $Player
+@onready var _sound: SoundManager = $SoundManager
+@onready var _pause_menu: ScenePauseMenu = $ScenePauseMenu
+@onready var _hud: CanvasLayer = $HUD
+
+
+func _ready() -> void:
+	_stone.albedo_color = Color(0.21, 0.18, 0.19)
+	_stone.roughness = 0.92
+	_chain_glow = _glow(GOLD, 2.4)
+	_playable_limit = float(_sand_terrain.grid_size - 1) * _sand_terrain.cell_size * 0.5 - 8.0
+	_player.set_sand_terrain(_sand_terrain)
+	_player.set_sound_manager(_sound)
+	_player.reset_requested.connect(_restart)
+	_player.sculpt_preview_changed.connect(_on_preview_changed)
+	_pause_menu.resume_requested.connect(_set_pause_open.bind(false))
+	_pause_menu.restart_requested.connect(_restart)
+	_pause_menu.slowmo_sculpt_toggled.connect(_set_slowmo)
+	_pause_menu.set_slowmo_option(true, _slowmo_enabled)
+	_build_hud()
+	_load_map(Presets.MapId.CRATER_BOWL)
+
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo:
+		return
+	var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if _paused and key not in [KEY_ESCAPE, KEY_R]:
+		return
+	match key:
+		KEY_ESCAPE:
+			_set_pause_open(not _paused)
+		KEY_R:
+			_restart()
+		KEY_Q:
+			_set_slowmo(not _slowmo_enabled)
+		KEY_F1:
+			_switch_map(Presets.MapId.CRATER_BOWL)
+		KEY_F2:
+			_switch_map(Presets.MapId.SPIRAL_MESA)
+		KEY_F3:
+			_switch_map(Presets.MapId.TWIN_PEAK)
+		KEY_TAB:
+			_switch_map((int(_preset.id) + 1) % Presets.MapId.size() as Presets.MapId)
+		_:
+			return
+	get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	if _paused or get_tree().paused:
+		Engine.time_scale = 1.0
+		return
+	var target := 0.30 if _slowmo_enabled and _preview_active else 1.0
+	var real_delta := delta / maxf(Engine.time_scale, 0.05)
+	var rate := 16.0 if target < 1.0 else 20.0
+	Engine.time_scale = lerpf(Engine.time_scale, target, 1.0 - exp(-rate * real_delta))
+	if absf(Engine.time_scale - target) < 0.01:
+		Engine.time_scale = target
+	_feedback_time = maxf(0.0, _feedback_time - real_delta)
+	_feedback.visible = _feedback_time > 0.0
+	_update_hud()
+
+
+func _physics_process(delta: float) -> void:
+	if _paused or get_tree().paused or (_recovery != null and _recovery.is_running()):
+		return
+	var pos := _player.global_position
+	if absf(pos.x) > _playable_limit or absf(pos.z) > _playable_limit or pos.y < -20.0:
+		_recover_at_spawn()
+		return
+	var contact_offset := Vector3.UP * 0.9
+	var from := _previous_position + contact_offset
+	var to := pos + contact_offset
+	_check_gates(from, to)
+	_check_pickups(from, to)
+	_update_chain(delta, from, to)
+	_sound.set_avalanche_loop(_sand_terrain.active_collapse_intensity)
+	_previous_position = pos
+
+
+func _switch_map(id: Presets.MapId) -> void:
+	if id != _preset.id:
+		_load_map(id)
+
+
+func _restart() -> void:
+	_load_map(_preset.id)
+
+
+func _load_map(id: Presets.MapId) -> void:
+	Engine.time_scale = 1.0
+	_set_pause_open(false)
+	if _recovery != null:
+		_recovery.kill()
+		_recovery = null
+	_fade.color.a = 0.0
+	_feedback_time = 0.0
+	_feedback.hide()
+	_player.set_movement_frozen(false)
+	_player.cancel_sculpting()
+	_player.set_controls_paused(false)
+	_player.set_mouse_captured(true)
+	_preview_active = false
+
+	_preset = Presets.new(id)
+	_sand_terrain.reset_world_origin_offset()
+	_sand_terrain.set_terrain_preset(_preset.height_at, _preset.is_magnetized)
+	_rebuild_props()
+	_respawn(true)
+	_map_badge.text = "F%d  %s" % [int(id) + 1, Presets.NAMES[id]]
+	_subtitle.text = Presets.SUBTITLES[id]
+	_update_hud()
+
+
+func _respawn(rolling_start: bool) -> void:
+	var spawn := _surface(_preset.spawn.x, _preset.spawn.y, 0.32)
+	_player.teleport_to(spawn, _preset.spawn_yaw)
+	_player.reset_physics_interpolation()
+	_player.set_slide_toggled(true)
+	if rolling_start:
+		_player.velocity = -_player.global_basis.z * 11.0
+	_previous_position = spawn
+
+
+func _recover_at_spawn() -> void:
+	Engine.time_scale = 1.0
+	_player.set_controls_paused(true)
+	_player.set_movement_frozen(true)
+	_player.velocity = Vector3.ZERO
+	_sound.stop_loops()
+	_recovery = _player.create_tween()
+	_recovery.tween_property(_fade, "color:a", 1.0, 0.10)
+	_recovery.tween_callback(_respawn.bind(false))
+	_recovery.tween_property(_fade, "color:a", 0.0, 0.20)
+	_recovery.tween_callback(func() -> void:
+		_player.set_movement_frozen(false)
+		_player.set_controls_paused(false)
+	)
+
+
+func _set_pause_open(open: bool) -> void:
+	if open == _paused:
+		return
+	Engine.time_scale = 1.0
+	if open:
+		_capture_before_pause = DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
+		_player.cancel_sculpting()
+		_preview_active = false
+		_sound.stop_loops()
+	_paused = open
+	_pause_menu.set_open(open)
+	get_tree().paused = open
+	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
+	_player.set_mouse_captured(not open and _capture_before_pause)
+	_crosshair.visible = not open
+
+
+func _on_preview_changed(active: bool) -> void:
+	_preview_active = active
+
+
+func _set_slowmo(enabled: bool) -> void:
+	_slowmo_enabled = enabled
+	_pause_menu.set_slowmo_option(true, enabled)
+	if not enabled:
+		Engine.time_scale = 1.0
+	_show_feedback("塑形慢放已开启" if enabled else "塑形慢放已关闭", CYAN)
+
+
+func _surface(x: float, z: float, offset: float = 0.0) -> Vector3:
+	var pos := Vector3(x, 0.0, z)
+	pos.y = _sand_terrain.get_height_at_world_pos(pos) + offset
+	return pos
+
+
+func _rebuild_props() -> void:
+	if is_instance_valid(_props):
+		remove_child(_props)
+		_props.queue_free()
+	_props = Node3D.new()
+	_props.name = "ArenaProps"
+	_props.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(_props)
+
+	_targets.clear()
+	_gates.clear()
+	_chain.clear()
+	_rings_taken = 0
+	_crystals_taken = 0
+	_gates_broken = 0
+	_chain_respawn = 0.0
+	for spec: Vector4 in _preset.monoliths:
+		var pos := _surface(spec.x, spec.z, spec.y * 0.5 - 0.65)
+		_props.add_child(DesertMonolith.create(pos, Vector3(spec.w, spec.y, spec.w * 0.9), spec.x + spec.z))
+	for spec: Presets.StoneBox in _preset.stone_boxes:
+		var box := _stone_box(_props, spec.center, spec.size)
+		box.rotation.y = spec.yaw
+	for i: int in range(_preset.rings.size()):
+		var ring := _add_collectible(EndlessCollectible.Kind.SKY_RING, _preset.rings[i])
+		ring.rotation = _preset.ring_rotations[i]
+		ring.scale = Vector3.ONE * _preset.ring_scale
+		ring.pickup_radius *= _preset.ring_scale
+	for pos: Vector3 in _preset.crystals:
+		_add_collectible(EndlessCollectible.Kind.CRYSTAL, pos)
+	for spec: Vector3 in _preset.gates:
+		_build_gate(_surface(spec.x, spec.z), spec.y)
+	for point: Vector2 in _preset.chain:
+		var node := _torus(_props, _surface(point.x, point.y, 1.3), 1.12, 1.55, _chain_glow)
+		var core := _box_mesh(node, Vector3.ZERO, Vector3.ONE * 0.74, _chain_glow)
+		core.rotation = Vector3(0.67, 0.42, 0.67)
+		_chain.append(node)
+	if _preset.id == Presets.MapId.TWIN_PEAK:
+		_build_figure_eight()
+	_restore_chain()
+
+
+func _add_collectible(kind: int, pos: Vector3) -> EndlessCollectible:
+	var item := EndlessCollectible.new()
+	item.setup(kind, pos)
+	_props.add_child(item)
+	_targets.append(item)
+	return item
+
+
+func _check_pickups(from: Vector3, to: Vector3) -> void:
+	for i: int in range(_targets.size() - 1, -1, -1):
+		var item := _targets[i]
+		if not item.check_segment_pickup(from, to):
+			continue
+		_targets.remove_at(i)
+		if item.kind == EndlessCollectible.Kind.SKY_RING:
+			_rings_taken += 1
+			_sound.play_ring_boost()
+		else:
+			_crystals_taken += 1
+			_sound.play_collect()
+
+
+func _build_gate(base: Vector3, yaw: float) -> void:
+	var gate := Gate.new()
+	gate.root = Node3D.new()
+	_props.add_child(gate.root)
+	gate.root.position = base
+	gate.root.rotation.y = yaw
+	gate.energy = Node3D.new()
+	gate.root.add_child(gate.energy)
+	gate.material = _glow(AMBER, 2.7)
+	_gates.append(gate)
+
+	for side: float in [-1.0, 1.0]:
+		var x := side * (GATE_HALF_WIDTH + 0.75)
+		var foot := gate.root.to_global(Vector3(x, 0, 0))
+		var floor_y := _surface(foot.x, foot.z, -0.55).y - base.y
+		var pier_height := maxf(GATE_HEIGHT + 0.85 - floor_y, 2.0)
+		_stone_box(gate.root, Vector3(x, floor_y + pier_height * 0.5, 0), Vector3(1.45, pier_height, 2.4))
+		var lintel := _stone_box(gate.root, Vector3(side * 4.6, GATE_HEIGHT + 0.54, 0), Vector3(4.0, 1.05, 2.5))
+		lintel.rotation.z = side * 0.07
+		_box_mesh(gate.energy, Vector3(side * GATE_HALF_WIDTH, GATE_HEIGHT * 0.5, 0), Vector3(0.16, GATE_HEIGHT, 0.19), gate.material)
+	_box_mesh(gate.energy, Vector3(0, GATE_HEIGHT, 0), Vector3(GATE_HALF_WIDTH * 2.0, 0.16, 0.19), gate.material)
+	var field := _glow(Color(1.0, 0.19, 0.04, 0.25), 1.1)
+	for i: int in range(1, 6):
+		_box_mesh(gate.energy, Vector3(0, float(i), 0), Vector3(GATE_HALF_WIDTH * 2.0, 0.05, 0.11), field)
+
+
+func _check_gates(from: Vector3, to: Vector3) -> void:
+	for gate: Gate in _gates:
+		if gate.broken:
+			continue
+		var start := gate.root.to_local(from)
+		var end := gate.root.to_local(to)
+		if (start.z < 0.0) == (end.z < 0.0):
+			continue
+		var crossing := start.lerp(end, start.z / (start.z - end.z))
+		if absf(crossing.x) > GATE_HALF_WIDTH or crossing.y < -1.0 or crossing.y > GATE_HEIGHT:
+			continue
+		if _player.velocity.length() < GATE_SPEED:
+			_show_feedback("速度不足 · 需要 30 m/s", AMBER)
+			gate.material.emission_energy_multiplier = 6.0
+			var flash := gate.energy.create_tween()
+			flash.tween_property(gate.material, "emission_energy_multiplier", 2.7, 0.25)
+			continue
+		gate.broken = true
+		gate.energy.hide()
+		_gates_broken += 1
+		_player.add_speed_boost(5.0)
+		_sound.play_ring_boost()
+		_pulse(gate.root.to_global(crossing), AMBER, gate.root.rotation.y, true)
+		_show_feedback("动能破门 · +5 m/s", AMBER)
+
+
+func _build_figure_eight() -> void:
+	var trail_glow := _glow(Color(0.96, 0.57, 0.16), 0.55)
+	for i: int in range(36):
+		var angle := TAU * float(i) / 36.0
+		var x := 39.0 * sin(angle)
+		var z := 15.0 * sin(2.0 * angle)
+		_torus(_props, _surface(x, z, 0.14), 0.22, 0.38, trail_glow)
+
+
+func _restore_chain() -> void:
+	_chain_time = 0.0
+	_chain_taken = 0
+	for node: MeshInstance3D in _chain:
+		node.show()
+
+
+func _update_chain(delta: float, from: Vector3, to: Vector3) -> void:
+	if _chain_respawn > 0.0:
+		_chain_respawn = maxf(0.0, _chain_respawn - delta)
+		if _chain_respawn == 0.0:
+			_restore_chain()
+		return
+	if _chain_time > 0.0:
+		_chain_time = maxf(0.0, _chain_time - delta)
+		if _chain_time == 0.0:
+			_restore_chain()
+			_show_feedback("共振中断 · 再触碰任意节点", GOLD)
+	var step := to - from
+	if step.is_zero_approx():
+		return
+	for node: MeshInstance3D in _chain:
+		var center := node.global_position
+		if not node.visible or from.distance_squared_to(center) <= CHAIN_RADIUS * CHAIN_RADIUS:
+			continue
+		var t := clampf((center - from).dot(step) / step.length_squared(), 0.0, 1.0)
+		if from.lerp(to, t).distance_squared_to(center) > CHAIN_RADIUS * CHAIN_RADIUS:
+			continue
+		node.hide()
+		_chain_taken += 1
+		_chain_time = CHAIN_WINDOW
+		_sound.play_collect(_chain_taken)
+		if _chain_taken == _chain.size():
+			_chain_time = 0.0
+			_chain_respawn = CHAIN_RESPAWN
+			for collected: MeshInstance3D in _chain:
+				_pulse(collected.global_position, GOLD)
+			_sound.play_ring_boost()
+			_show_feedback("四点共振完成！", GOLD)
+			return
+
+
+func _pulse(pos: Vector3, color: Color, yaw: float = 0.0, vertical: bool = false) -> void:
+	var material := _glow(Color(color, 0.9), 3.0)
+	var wave := _torus(_props, pos, 0.65, 1.15, material)
+	if vertical:
+		wave.rotation = Vector3(PI * 0.5, yaw, 0)
+	var tween := wave.create_tween().set_parallel()
+	tween.tween_property(wave, "scale", Vector3.ONE * 8.0, 0.44).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tween.tween_property(material, "albedo_color:a", 0.0, 0.44)
+	tween.tween_property(material, "emission_energy_multiplier", 0.0, 0.44)
+	tween.chain().tween_callback(wave.queue_free)
+
+
+func _stone_box(parent: Node3D, pos: Vector3, size: Vector3) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.position = pos
+	parent.add_child(body)
+	_box_mesh(body, Vector3.ZERO, size, _stone)
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.shape = shape
+	body.add_child(collision)
+	return body
+
+
+func _box_mesh(parent: Node3D, pos: Vector3, size: Vector3, material: StandardMaterial3D) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	return _mesh_instance(parent, pos, mesh, material)
+
+
+func _torus(parent: Node3D, pos: Vector3, inner: float, outer: float, material: StandardMaterial3D) -> MeshInstance3D:
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = inner
+	mesh.outer_radius = outer
+	mesh.rings = 24
+	mesh.ring_segments = 8
+	return _mesh_instance(parent, pos, mesh, material)
+
+
+func _mesh_instance(parent: Node3D, pos: Vector3, mesh: Mesh, material: StandardMaterial3D) -> MeshInstance3D:
+	var instance := MeshInstance3D.new()
+	instance.position = pos
+	instance.mesh = mesh
+	instance.material_override = material
+	if material.emission_enabled:
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(instance)
+	return instance
+
+
+func _glow(color: Color, energy: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = color
+	material.emission_enabled = true
+	material.emission = Color(color, 1.0)
+	material.emission_energy_multiplier = energy
+	if color.a < 1.0:
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return material
+
+
+func _build_hud() -> void:
+	var root := Control.new()
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud.add_child(root)
+
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.position = Vector2(18, 18)
+	panel.custom_minimum_size.x = 318
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.035, 0.052, 0.062, 0.88)
+	style.border_color = Color(CYAN, 0.30)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 9
+	style.content_margin_bottom = 9
+	panel.add_theme_stylebox_override("panel", style)
+	root.add_child(panel)
+	var rows := VBoxContainer.new()
+	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(rows)
+	_map_badge = _label(rows, "", 21, CYAN)
+	_subtitle = _label(rows, "", 13, Color(0.74, 0.84, 0.86))
+	_speed = _label(rows, "", 18, Color.WHITE)
+	_progress = _label(rows, "", 14, Color(0.86, 0.92, 0.93))
+	_feedback = _label(rows, "", 14, GOLD)
+	_feedback.hide()
+
+	_crosshair = _label(root, "+", 20, Color(0.9, 0.98, 1.0, 0.85))
+	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	var hint := _label(root, "F1/F2/F3 切图 · R 重置地形 · Q 慢放 · 1-3 笔刷 · ESC 菜单", 15, Color.WHITE)
+	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
+
+	_fade = ColorRect.new()
+	_fade.color = Color(0.045, 0.027, 0.024, 0.0)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(_fade)
+
+
+func _label(parent: Control, caption: String, font_size: int, color: Color) -> Label:
+	var label := Label.new()
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.text = caption
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color(0.04, 0.03, 0.04, 0.90))
+	label.add_theme_constant_override("outline_size", 4)
+	parent.add_child(label)
+	return label
+
+
+func _show_feedback(message: String, color: Color) -> void:
+	_feedback.text = message
+	_feedback.add_theme_color_override("font_color", color)
+	_feedback_time = 1.6
+	_feedback.show()
+
+
+func _update_hud() -> void:
+	var data := _player.get_movement_telemetry()
+	var state := "地面" if bool(data.get("on_floor", false)) else "腾空"
+	if bool(data.get("on_mag_curve", false)):
+		state = "磁弧"
+	elif bool(data.get("is_sliding", false)):
+		state = "滑行"
+	var slowmo := " · 慢放" if Engine.time_scale < 0.95 else ""
+	_speed.text = "%.1f m/s  %s  ·  %s%s" % [_player.velocity.length(), state, BRUSH_NAMES[_player.sculpt_shape], slowmo]
+	var timer := ""
+	if _chain_respawn > 0.0:
+		timer = " ↻%.1fs" % _chain_respawn
+	elif _chain_time > 0.0:
+		timer = " %.1fs" % _chain_time
+	_progress.text = "星环 %d/%d   信标 %d/%d   门 %d/%d   链 %d/%d%s" % [
+		_rings_taken, _preset.rings.size(), _crystals_taken, _preset.crystals.size(),
+		_gates_broken, _gates.size(), _chain_taken, _chain.size(), timer,
+	]

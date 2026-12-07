@@ -1,0 +1,84 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/arena/OpenArena.gd" id="1_arena"]
+[ext_resource type="Script" path="res://scripts/SandTerrain.gd" id="2_sand"]
+[ext_resource type="PackedScene" path="res://scenes/Player.tscn" id="3_player"]
+[ext_resource type="Script" path="res://scripts/SoundManager.gd" id="4_sound"]
+[ext_resource type="Script" path="res://scripts/ui/ScenePauseMenu.gd" id="5_pause"]
+[ext_resource type="Texture2D" path="res://assets/hdri/qwantani_sunset_puresky_2k.hdr" id="6_sunset"]
+
+[sub_resource type="PanoramaSkyMaterial" id="SkyMaterial"]
+panorama = ExtResource("6_sunset")
+energy_multiplier = 0.46
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+sky_rotation = Vector3(0, 0, 0)
+ambient_light_source = 3
+ambient_light_color = Color(0.58, 0.28, 0.22, 1)
+ambient_light_sky_contribution = 0.55
+ambient_light_energy = 0.52
+reflected_light_source = 2
+tonemap_mode = 3
+tonemap_exposure = 0.88
+glow_enabled = true
+glow_intensity = 0.45
+glow_bloom = 0.06
+glow_hdr_threshold = 1.35
+fog_enabled = true
+fog_light_color = Color(0.76, 0.29, 0.18, 1)
+fog_light_energy = 0.92
+fog_sun_scatter = 0.28
+fog_density = 0.0042
+fog_aerial_perspective = 0.35
+fog_sky_affect = 0.62
+
+[node name="OpenArena" type="Node3D"]
+process_mode = 3
+process_physics_priority = 10
+script = ExtResource("1_arena")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-16, -38, 0)
+light_color = Color(1, 0.58, 0.34, 1)
+light_energy = 1.18
+shadow_enabled = true
+
+[node name="SandTerrain" type="StaticBody3D" parent="."]
+process_mode = 1
+collision_layer = 2
+script = ExtResource("2_sand")
+grid_size = 160
+cell_size = 1.65
+minimum_height = -12.0
+maximum_height = 68.0
+power_network_enabled = false
+sculpt_erupt_duration = 0.14
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+process_mode = 1
+position = Vector3(0, 44, 106)
+lift_enabled = false
+ray_length = 95.0
+enable_fall_respawn = false
+sculpt_wall_height = 9.5
+sculpt_ramp_half_width = 2.6
+
+[node name="SoundManager" type="Node" parent="."]
+process_mode = 1
+script = ExtResource("4_sound")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+process_mode = 1
+layer = 10
+
+[node name="ScenePauseMenu" type="CanvasLayer" parent="."]
+process_mode = 3
+script = ExtResource("5_pause")
