@@ -4,6 +4,7 @@ const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
 const BUG_MAX_COUNT := 12
 const BUG_INITIAL_COUNT := 8
 const BUG_RESPAWN_INTERVAL := 1.4
+const CONSOLE_INTERACT_DIST := 6.5
 const BUG_KILL_SPEED_BOOST := 4.5
 const MAGNET_PILLAR_RADIUS := 3.8
 const MAGNET_PILLAR_HEIGHT := 5.0
@@ -51,6 +52,12 @@ var _recovery: Tween
 var _feedback_time := 0.0
 var _stone := StandardMaterial3D.new()
 var _chain_glow: StandardMaterial3D
+var _console_parts: Dictionary = {}
+var _console_pos := Vector3.ZERO
+var _has_console := false
+var _console_open := false
+var _console_anim_time := 0.0
+var _bug_rate_scale: float = 1.0
 
 var _map_badge: Label
 var _subtitle: Label
@@ -59,6 +66,10 @@ var _progress: Label
 var _feedback: Label
 var _crosshair: Label
 var _fade: ColorRect
+var _interact_prompt: Label
+var _console_layer: CanvasLayer
+var _bug_rate_slider: HSlider
+var _bug_rate_value_label: Label
 
 @onready var _sand_terrain: SandTerrain = $SandTerrain
 @onready var _player: Player = $Player
@@ -82,6 +93,7 @@ func _ready() -> void:
 	_pause_menu.slowmo_sculpt_toggled.connect(_set_slowmo)
 	_pause_menu.set_slowmo_option(true, _slowmo_enabled)
 	_build_hud()
+	_build_console_panel()
 	_load_map(Presets.MapId.CRATER_BOWL)
 
 
@@ -93,6 +105,15 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if _console_open:
+		if key in [KEY_ESCAPE, KEY_E]:
+			_set_console_open(false)
+			get_viewport().set_input_as_handled()
+		return
+	if not _paused and key == KEY_E and _is_near_console():
+		_set_console_open(true)
+		get_viewport().set_input_as_handled()
+		return
 	if _paused and key not in [KEY_ESCAPE, KEY_R]:
 		return
 	match key:
@@ -127,6 +148,19 @@ func _process(delta: float) -> void:
 		Engine.time_scale = target
 	_feedback_time = maxf(0.0, _feedback_time - real_delta)
 	_feedback.visible = _feedback_time > 0.0
+	if _has_console:
+		_console_anim_time += real_delta
+		var outer_ring: Node3D = _console_parts["outer_ring"]
+		var inner_ring: Node3D = _console_parts["inner_ring"]
+		var holo_core: Node3D = _console_parts["holo_core"]
+		var holo_screen: Node3D = _console_parts["holo_screen"]
+		outer_ring.rotate_y(real_delta * 0.68)
+		inner_ring.rotate_y(-real_delta * 0.94)
+		inner_ring.rotate_x(real_delta * 0.39)
+		holo_core.rotate_y(real_delta * 1.35)
+		holo_core.position.y = _console_parts["holo_core_base_y"] + sin(_console_anim_time * 2.2) * 0.15
+		holo_screen.position.y = _console_parts["holo_screen_base_y"] + sin(_console_anim_time * 1.7) * 0.07
+	_interact_prompt.visible = not _paused and not _console_open and _is_near_console()
 	_update_hud()
 
 
@@ -145,9 +179,11 @@ func _physics_process(delta: float) -> void:
 	_update_chain(delta, from, to)
 	if not _magnet_pads.is_empty():
 		_update_magnet_pads(delta)
+	if not _magnet_pads.is_empty() and _bug_rate_scale > 0.01:
+		var interval := BUG_RESPAWN_INTERVAL / _bug_rate_scale
 		_bug_spawn_timer += delta
-		if _bug_spawn_timer >= BUG_RESPAWN_INTERVAL:
-			_bug_spawn_timer -= BUG_RESPAWN_INTERVAL
+		if _bug_spawn_timer >= interval:
+			_bug_spawn_timer -= interval
 			if _living_bug_count() < BUG_MAX_COUNT:
 				_spawn_bug_outer_ring()
 	_sound.set_avalanche_loop(_sand_terrain.active_collapse_intensity)
@@ -167,6 +203,7 @@ func _load_map(id: Presets.MapId) -> void:
 	_player.kinetic_cannon_enabled = true
 	_player.allow_vacuum_input = false
 	Engine.time_scale = 1.0
+	_set_console_open(false)
 	_set_pause_open(false)
 	if _recovery != null:
 		_recovery.kill()
@@ -194,7 +231,6 @@ func _respawn(rolling_start: bool) -> void:
 	var spawn := _surface(_preset.spawn.x, _preset.spawn.y, 0.32)
 	_player.teleport_to(spawn, _preset.spawn_yaw)
 	_player.reset_physics_interpolation()
-	_player.set_slide_toggled(true)
 	if rolling_start:
 		_player.velocity = -_player.global_basis.z * 11.0
 	_previous_position = spawn
@@ -217,6 +253,8 @@ func _recover_at_spawn() -> void:
 
 
 func _set_pause_open(open: bool) -> void:
+	if open and _console_open:
+		_set_console_open(false)
 	if open == _paused:
 		return
 	Engine.time_scale = 1.0
@@ -231,6 +269,33 @@ func _set_pause_open(open: bool) -> void:
 	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
 	_player.set_mouse_captured(not open and _capture_before_pause)
 	_crosshair.visible = not open
+	_interact_prompt.hide()
+
+
+func _is_near_console() -> bool:
+	return _has_console and _player.global_position.distance_squared_to(_console_pos) <= CONSOLE_INTERACT_DIST * CONSOLE_INTERACT_DIST
+
+
+func _set_console_open(open: bool) -> void:
+	if open == _console_open:
+		return
+	if open:
+		_set_pause_open(false)
+		_capture_before_pause = DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED
+		_player.cancel_sculpting()
+		_preview_active = false
+		_sound.stop_loops()
+		_refresh_console_labels()
+	_console_open = open
+	_console_layer.visible = open
+	Engine.time_scale = 1.0
+	get_tree().paused = open
+	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
+	_player.set_mouse_captured(not open and _capture_before_pause)
+	_crosshair.visible = not open
+	_interact_prompt.hide()
+	if open:
+		_bug_rate_slider.grab_focus()
 
 
 func _on_preview_changed(active: bool) -> void:
@@ -252,6 +317,8 @@ func _surface(x: float, z: float, offset: float = 0.0) -> Vector3:
 
 
 func _rebuild_props() -> void:
+	_console_parts.clear()
+	_has_console = false
 	if is_instance_valid(_props):
 		remove_child(_props)
 		_props.queue_free()
@@ -269,6 +336,15 @@ func _rebuild_props() -> void:
 	for point: Vector2 in _preset.magnet_spawns:
 		_magnet_pads.append({"pos_xz": point, "active": true, "timer": 0.0})
 		_sand_terrain.spawn_magnet_pillar(_surface(point.x, point.y), MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
+	if not _preset.magnet_spawns.is_empty():
+		var console_root := Node3D.new()
+		console_root.name = "BattlefieldConsole"
+		console_root.position = _surface(0.0, 0.0, 0.0)
+		console_root.rotation.y = 0.0
+		_props.add_child(console_root)
+		_console_parts = ArenaModels.build_arena_console(console_root)
+		_console_pos = console_root.global_position
+		_has_console = true
 	if not _magnet_pads.is_empty():
 		for i in range(BUG_INITIAL_COUNT):
 			_spawn_bug_outer_ring()
@@ -589,6 +665,16 @@ func _build_hud() -> void:
 	var hint := _label(root, "左键塑形 · 右键蓄力动能炮(高蓄力直碎完整磁体) · F1-F3 切图 · R 重置 · Q 慢放 · ESC 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
+	_interact_prompt = _label(root, "[E] 打开战场控制台", 18, CYAN)
+	_interact_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_interact_prompt.add_theme_constant_override("outline_size", 5)
+	_interact_prompt.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_interact_prompt.offset_left = -180.0
+	_interact_prompt.offset_right = 180.0
+	_interact_prompt.offset_top = -150.0
+	_interact_prompt.offset_bottom = -120.0
+	_interact_prompt.hide()
+
 	var gauge := KineticGauge.new()
 	root.add_child(gauge)
 	gauge.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -614,6 +700,88 @@ func _build_hud() -> void:
 	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_fade)
+
+
+func _build_console_panel() -> void:
+	_console_layer = CanvasLayer.new()
+	_console_layer.layer = 15
+	_console_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_console_layer.hide()
+	add_child(_console_layer)
+
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.02, 0.03, 0.04, 0.52)
+	_console_layer.add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	backdrop.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(460, 0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.035, 0.052, 0.062, 0.94)
+	style.border_color = Color(CYAN, 0.55)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 22
+	style.content_margin_right = 22
+	style.content_margin_top = 20
+	style.content_margin_bottom = 20
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 10)
+	panel.add_child(rows)
+	_label(rows, "战场控制台", 22, CYAN)
+	_label(rows, "调整战场实时参数 · 按 [E] 或 [ESC] 关闭", 13, Color(0.74, 0.84, 0.86))
+	rows.add_child(HSeparator.new())
+
+	var _console_rows := VBoxContainer.new()
+	_console_rows.add_theme_constant_override("separation", 6)
+	rows.add_child(_console_rows)
+	var header := HBoxContainer.new()
+	_console_rows.add_child(header)
+	var rate_title := _label(header, "噬铁虫刷新速率", 16, CYAN)
+	rate_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bug_rate_value_label = _label(header, "", 16, GOLD)
+	_bug_rate_slider = HSlider.new()
+	_bug_rate_slider.min_value = 0.0
+	_bug_rate_slider.max_value = 4.0
+	_bug_rate_slider.step = 0.1
+	_bug_rate_slider.value = _bug_rate_scale
+	_bug_rate_slider.custom_minimum_size.y = 26
+	_bug_rate_slider.value_changed.connect(_on_bug_rate_changed)
+	_console_rows.add_child(_bug_rate_slider)
+	_label(_console_rows, "0.0x 暂停刷虫 · 1.0x 默认 (%.2fs/只) · 4.0x 狂潮" % BUG_RESPAWN_INTERVAL, 12, Color(0.61, 0.72, 0.77))
+	rows.add_child(HSeparator.new())
+
+	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_END
+	footer.add_theme_constant_override("separation", 10)
+	rows.add_child(footer)
+	var reset := Button.new()
+	reset.text = "恢复默认"
+	reset.pressed.connect(func() -> void: _bug_rate_slider.value = 1.0)
+	footer.add_child(reset)
+	var close := Button.new()
+	close.text = "关闭"
+	close.pressed.connect(_set_console_open.bind(false))
+	footer.add_child(close)
+	_refresh_console_labels()
+
+
+func _on_bug_rate_changed(value: float) -> void:
+	_bug_rate_scale = clampf(value, 0.0, 4.0)
+	_refresh_console_labels()
+
+
+func _refresh_console_labels() -> void:
+	if _bug_rate_scale <= 0.01:
+		_bug_rate_value_label.text = "暂停刷新"
+	else:
+		_bug_rate_value_label.text = "%.1fx · 每 %.2fs" % [_bug_rate_scale, BUG_RESPAWN_INTERVAL / _bug_rate_scale]
 
 
 func _label(parent: Control, caption: String, font_size: int, color: Color) -> Label:

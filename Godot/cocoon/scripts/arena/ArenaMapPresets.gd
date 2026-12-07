@@ -117,7 +117,7 @@ func _build_crater() -> void:
 	])
 	magnet_spawns.assign([
 		Vector2(0, 38), Vector2(-34, 24), Vector2(34, 24), Vector2(-44, -18),
-		Vector2(44, -18), Vector2(-18, -50), Vector2(18, -50), Vector2(0, -6),
+		Vector2(44, -18), Vector2(-18, -50), Vector2(18, -50), Vector2(0, -24),
 	])
 
 

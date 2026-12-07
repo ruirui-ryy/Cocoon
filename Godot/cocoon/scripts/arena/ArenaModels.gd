@@ -81,6 +81,121 @@ static func _add_torus(parent: Node3D, inner_r: float, outer_r: float, pos: Vect
 	return mi
 
 
+static func build_arena_console(root: Node3D) -> Dictionary:
+	var dark_steel := _make_pbr_mat(Color(0.11, 0.13, 0.16), 0.78, 0.42)
+	var mid_steel := _make_pbr_mat(Color(0.24, 0.27, 0.32), 0.85, 0.30)
+	var brass_trim := _make_pbr_mat(Color(0.56, 0.38, 0.22), 0.82, 0.34)
+	var glass_screen := _make_emissive_mat(Color(0.22, 0.86, 1.0), 1.8, 0.38)
+	glass_screen.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var cyan_glow := _make_emissive_mat(Color(0.28, 0.92, 1.0), 3.2)
+	var amber_glow := _make_emissive_mat(Color(1.0, 0.64, 0.24), 2.8)
+
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	root.add_child(body)
+	var plinth := CylinderShape3D.new()
+	plinth.radius = 2.5
+	plinth.height = 1.2
+	var plinth_collision := CollisionShape3D.new()
+	plinth_collision.shape = plinth
+	plinth_collision.position.y = 0.05
+	body.add_child(plinth_collision)
+	var pedestal := BoxShape3D.new()
+	pedestal.size = Vector3(1.6, 1.6, 1.3)
+	var pedestal_collision := CollisionShape3D.new()
+	pedestal_collision.shape = pedestal
+	pedestal_collision.position.y = 1.4
+	body.add_child(pedestal_collision)
+
+	_add_cyl(body, 2.65, 3.2, 1.10, Vector3(0, 0.05, 0), dark_steel, Vector3.ZERO, 8)
+	_add_cyl(body, 2.05, 2.25, 0.38, Vector3(0, 0.78, 0), mid_steel, Vector3.ZERO, 8)
+	_add_cyl(body, 2.10, 2.15, 0.08, Vector3(0, 0.98, 0), brass_trim, Vector3.ZERO, 8)
+	for index in range(4):
+		var fin := Node3D.new()
+		fin.rotation_degrees.y = 45.0 + index * 90.0
+		body.add_child(fin)
+		var rib := _add_box(fin, Vector3(0.36, 0.85, 1.15), Vector3(0, 0.50, 2.35), mid_steel, Vector3(-24, 0, 0))
+		_add_box(rib, Vector3(0.10, 0.65, 0.06), Vector3(0, 0, 0.58), amber_glow)
+
+	_add_cyl(body, 0.56, 0.89, 1.04, Vector3(0, 1.45, 0), dark_steel, Vector3(0, 45, 0), 4)
+	var desk := Node3D.new()
+	desk.position = Vector3(0, 1.42, 0.42)
+	desk.rotation_degrees.x = -28.0
+	body.add_child(desk)
+	_add_box(desk, Vector3(1.66, 0.19, 0.94), Vector3.ZERO, dark_steel)
+	for side: float in [-1.0, 1.0]:
+		_add_box(body, Vector3(0.18, 0.79, 0.70), Vector3(side * 0.59, 1.43, -0.03), mid_steel, Vector3(0, 0, side * 11.0))
+		_add_box(body, Vector3(0.045, 0.54, 0.035), Vector3(side * 0.57, 1.45, 0.33), cyan_glow, Vector3(0, 0, side * 11.0))
+		_add_cyl(body, 0.10, 0.14, 0.54, Vector3(side * 0.69, 1.27, -0.35), brass_trim)
+		_add_cyl(body, 0.065, 0.065, 0.44, Vector3(side * 0.69, 1.66, -0.35), mid_steel)
+		_add_box(desk, Vector3(0.07, 0.23, 0.95), Vector3(side * 0.82, 0, 0), brass_trim)
+		_add_box(desk, Vector3(1.55, 0.04, 0.06), Vector3(0, 0.11, side * 0.44), brass_trim)
+		var prong := _add_box(body, Vector3(0.16, 0.66, 0.20), Vector3(side * 0.92, 1.88, 0.28), mid_steel, Vector3(0, 0, side * 16.0))
+		_add_box(prong, Vector3(0.20, 0.12, 0.24), Vector3(0, 0.35, 0), amber_glow)
+	for index in range(4):
+		_add_box(desk, Vector3(0.15, 0.018, 0.24), Vector3(-0.54 + index * 0.22, 0.105, 0.09), cyan_glow)
+	_add_box(desk, Vector3(0.30, 0.018, 0.045), Vector3(0.47, 0.105, -0.22), amber_glow)
+
+	var holo_screen := Node3D.new()
+	holo_screen.position = Vector3(0, 2.28, 0.25)
+	holo_screen.rotation_degrees.x = -12.0
+	root.add_child(holo_screen)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.65, 0.92)
+	quad.material = glass_screen
+	var screen := MeshInstance3D.new()
+	screen.mesh = quad
+	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holo_screen.add_child(screen)
+	for side: float in [-1.0, 1.0]:
+		_add_box(holo_screen, Vector3(1.69, 0.024, 0.028), Vector3(0, side * 0.46, 0), cyan_glow)
+		_add_box(holo_screen, Vector3(0.024, 0.92, 0.028), Vector3(side * 0.825, 0, 0), brass_trim)
+	for index in range(3):
+		var width := 1.12 - index * 0.23
+		_add_box(holo_screen, Vector3(width, 0.026, 0.014), Vector3(-0.66 + width * 0.5, 0.23 - index * 0.19, 0.022), cyan_glow)
+
+	var beacon_center := Vector3(0, 3.65, -0.05)
+	var outer_ring := Node3D.new()
+	outer_ring.position = beacon_center
+	root.add_child(outer_ring)
+	var tilted_ring := _add_torus(outer_ring, 1.22, 1.34, Vector3.ZERO, cyan_glow, Vector3(18, 0, 12))
+	for index in range(4):
+		var angle := index * TAU / 4.0
+		var marker_position := Vector3(cos(angle), 0, sin(angle)) * 1.28
+		_add_box(tilted_ring, Vector3(0.23, 0.14, 0.23), marker_position, brass_trim, Vector3(0, 45, 0))
+	var inner_ring := Node3D.new()
+	inner_ring.position = beacon_center
+	root.add_child(inner_ring)
+	_add_torus(inner_ring, 0.82, 0.92, Vector3.ZERO, amber_glow, Vector3(-24, 0, -18))
+
+	var holo_core := Node3D.new()
+	holo_core.position = beacon_center
+	root.add_child(holo_core)
+	_add_box(holo_core, Vector3(0.42, 0.42, 0.42), Vector3.ZERO, cyan_glow, Vector3(35.26, 0, 45))
+	_add_box(holo_core, Vector3(0.21, 0.21, 0.64), Vector3.ZERO, amber_glow, Vector3(35.26, 90, 45))
+	var beam_mat := _make_emissive_mat(Color(0.28, 0.92, 1.0), 1.2, 0.18)
+	var beam := _add_cyl(root, 0.042, 0.085, 3.4, Vector3(0, 3.5, -0.05), beam_mat)
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var beacon_light := OmniLight3D.new()
+	beacon_light.position = Vector3(0, 2.8, 0.3)
+	beacon_light.light_color = Color(0.32, 0.90, 1.0)
+	beacon_light.light_energy = 1.8
+	beacon_light.omni_range = 9.0
+	root.add_child(beacon_light)
+	return {
+		"root": root,
+		"outer_ring": outer_ring,
+		"inner_ring": inner_ring,
+		"holo_core": holo_core,
+		"holo_screen": holo_screen,
+		"holo_core_base_y": 3.65,
+		"holo_screen_base_y": 2.28,
+		"beacon_light": beacon_light,
+	}
+
+
 static func _attach_overhead_bars(parent: Node3D, y_offset: float, width: float, show_armor: bool) -> Dictionary:
 	var rig: Node3D = Node3D.new()
 	rig.name = "OverheadBars"
