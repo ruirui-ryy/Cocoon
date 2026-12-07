@@ -29,6 +29,9 @@ const IRON_SAND_SHADER: Shader = preload("res://shaders/iron_sand.gdshader")
 
 var heights: PackedFloat32Array = PackedFloat32Array()
 var magnetized: PackedFloat32Array = PackedFloat32Array()
+var unstable: PackedFloat32Array = PackedFloat32Array()
+var _baseline_heights: PackedFloat32Array = PackedFloat32Array()
+var _baseline_magnetized: PackedFloat32Array = PackedFloat32Array()
 var powered: PackedByteArray = PackedByteArray()
 
 var is_dirty: bool = false
@@ -58,6 +61,7 @@ var _vertices: PackedVector3Array = PackedVector3Array()
 var _normals: PackedVector3Array = PackedVector3Array()
 var _colors: PackedColorArray = PackedColorArray()
 var _uvs: PackedVector2Array = PackedVector2Array()
+var _uv2s: PackedVector2Array = PackedVector2Array()
 var _indices: PackedInt32Array = PackedInt32Array()
 var _mesh_arrays: Array = []
 
@@ -226,6 +230,14 @@ func _allocate_buffers() -> void:
 	heights.fill(0.0)
 	magnetized.resize(_vertex_count)
 	magnetized.fill(0.0)
+	unstable.resize(_vertex_count)
+	unstable.fill(0.0)
+	_baseline_heights.resize(_vertex_count)
+	_baseline_heights.fill(0.0)
+	_baseline_magnetized.resize(_vertex_count)
+	_baseline_magnetized.fill(0.0)
+	_uv2s.resize(_vertex_count)
+	_uv2s.fill(Vector2.ZERO)
 	powered.resize(_vertex_count)
 	powered.fill(0)
 	_prev_powered.resize(_vertex_count)
@@ -302,6 +314,7 @@ func _allocate_buffers() -> void:
 	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals
 	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
 	_mesh_arrays[Mesh.ARRAY_TEX_UV] = _uvs
+	_mesh_arrays[Mesh.ARRAY_TEX_UV2] = _uv2s
 	_mesh_arrays[Mesh.ARRAY_INDEX] = _indices
 
 
@@ -646,6 +659,7 @@ func set_height_profile(elevation: Callable) -> void:
 			var local_x: float = x * cell_size - _half_span
 			var local_z: float = z * cell_size - _half_span
 			heights[z * grid_size + x] = elevation.call(local_x, local_z)
+	_baseline_heights = heights.duplicate()
 	_rebuild_mesh_region(0, grid_size - 1, 0, grid_size - 1, true)
 
 
@@ -695,6 +709,10 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 				var h: float = clampf(heights[src] + dy_shift, minimum_height, maximum_height)
 				heights[dst] = h
 				magnetized[dst] = magnetized[src]
+				unstable[dst] = unstable[src]
+				_uv2s[dst] = _uv2s[src]
+				_baseline_heights[dst] = clampf(_baseline_heights[src] + dy_shift, minimum_height, maximum_height)
+				_baseline_magnetized[dst] = _baseline_magnetized[src]
 				powered[dst] = powered[src]
 				_height_velocity[dst] = _height_velocity[src]
 				_delta_heights[dst] = 0.0
@@ -708,6 +726,10 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 				var h: float = clampf(sample.x, minimum_height, maximum_height)
 				heights[dst] = h
 				magnetized[dst] = clampf(sample.y, 0.0, 1.0)
+				unstable[dst] = 0.0
+				_uv2s[dst] = Vector2.ZERO
+				_baseline_heights[dst] = h
+				_baseline_magnetized[dst] = magnetized[dst]
 				powered[dst] = 0
 				_height_velocity[dst] = 0.0
 				_delta_heights[dst] = 0.0
@@ -775,6 +797,7 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 	_mesh_arrays[Mesh.ARRAY_VERTEX] = _vertices
 	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals
 	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
+	_mesh_arrays[Mesh.ARRAY_TEX_UV2] = _uv2s
 	_array_mesh.clear_surfaces()
 	_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mesh_arrays)
 	_mesh_version += 1
@@ -818,6 +841,7 @@ func _recompute_normals_and_colors_region(min_x: int, max_x: int, min_z: int, ma
 					mag_edge = clampf((1.0 - normal.y) * 0.85, 0.0, 0.6)
 			var slope_shade: float = clampf(0.45 + normal.y * 0.55, 0.25, 1.0)
 			_colors[idx] = Color(mag, mag_edge, slope_shade, float(powered[idx]))
+			_uv2s[idx].y = clampf(unstable[idx], 0.0, 1.0)
 
 
 func reset_terrain() -> void:
@@ -838,6 +862,10 @@ func set_terrain_preset(elevation: Callable, magnetize_fn: Callable = Callable()
 
 
 func _finish_terrain_preset(recompute_power: bool) -> void:
+	unstable.fill(0.0)
+	_uv2s.fill(Vector2.ZERO)
+	_baseline_heights = heights.duplicate()
+	_baseline_magnetized = magnetized.duplicate()
 	clear_sculpt_preview()
 	_clear_sculpt_eruption()
 	end_magnetic_lift()
@@ -951,6 +979,224 @@ func is_magnetized_at_world_pos(world_pos: Vector3) -> bool:
 	var gx: int = clampi(int(round((local_pos.x + _half_span) / cell_size)), 0, grid_size - 1)
 	var gz: int = clampi(int(round((local_pos.z + _half_span) / cell_size)), 0, grid_size - 1)
 	return magnetized[gz * grid_size + gx] >= 0.5
+
+
+func spawn_magnet_pillar(world_pos: Vector3, radius: float = 3.8, height: float = 5.0) -> Dictionary:
+	var local_pos := to_local(world_pos)
+	if absf(local_pos.x) > _half_span or absf(local_pos.z) > _half_span or radius <= 0.0:
+		return {"ok": false}
+
+	var center := Vector2(local_pos.x, local_pos.z)
+	var changed := PackedInt32Array()
+	for idx in _cells_in_radius(center, radius):
+		var dist := center.distance_to(Vector2(_vertices[idx].x, _vertices[idx].z))
+		var t := clampf(dist / maxf(radius, 0.1), 0.0, 1.0)
+		var profile := 1.0 - smoothstep(0.42, 1.0, t)
+		if profile <= 0.02:
+			continue
+		var target_h := clampf(_baseline_heights[idx] + height * profile, minimum_height, maximum_height)
+		heights[idx] = maxf(heights[idx], target_h)
+		magnetized[idx] = 1.0
+		unstable[idx] = 0.0
+		_uv2s[idx].y = 0.0
+		_height_velocity[idx] = 0.0
+		_delta_heights[idx] = 0.0
+		changed.append(idx)
+
+	if changed.is_empty():
+		return {"ok": false}
+	_power_dirty = true
+	_rebuild_magnet_cells(changed, true)
+	return {"ok": true, "center": world_pos}
+
+
+func find_raised_magnet_pos(hit_pos: Vector3, search_radius: float = 2.6) -> Vector3:
+	var local_pos := to_local(hit_pos)
+	var center := Vector2(local_pos.x, local_pos.z)
+	var best := Vector3.INF
+	var best_distance := INF
+	for idx in _cells_in_radius(center, search_radius):
+		if magnetized[idx] < 0.45 or heights[idx] <= _baseline_heights[idx] + 0.25:
+			continue
+		var surface := to_global(Vector3(_vertices[idx].x, heights[idx], _vertices[idx].z))
+		var distance := center.distance_squared_to(Vector2(_vertices[idx].x, _vertices[idx].z))
+		if best == Vector3.INF or surface.y > best.y or (surface.y == best.y and distance < best_distance):
+			best = surface
+			best_distance = distance
+	return best
+
+
+func is_unstable_at_world_pos(world_pos: Vector3, search_radius: float = 2.4) -> bool:
+	var local_pos := to_local(world_pos)
+	for idx in _cells_in_radius(Vector2(local_pos.x, local_pos.z), search_radius):
+		if unstable[idx] >= 0.5 and magnetized[idx] >= 0.4:
+			return true
+	return false
+
+
+func _collect_raised_magnet_cluster(world_pos: Vector3, max_radius: float = 14.0) -> PackedInt32Array:
+	var local_pos := to_local(world_pos)
+	var center := Vector2(local_pos.x, local_pos.z)
+	var seed := -1
+	var nearest := INF
+	for idx in _cells_in_radius(center, 2.6):
+		if magnetized[idx] < 0.4 or heights[idx] <= _baseline_heights[idx] + 0.15:
+			continue
+		var distance := center.distance_squared_to(Vector2(_vertices[idx].x, _vertices[idx].z))
+		if distance < nearest:
+			seed = idx
+			nearest = distance
+
+	var cluster := PackedInt32Array()
+	if seed < 0:
+		return cluster
+
+	var visited := PackedByteArray()
+	visited.resize(_vertex_count)
+	visited[seed] = 1
+	cluster.append(seed)
+	var seed_xz := Vector2(_vertices[seed].x, _vertices[seed].z)
+	var radius_squared := maxf(max_radius, 0.0) ** 2
+	var head := 0
+	while head < cluster.size():
+		var idx := cluster[head]
+		head += 1
+		for neighbor in _neighbor_cells(idx):
+			if visited[neighbor]:
+				continue
+			visited[neighbor] = 1
+			if magnetized[neighbor] < 0.4 or heights[neighbor] <= _baseline_heights[neighbor] + 0.08:
+				continue
+			var xz := Vector2(_vertices[neighbor].x, _vertices[neighbor].z)
+			if xz.distance_squared_to(seed_xz) <= radius_squared:
+				cluster.append(neighbor)
+	return cluster
+
+
+func mark_magnetized_cluster_unstable(world_pos: Vector3, max_radius: float = 14.0) -> int:
+	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
+	if cluster.is_empty():
+		var local_pos := to_local(world_pos)
+		for idx in _cells_in_radius(Vector2(local_pos.x, local_pos.z), 2.6):
+			if magnetized[idx] >= 0.4 and heights[idx] > _baseline_heights[idx] + 0.12:
+				cluster.append(idx)
+	if cluster.is_empty():
+		return 0
+
+	for idx in cluster:
+		unstable[idx] = 1.0
+		_uv2s[idx].y = 1.0
+	_rebuild_magnet_cells(cluster, false)
+	return cluster.size()
+
+
+func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float = 14.0) -> Dictionary:
+	var expanded := _collect_raised_magnet_cluster(world_pos, max_radius)
+	if expanded.is_empty():
+		return {"shattered": false}
+
+	var included := PackedByteArray()
+	included.resize(_vertex_count)
+	for idx in expanded:
+		included[idx] = 1
+	var ring_start := 0
+	for ring in range(2):
+		var ring_end := expanded.size()
+		for cursor in range(ring_start, ring_end):
+			for neighbor in _neighbor_cells(expanded[cursor]):
+				if included[neighbor]:
+					continue
+				if (heights[neighbor] > _baseline_heights[neighbor] + 0.005
+						or unstable[neighbor] > 0.0
+						or magnetized[neighbor] > _baseline_magnetized[neighbor] + 0.05):
+					included[neighbor] = 1
+					expanded.append(neighbor)
+		ring_start = ring_end
+
+	var volume := 0.0
+	var weighted_xz := Vector2.ZERO
+	var weight_sum := 0.0
+	var max_base_y := -INF
+	var peak_rise := 0.0
+	for idx in expanded:
+		var rise := heights[idx] - _baseline_heights[idx]
+		var cell_volume := rise * cell_size * cell_size
+		volume += cell_volume
+		var base := to_global(Vector3(_vertices[idx].x, _baseline_heights[idx], _vertices[idx].z))
+		var weight := maxf(cell_volume, 0.0)
+		weighted_xz += Vector2(base.x, base.z) * weight
+		weight_sum += weight
+		max_base_y = maxf(max_base_y, base.y)
+		peak_rise = maxf(peak_rise, rise)
+
+		heights[idx] = _baseline_heights[idx]
+		magnetized[idx] = _baseline_magnetized[idx]
+		unstable[idx] = 0.0
+		_uv2s[idx].y = 0.0
+		_height_velocity[idx] = 0.0
+		_delta_heights[idx] = 0.0
+
+	var center := weighted_xz / weight_sum
+	var origin := Vector3(center.x, max_base_y + peak_rise * 0.55, center.y)
+	var radius := 0.0
+	for idx in expanded:
+		var base := to_global(Vector3(_vertices[idx].x, _baseline_heights[idx], _vertices[idx].z))
+		radius = maxf(radius, center.distance_to(Vector2(base.x, base.z)))
+
+	_power_dirty = true
+	_rebuild_magnet_cells(expanded, true)
+	return {
+		"shattered": true,
+		"origin": origin,
+		"volume": maxf(volume, 0.5),
+		"radius": maxf(radius, 1.5),
+		"cell_count": expanded.size(),
+	}
+
+
+func _cells_in_radius(center: Vector2, radius: float) -> PackedInt32Array:
+	var cells := PackedInt32Array()
+	if radius < 0.0:
+		return cells
+	var bounds := _get_brush_grid_bounds(center.x, center.y, radius)
+	var radius_squared := radius * radius
+	for z in range(bounds.position.y, bounds.end.y + 1):
+		for x in range(bounds.position.x, bounds.end.x + 1):
+			var idx := z * grid_size + x
+			var xz := Vector2(_vertices[idx].x, _vertices[idx].z)
+			if center.distance_squared_to(xz) <= radius_squared:
+				cells.append(idx)
+	return cells
+
+
+func _neighbor_cells(idx: int) -> PackedInt32Array:
+	var cells := PackedInt32Array()
+	var x := idx % grid_size
+	@warning_ignore("integer_division")
+	var z := idx / grid_size
+	for nz in range(maxi(z - 1, 0), mini(z + 2, grid_size)):
+		for nx in range(maxi(x - 1, 0), mini(x + 2, grid_size)):
+			var neighbor := nz * grid_size + nx
+			if neighbor != idx:
+				cells.append(neighbor)
+	return cells
+
+
+func _rebuild_magnet_cells(cells: PackedInt32Array, immediate_collision: bool) -> void:
+	var min_x := grid_size
+	var max_x := 0
+	var min_z := grid_size
+	var max_z := 0
+	for idx in cells:
+		var x := idx % grid_size
+		@warning_ignore("integer_division")
+		var z := idx / grid_size
+		min_x = mini(min_x, x)
+		max_x = maxi(max_x, x)
+		min_z = mini(min_z, z)
+		max_z = maxi(max_z, z)
+	_rebuild_mesh_region(maxi(min_x - 2, 0), mini(max_x + 2, grid_size - 1),
+		maxi(min_z - 2, 0), mini(max_z + 2, grid_size - 1), immediate_collision)
 
 
 func find_em_target(from_pos: Vector3, max_radius: float) -> Dictionary:
@@ -2038,11 +2284,13 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 
 			var slope_shade: float = clampf(0.45 + normal.y * 0.55, 0.25, 1.0)
 			_colors[idx] = Color(mag, mag_edge, slope_shade, float(powered[idx]))
+			_uv2s[idx].y = clampf(unstable[idx], 0.0, 1.0)
 
 	_mesh_arrays[Mesh.ARRAY_VERTEX] = _vertices
 	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals
 	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
 
+	_mesh_arrays[Mesh.ARRAY_TEX_UV2] = _uv2s
 	_array_mesh.clear_surfaces()
 	_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mesh_arrays)
 	_mesh_version += 1

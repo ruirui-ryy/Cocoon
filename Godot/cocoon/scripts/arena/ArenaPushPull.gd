@@ -1,0 +1,269 @@
+class_name ArenaPushPull
+extends RefCounted
+
+const FALLBACK_SHATTER_RADIUS := 3.5
+
+var is_charging := false
+var charge_ratio := 0.0
+var kinetic := 0.0
+
+var _blast_cd := 0.0
+var _vm_flash_timer := 0.0
+var _ready_notified := false
+var _marked_terrain: SandTerrain
+var _unstable_centers: Array[Vector3] = []
+var _recoil_tween: Tween
+var _recoil_offset := 0.0
+
+
+func cooldown_ratio() -> float:
+	return clampf(_blast_cd / maxf(ArenaPhysicsConfig.cannon_cooldown, 0.01), 0.0, 1.0)
+
+
+func reset(_sand: SandTerrain = null, sound: SoundManager = null) -> void:
+	is_charging = false
+	charge_ratio = 0.0
+	kinetic = 0.0
+	_blast_cd = 0.0
+	_vm_flash_timer = 0.0
+	_ready_notified = false
+	_marked_terrain = null
+	_unstable_centers.clear()
+	_set_charge_audio(sound, false)
+
+
+func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, trigger_held: bool, trigger_just_pressed: bool) -> Dictionary:
+	_blast_cd = maxf(0.0, _blast_cd - delta)
+	_vm_flash_timer = maxf(0.0, _vm_flash_timer - delta)
+	var charge_time := player.get_effective_charge_duration()
+	kinetic = player.get_kinetic_meter()
+	var prompt := ""
+	var consuming_tool := trigger_held or trigger_just_pressed or is_charging
+	if trigger_just_pressed and _blast_cd <= 0.0 and not is_charging:
+		is_charging = true
+		charge_ratio = 0.0
+		_ready_notified = false
+
+	if is_charging and trigger_held:
+		charge_ratio = minf(1.0, charge_ratio + delta / maxf(charge_time, 0.05))
+		_set_charge_audio(sound, true)
+		var percent := int(round(charge_ratio * 100.0))
+		if charge_ratio >= ArenaPhysicsConfig.shatter_charge_threshold:
+			if not _ready_notified:
+				_ready_notified = true
+				if is_instance_valid(sound) and sound.has_method("play_charge_ready"):
+					sound.call("play_charge_ready")
+			prompt = "破磁就绪 %d%% · 松手直碎" % percent
+		else:
+			prompt = "蓄力 %d%% · %.2fs" % [percent, charge_time * (1.0 - charge_ratio)]
+	elif is_charging:
+		var released := charge_ratio
+		is_charging = false
+		charge_ratio = 0.0
+		_set_charge_audio(sound, false)
+		var shot := fire_blast(player, sand, sound, released)
+		prompt = shot.prompt
+	elif consuming_tool and _blast_cd > 0.0:
+		prompt = "冷却 %.2fs" % _blast_cd
+
+	return {
+		"consuming_tool": consuming_tool,
+		"vm_state": 3 if is_charging else (1 if _vm_flash_timer > 0.0 else 0),
+		"prompt": prompt,
+		"charging": is_charging,
+		"charge": charge_ratio,
+		"wave_ready": is_charging and charge_ratio >= ArenaPhysicsConfig.shatter_charge_threshold,
+		"kinetic": kinetic,
+		"cooldown": cooldown_ratio(),
+		"charge_time": charge_time,
+	}
+
+
+func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: float) -> Dictionary:
+	charge = clampf(charge, 0.0, 1.0)
+	_blast_cd = ArenaPhysicsConfig.cannon_cooldown
+	_vm_flash_timer = 0.22
+	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+	var origin := player.camera.global_position
+	var forward := -player.camera.global_transform.basis.z.normalized()
+	var affected := _push_enemies(player, origin, forward, charge)
+	var hit := _ray_terrain(player, origin, forward, ArenaPhysicsConfig.blast_range)
+	var wall_pos := _find_raised_magnet_pos(sand, hit.position) if (sand != null and hit.get("collider") == sand) else Vector3.INF
+	var wall_action := "none"
+	var prompt := "动能霰弹炮"
+	if wall_pos.is_finite():
+		var high_charge := charge >= ArenaPhysicsConfig.shatter_charge_threshold
+		if high_charge or _is_unstable(sand, wall_pos):
+			var shatter := _shatter_magnet_cluster(sand, wall_pos)
+			if bool(shatter.get("shattered", false)):
+				var shatter_origin := Vector3(shatter["origin"])
+				var burst := ArenaShrapnelBurst.burst(host, sand, shatter_origin, forward, hit.position, float(shatter.get("volume", 2.0)), float(shatter.get("radius", 3.5)), 0.0, false, charge, player, 2)
+				if burst != null:
+					burst.hit_sound = sound
+				if ArenaPhysicsConfig.shrapnel_detonation_beam:
+					var muzzle: Vector3 = player.call("get_shoulder_muzzle_world_pos") if player.has_method("get_shoulder_muzzle_world_pos") else origin + forward * 0.65
+					ArenaVFX.spawn_detonation_beam(host, muzzle, shatter_origin)
+				ArenaVFX.spawn_shockwave_ring(host, wall_pos, 1.4, Color(0.86, 0.94, 1.0), 0.18)
+				ArenaVFX.spawn_armor_shatter(host, wall_pos, -forward + Vector3.UP * 0.5)
+				_play_shot_sound(sound, &"play_shatter_shotgun", &"play_pulverize", [maxf(charge, 0.35)])
+				if player.has_signal("sand_sliced"):
+					player.emit_signal("sand_sliced", shatter_origin, null)
+				else:
+					player.sand_demagnetized.emit(shatter_origin)
+				wall_action = "shattered"
+				prompt = "磁墙轰碎 · 霰弹风暴"
+		elif _mark_unstable(sand, wall_pos) > 0:
+			ArenaVFX.spawn_shockwave_ring(host, wall_pos, 2.6, Color(0.50, 0.42, 1.0))
+			ArenaVFX.spawn_armor_shatter(host, wall_pos, -forward + Vector3.UP * 0.4)
+			_play_shot_sound(sound, &"play_armor_break", &"play_demagnetize")
+			wall_action = "unstable"
+			prompt = "磁墙不稳态 · 再次发射可击碎"
+
+	var shattered := wall_action == "shattered"
+	if shattered:
+		ArenaVFX.spawn_shockwave_ring(host, origin + forward * 1.4, 1.1, Color(0.82, 0.92, 1.0), 0.18, forward)
+	else:
+		var color := Color(0.32, 0.92, 1.0).lerp(Color(0.86, 0.97, 1.0), charge * 0.55)
+		ArenaVFX.spawn_shockwave_ring(host, origin + forward * 3.2, 1.8 + charge * 0.9, color, 0.36, forward)
+		ArenaVFX.spawn_shockwave_ring(host, origin + forward * 7.2, 3.2 + charge * 1.6, color, 0.36, forward)
+		_play_shot_sound(sound, &"play_throw", &"play_launch")
+	_trigger_recoil(player, maxf(charge, 0.25))
+	return {"fired": true, "affected": affected, "shattered": int(shattered), "wall_action": wall_action, "prompt": prompt}
+
+
+func _push_enemies(player: Player, origin: Vector3, forward: Vector3, charge: float) -> int:
+	var reach := ArenaPhysicsConfig.blast_range
+	var cos_half := cos(deg_to_rad(ArenaPhysicsConfig.blast_cone_angle_deg))
+	var base_impulse := ArenaPhysicsConfig.push_blast_impulse * lerpf(1.0, ArenaPhysicsConfig.cannon_full_charge_impulse_scale, charge)
+	var affected := 0
+	for candidate in player.get_tree().get_nodes_in_group("arena_enemies"):
+		var enemy := candidate as Node3D
+		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion() or enemy.get("_dead") == true or not enemy.has_method("apply_magnetic_impulse"):
+			continue
+		var offset := enemy.global_position - origin
+		var distance := offset.length()
+		if distance <= 0.001 or distance > reach:
+			continue
+		var align := forward.dot(offset / distance)
+		if align < cos_half:
+			continue
+		var dir := (forward * 0.78 + offset / distance * 0.22).normalized()
+		if _grounded(enemy) and absf(dir.y) < 0.15:
+			dir = (dir + Vector3.UP * 0.14).normalized()
+		var distance_factor := 1.15 - distance / reach * 0.65
+		var angle_factor := lerpf(0.65, 1.0, (align - cos_half) / maxf(1.0 - cos_half, 0.01))
+		var response := float(enemy.call("get_magnetic_response")) if enemy.has_method("get_magnetic_response") else 1.0
+		var mass := maxf(float(enemy.call("get_physics_mass")), 1.0) if enemy.has_method("get_physics_mass") else ArenaPhysicsConfig.fodder_mass
+		var slide_bonus := clampf(player.velocity.dot(dir), 0.0, 14.0) * mass * 0.30
+		var impulse := base_impulse * response * distance_factor * angle_factor * _compute_motion_factor(enemy, dir) + slide_bonus
+		enemy.call("apply_magnetic_impulse", dir * minf(impulse, mass * 22.0), &"push")
+		affected += 1
+	return affected
+
+
+func _find_raised_magnet_pos(sand: SandTerrain, hit_pos: Vector3) -> Vector3:
+	if sand.has_method("find_raised_magnet_pos"):
+		return sand.call("find_raised_magnet_pos", hit_pos)
+	var best := Vector3.INF
+	var peak := -INF
+	for dz: float in [-0.65, 0.0, 0.65]:
+		for dx: float in [-0.65, 0.0, 0.65]:
+			var pos := hit_pos + Vector3(dx, 0.0, dz)
+			if not sand.is_within_bounds(pos) or not sand.is_magnetized_at_world_pos(pos):
+				continue
+			var height := sand.get_height_at_world_pos(pos)
+			if height >= 0.30 and (height > peak or (height == peak and pos.distance_squared_to(hit_pos) < best.distance_squared_to(hit_pos))):
+				peak = height
+				best = pos
+				best.y = height
+	return best
+
+
+func _is_unstable(sand: SandTerrain, wall_pos: Vector3) -> bool:
+	if sand.has_method("is_unstable_at_world_pos"):
+		return bool(sand.call("is_unstable_at_world_pos", wall_pos))
+	if _marked_terrain != sand:
+		return false
+	var local_pos := sand.to_local(wall_pos)
+	for center in _unstable_centers:
+		if Vector2(center.x - local_pos.x, center.z - local_pos.z).length() <= FALLBACK_SHATTER_RADIUS:
+			return true
+	return false
+
+
+func _mark_unstable(sand: SandTerrain, wall_pos: Vector3) -> int:
+	if sand.has_method("mark_magnetized_cluster_unstable"):
+		return int(sand.call("mark_magnetized_cluster_unstable", wall_pos))
+	if _marked_terrain != sand:
+		_marked_terrain = sand
+		_unstable_centers.clear()
+	_unstable_centers.append(sand.to_local(wall_pos))
+	return 1
+
+
+func _shatter_magnet_cluster(sand: SandTerrain, wall_pos: Vector3) -> Dictionary:
+	if sand.has_method("shatter_magnet_cluster_at_world_pos"):
+		return sand.call("shatter_magnet_cluster_at_world_pos", wall_pos)
+	var local_pos := sand.to_local(wall_pos)
+	var removed := sand.apply_vacuum_suction(wall_pos, FALLBACK_SHATTER_RADIUS, 1.0, maxf(local_pos.y, 0.3) * 2.0)
+	if not bool(removed.modified):
+		return {"shattered": false}
+	if _marked_terrain == sand:
+		for i in range(_unstable_centers.size() - 1, -1, -1):
+			var offset := _unstable_centers[i] - local_pos
+			if Vector2(offset.x, offset.z).length() <= FALLBACK_SHATTER_RADIUS:
+				_unstable_centers.remove_at(i)
+	return {"shattered": true, "origin": wall_pos, "volume": removed.volume_removed, "radius": FALLBACK_SHATTER_RADIUS}
+
+
+func _set_charge_audio(sound: SoundManager, active: bool) -> void:
+	if is_instance_valid(sound) and sound.has_method("set_cannon_charge_loop"):
+		sound.call("set_cannon_charge_loop", active, charge_ratio, kinetic)
+
+
+func _play_shot_sound(sound: SoundManager, preferred: StringName, fallback: StringName, args: Array = []) -> void:
+	if is_instance_valid(sound):
+		if sound.has_method(preferred):
+			sound.callv(preferred, args)
+		else:
+			sound.call(fallback)
+
+
+func _trigger_recoil(player: Player, strength: float) -> void:
+	if player.has_method("trigger_shoulder_recoil"):
+		player.call("trigger_shoulder_recoil", strength)
+		return
+	if is_instance_valid(_recoil_tween):
+		_recoil_tween.kill()
+	var camera := player.camera
+	var rest := camera.v_offset - _recoil_offset
+	_recoil_offset = 0.12 * strength
+	camera.v_offset = rest + _recoil_offset
+	_recoil_tween = camera.create_tween()
+	_recoil_tween.tween_method(func(offset: float) -> void:
+		_recoil_offset = offset
+		camera.v_offset = rest + offset
+	, _recoil_offset, 0.0, 0.18).set_ease(Tween.EASE_OUT)
+
+
+func _compute_motion_factor(target: Node, dir: Vector3) -> float:
+	var factor := 1.0
+	if target.has_method("is_airborne") and bool(target.call("is_airborne")):
+		factor *= 1.18
+	var v: Vector3 = target.call("get_pre_collision_velocity") if target.has_method("get_pre_collision_velocity") else Vector3.ZERO
+	if v.length() > 4.5:
+		var align := dir.dot(v.normalized())
+		if absf(align) < 0.55:
+			factor *= 1.22
+		elif align < -0.55:
+			factor *= 0.85
+	return factor
+
+
+func _grounded(obj: Node) -> bool:
+	return obj.has_method("is_airborne") and not bool(obj.call("is_airborne"))
+
+
+func _ray_terrain(player: Player, origin: Vector3, forward: Vector3, reach: float) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, 1 | 2, [player.get_rid()])
+	return player.get_world_3d().direct_space_state.intersect_ray(query)

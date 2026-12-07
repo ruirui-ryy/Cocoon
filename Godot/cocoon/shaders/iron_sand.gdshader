@@ -6,6 +6,8 @@ uniform vec3 loose_shadow_tint : source_color = vec3(0.38, 0.16, 0.18); // Rich 
 uniform vec3 magnetized_color : source_color = vec3(0.11, 0.14, 0.18);  // Deep obsidian iron-steel
 uniform vec3 em_glow_color : source_color = vec3(0.20, 0.88, 1.0);
 uniform vec3 power_color : source_color = vec3(1.0, 0.82, 0.28);
+uniform vec3 unstable_core_color : source_color = vec3(0.36, 0.26, 1.0);
+uniform vec3 unstable_crack_color : source_color = vec3(0.72, 0.95, 1.0);
 uniform vec3 sun_glint_color : source_color = vec3(1.0, 0.92, 0.72);
 
 uniform float em_rim_strength : hint_range(0.0, 4.0) = 1.15;
@@ -82,9 +84,13 @@ vec3 triplanar_slope(vec2 x, vec2 y, vec2 z, vec3 sides, vec3 weights) {
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	if (UV2.y > 0.5) {
+		VERTEX.xz += vec2(sin(TIME * 32.0 + world_pos.y * 9.0), cos(TIME * 29.0 + world_pos.x * 9.0)) * 0.045 * clamp(UV2.y, 0.0, 1.0);
+	}
 }
 
 void fragment() {
+	float unstable = clamp(UV2.y, 0.0, 1.0);
 	float mag = clamp(COLOR.r, 0.0, 1.0);
 	float mag_edge = clamp(COLOR.g, 0.0, 1.0);
 	float slope_shade = clamp(COLOR.b, 0.0, 1.0);
@@ -170,6 +176,7 @@ void fragment() {
 	vec3 final_world_nrm = normalize(wn + 0.85 * (slope - wn * dot(wn, slope)));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_world_nrm, 0.0)).xyz);
 
+	albedo_col = mix(albedo_col, vec3(0.10, 0.12, 0.21), unstable * 0.70);
 	ALBEDO = clamp(albedo_col, vec3(0.0), vec3(1.0));
 	ROUGHNESS = mix(loose_roughness, mag_roughness, mag);
 	METALLIC = mix(0.0, 0.46, mag);
@@ -185,6 +192,7 @@ void fragment() {
 	float pulse = 0.86 + 0.14 * sin(TIME * 3.2 + sample_pos.y * 3.0);
 	float em_factor = (fresnel * mag * em_rim_strength + mag_edge * em_edge_strength + contour_line * 0.24) * pulse;
 	vec3 em_emission = em_glow_color * em_factor;
+	em_emission *= mix(1.0, 0.45, unstable);
 
 	// Flowing electric current on energized magnetized paths
 	float arc_wave = 0.5 + 0.5 * sin(sample_pos.x * 3.0 - sample_pos.z * 2.5 - TIME * 7.5);
@@ -192,5 +200,11 @@ void fragment() {
 	float power_intensity = powered * (0.38 + 0.42 * arc_wave + 0.55 * sparkle) * power_glow_strength;
 	vec3 power_emission = mix(em_glow_color, power_color, arc_wave * 0.75 + sparkle * 0.25) * power_intensity;
 
-	EMISSION = em_emission + power_emission + sun_glint_color * sand_glint;
+	float ridge_a = 1.0 - abs(value_noise(world_pos.xz * 4.2 + vec2(world_pos.y * 2.6, -world_pos.y * 2.0)) * 2.0 - 1.0);
+	float ridge_b = 1.0 - abs(value_noise(world_pos.xz * 8.4 + vec2(-world_pos.y * 3.1, world_pos.y * 2.4)) * 2.0 - 1.0);
+	float crack = max(smoothstep(0.76, 0.94, ridge_a), smoothstep(0.80, 0.96, ridge_b) * 0.75);
+	float u_pulse = 0.68 + 0.32 * sin(TIME * 11.0 + world_pos.y * 5.0);
+	vec3 unstable_col = mix(unstable_core_color, unstable_crack_color, crack);
+	vec3 unstable_emission = unstable_col * unstable * (0.22 + fresnel * 1.5 + mag_edge * 0.8 + crack * 4.6) * u_pulse;
+	EMISSION = em_emission + power_emission + sun_glint_color * sand_glint + unstable_emission;
 }

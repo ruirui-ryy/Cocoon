@@ -1,6 +1,13 @@
 extends Node3D
 
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
+const BUG_MAX_COUNT := 12
+const BUG_INITIAL_COUNT := 8
+const BUG_RESPAWN_INTERVAL := 1.4
+const BUG_KILL_SPEED_BOOST := 4.5
+const MAGNET_PILLAR_RADIUS := 3.8
+const MAGNET_PILLAR_HEIGHT := 5.0
+const MAGNET_RESPAWN_SEC := 10.0
 const GATE_SPEED := 30.0
 const GATE_HALF_WIDTH := 5.2
 const GATE_HEIGHT := 6.0
@@ -21,6 +28,10 @@ class Gate:
 
 var _preset: Presets
 var _props: Node3D
+var _enemies_root: Node3D
+var _kills := 0
+var _bug_spawn_timer := 0.0
+var _magnet_pads: Array[Dictionary] = []
 var _targets: Array[EndlessCollectible] = []
 var _gates: Array[Gate] = []
 var _chain: Array[MeshInstance3D] = []
@@ -63,6 +74,7 @@ func _ready() -> void:
 	_playable_limit = float(_sand_terrain.grid_size - 1) * _sand_terrain.cell_size * 0.5 - 8.0
 	_player.set_sand_terrain(_sand_terrain)
 	_player.set_sound_manager(_sound)
+	_player.sand_sliced.connect(_on_sand_sliced)
 	_player.reset_requested.connect(_restart)
 	_player.sculpt_preview_changed.connect(_on_preview_changed)
 	_pause_menu.resume_requested.connect(_set_pause_open.bind(false))
@@ -131,6 +143,13 @@ func _physics_process(delta: float) -> void:
 	_check_gates(from, to)
 	_check_pickups(from, to)
 	_update_chain(delta, from, to)
+	if not _magnet_pads.is_empty():
+		_update_magnet_pads(delta)
+		_bug_spawn_timer += delta
+		if _bug_spawn_timer >= BUG_RESPAWN_INTERVAL:
+			_bug_spawn_timer -= BUG_RESPAWN_INTERVAL
+			if _living_bug_count() < BUG_MAX_COUNT:
+				_spawn_bug_outer_ring()
 	_sound.set_avalanche_loop(_sand_terrain.active_collapse_intensity)
 	_previous_position = pos
 
@@ -145,6 +164,8 @@ func _restart() -> void:
 
 
 func _load_map(id: Presets.MapId) -> void:
+	_player.kinetic_cannon_enabled = true
+	_player.allow_vacuum_input = false
 	Engine.time_scale = 1.0
 	_set_pause_open(false)
 	if _recovery != null:
@@ -162,8 +183,8 @@ func _load_map(id: Presets.MapId) -> void:
 	_preset = Presets.new(id)
 	_sand_terrain.reset_world_origin_offset()
 	_sand_terrain.set_terrain_preset(_preset.height_at, _preset.is_magnetized)
-	_rebuild_props()
 	_respawn(true)
+	_rebuild_props()
 	_map_badge.text = "F%d  %s" % [int(id) + 1, Presets.NAMES[id]]
 	_subtitle.text = Presets.SUBTITLES[id]
 	_update_hud()
@@ -238,6 +259,19 @@ func _rebuild_props() -> void:
 	_props.name = "ArenaProps"
 	_props.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(_props)
+	_player.cannon_effects_root = _props
+	_enemies_root = Node3D.new()
+	_enemies_root.name = "Enemies"
+	_props.add_child(_enemies_root)
+	_kills = 0
+	_bug_spawn_timer = 0.0
+	_magnet_pads.clear()
+	for point: Vector2 in _preset.magnet_spawns:
+		_magnet_pads.append({"pos_xz": point, "active": true, "timer": 0.0})
+		_sand_terrain.spawn_magnet_pillar(_surface(point.x, point.y), MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
+	if not _magnet_pads.is_empty():
+		for i in range(BUG_INITIAL_COUNT):
+			_spawn_bug_outer_ring()
 
 	_targets.clear()
 	_gates.clear()
@@ -269,6 +303,66 @@ func _rebuild_props() -> void:
 	if _preset.id == Presets.MapId.TWIN_PEAK:
 		_build_figure_eight()
 	_restore_chain()
+
+
+func _spawn_bug_outer_ring() -> void:
+	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
+	for attempt in range(16):
+		var angle := randf_range(0.0, TAU)
+		var candidate := (player_xz + Vector2.from_angle(angle) * randf_range(22.0, 50.0)).limit_length(88.0)
+		if candidate.distance_squared_to(player_xz) < 18.0 * 18.0:
+			continue
+		var bug := ArenaFodder.new()
+		bug.setup(_sand_terrain, _player, _sound)
+		bug.position = _enemies_root.to_local(_surface(candidate.x, candidate.y, 0.35))
+		bug.died.connect(_on_bug_died)
+		bug.player_hit.connect(_on_bug_hit_player)
+		_enemies_root.add_child(bug)
+		return
+
+
+func _living_bug_count() -> int:
+	var count := 0
+	for bug in _enemies_root.get_children():
+		if bug is ArenaFodder and not bug._dead and not bug.is_queued_for_deletion():
+			count += 1
+	return count
+
+
+func _on_bug_died(_enemy: Node3D, _world_pos: Vector3, _kill_tag: String, _crystal_value: int, _sand_vol: float) -> void:
+	_kills += 1
+	_player.add_speed_boost(BUG_KILL_SPEED_BOOST)
+	_sound.play_collect()
+	_show_feedback("击杀噬铁虫 · +%.1f m/s" % BUG_KILL_SPEED_BOOST, GOLD)
+
+
+func _on_bug_hit_player(target: Player, _damage: float, knockback: Vector3) -> void:
+	target.velocity += knockback * 0.4
+
+
+func _on_sand_sliced(at_pos: Vector3, _chunk: Node3D) -> void:
+	var slice_xz := Vector2(at_pos.x, at_pos.z)
+	for pad in _magnet_pads:
+		var point: Vector2 = pad.pos_xz
+		if pad.active and point.distance_to(slice_xz) <= MAGNET_PILLAR_RADIUS + 4.5:
+			pad.active = false
+			pad.timer = MAGNET_RESPAWN_SEC
+
+
+func _update_magnet_pads(delta: float) -> void:
+	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
+	for pad in _magnet_pads:
+		if pad.active:
+			continue
+		pad.timer = maxf(0.0, float(pad.timer) - delta)
+		var point: Vector2 = pad.pos_xz
+		if pad.timer > 0.0 or point.distance_squared_to(player_xz) < 8.0 * 8.0:
+			continue
+		var center := _surface(point.x, point.y)
+		var result := _sand_terrain.spawn_magnet_pillar(center, MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
+		if result.ok:
+			pad.active = true
+			ArenaVFX.spawn_shockwave_ring(_props, center, 4.5, CYAN, 0.42)
 
 
 func _add_collectible(kind: int, pos: Vector3) -> EndlessCollectible:
@@ -492,8 +586,28 @@ func _build_hud() -> void:
 
 	_crosshair = _label(root, "+", 20, Color(0.9, 0.98, 1.0, 0.85))
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	var hint := _label(root, "F1/F2/F3 切图 · R 重置地形 · Q 慢放 · 1-3 笔刷 · ESC 菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键塑形 · 右键蓄力动能炮(高蓄力直碎完整磁体) · F1-F3 切图 · R 重置 · Q 慢放 · ESC 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
+
+	var gauge := KineticGauge.new()
+	root.add_child(gauge)
+	gauge.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	gauge.offset_left = -280.0
+	gauge.offset_right = 280.0
+	gauge.offset_top = -106.0
+	gauge.offset_bottom = -42.0
+	_player.kinetic_state_changed.connect(
+		func(kinetic: float, charge: float, charging: bool, ready: bool, cooldown: float, charge_time: float) -> void:
+			gauge.kinetic = kinetic
+			gauge.charge = charge
+			gauge.charging = charging
+			gauge.wave_ready = ready
+			gauge.cooldown = cooldown
+			gauge.charge_time = charge_time
+	)
+	var hitmarker := ArenaHitmarker.new()
+	root.add_child(hitmarker)
+	_player.hitmarker_triggered.connect(hitmarker.trigger)
 
 	_fade = ColorRect.new()
 	_fade.color = Color(0.045, 0.027, 0.024, 0.0)
@@ -530,6 +644,15 @@ func _update_hud() -> void:
 		state = "滑行"
 	var slowmo := " · 慢放" if Engine.time_scale < 0.95 else ""
 	_speed.text = "%.1f m/s  %s  ·  %s%s" % [_player.velocity.length(), state, BRUSH_NAMES[_player.sculpt_shape], slowmo]
+	if not _magnet_pads.is_empty():
+		var active_pads := 0
+		for pad in _magnet_pads:
+			if pad.active:
+				active_pads += 1
+		_progress.text = "击杀 %d   磁体 %d/%d   噬铁虫 %d" % [
+			_kills, active_pads, _magnet_pads.size(), _living_bug_count(),
+		]
+		return
 	var timer := ""
 	if _chain_respawn > 0.0:
 		timer = " ↻%.1fs" % _chain_respawn

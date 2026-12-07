@@ -8,6 +8,19 @@ const MAX_ONESHOTS: int = 4
 const CLIP_COOLDOWN_MS: int = 85
 const SILENT_LOOP := Vector2(SILENT_DB, 1.0)
 
+var _charge_player: AudioStreamPlayer
+var _charge_active: bool = false
+var _charge_mix := Vector2(-27.0, 1.0)
+var _clip_cannon_charge_loop: AudioStreamWAV
+var _hitmarker_player: AudioStreamPlayer
+var _clip_hit_tick: AudioStreamWAV
+var _clip_kill_confirm: AudioStreamWAV
+var _last_hit_tick_ms: int = 0
+var _clip_charge_ready: AudioStreamWAV
+var _clip_shatter_shotgun: AudioStreamWAV
+var _clip_armor_break: AudioStreamWAV
+var _clip_throw: AudioStreamWAV
+
 var _loop_player: AudioStreamPlayer
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _clip_last_played_ms: Dictionary = {}
@@ -44,6 +57,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_charge_voice(delta)
 	var clip: AudioStreamWAV
 	var target: Vector2 = SILENT_LOOP
 	if _magnetize.x > SILENT_DB:
@@ -114,6 +128,10 @@ func set_vacuum_loop(active: bool) -> void:
 
 
 func stop_loops() -> void:
+	_charge_active = false
+	if is_instance_valid(_charge_player):
+		_charge_player.stop()
+		_charge_player.volume_db = SILENT_DB
 	_magnetize = SILENT_LOOP
 	_vacuum = SILENT_LOOP
 	_slide = SILENT_LOOP
@@ -197,6 +215,13 @@ func play_ring_boost() -> void:
 
 
 func _setup_players() -> void:
+	_charge_player = AudioStreamPlayer.new()
+	_charge_player.volume_db = SILENT_DB
+	add_child(_charge_player)
+	_hitmarker_player = AudioStreamPlayer.new()
+	_hitmarker_player.max_polyphony = 3
+	_hitmarker_player.volume_db = -4.5
+	add_child(_hitmarker_player)
 	_loop_player = AudioStreamPlayer.new()
 	_loop_player.volume_db = SILENT_DB
 	add_child(_loop_player)
@@ -241,6 +266,14 @@ func _synthesize_all_clips() -> void:
 	_clip_jackal_stun = _make_jackal_stun_clip(0.55)
 	_clip_collect = _make_collect_clip(0.18)
 	_clip_ring_boost = _make_ring_boost_clip(0.36)
+
+	_clip_cannon_charge_loop = _make_cannon_charge_loop(1.0)
+	_clip_charge_ready = _make_charge_ready_clip(0.15)
+	_clip_shatter_shotgun = _make_shatter_shotgun_clip(0.42)
+	_clip_armor_break = _make_armor_break_clip(0.34)
+	_clip_throw = _make_throw_clip(0.24)
+	_clip_hit_tick = _make_hit_tick_clip(0.05)
+	_clip_kill_confirm = _make_kill_confirm_clip(0.14)
 
 
 func _build_wav(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
@@ -562,4 +595,179 @@ func _make_ring_boost_clip(duration: float) -> AudioStreamWAV:
 		lp = lerpf(lp, noise, lerpf(0.12, 0.36, p))
 		var whoosh: float = (noise - lp) * 0.32 * sin(PI * p)
 		samples[i] = clampf((chime + whoosh) * env, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+func play_charge_ready() -> void:
+	_play_oneshot(_clip_charge_ready, -9.0, _rng.randf_range(0.99, 1.01))
+
+
+func play_shatter_shotgun(power: float = 1.0) -> void:
+	var ratio := clampf(power, 0.0, 1.0)
+	_play_oneshot(_clip_shatter_shotgun, lerpf(-8.0, -4.0, ratio), lerpf(0.94, 1.06, ratio))
+
+
+func play_armor_break() -> void:
+	_play_oneshot(_clip_armor_break, -9.0, _rng.randf_range(0.95, 1.05))
+
+
+func play_throw() -> void:
+	_play_oneshot(_clip_throw, -8.0, _rng.randf_range(0.95, 1.05))
+
+
+func set_cannon_charge_loop(active: bool, charge_ratio: float = 0.0, kinetic_ratio: float = 0.0) -> void:
+	_charge_active = active
+	var c := clampf(charge_ratio, 0.0, 1.0)
+	_charge_mix = Vector2(
+		lerpf(-28.0, -11.0, c * c),
+		lerpf(0.78, 1.88, c) + clampf(kinetic_ratio, 0.0, 1.0) * 0.06
+	)
+
+
+func _update_charge_voice(delta: float) -> void:
+	if not is_instance_valid(_charge_player):
+		return
+	if _charge_active:
+		if not _charge_player.playing:
+			_charge_player.stream = _clip_cannon_charge_loop
+			_charge_player.volume_db = SILENT_DB
+			_charge_player.pitch_scale = _charge_mix.y
+			_charge_player.play()
+		_charge_player.volume_db = lerpf(_charge_player.volume_db, _charge_mix.x, minf(1.0, delta * 20.0))
+		_charge_player.pitch_scale = lerpf(_charge_player.pitch_scale, _charge_mix.y, minf(1.0, delta * 12.0))
+	elif _charge_player.playing:
+		_charge_player.volume_db = move_toward(_charge_player.volume_db, SILENT_DB, 260.0 * delta)
+		if _charge_player.volume_db <= -45.0:
+			_charge_player.stop()
+
+func play_hit_confirm(combo_count: int = 1, armored: bool = false, killed: bool = false) -> void:
+	if not is_instance_valid(_hitmarker_player):
+		return
+	var now := Time.get_ticks_msec()
+	if not killed and now - _last_hit_tick_ms < 24:
+		return
+	_last_hit_tick_ms = now
+	var pitch := clampf(0.96 + float(maxi(combo_count - 1, 0)) * 0.055, 0.96, 1.30)
+	if armored and not killed:
+		pitch = clampf(pitch + 0.10, 0.96, 1.38)
+	_hitmarker_player.stream = _clip_kill_confirm if killed else _clip_hit_tick
+	_hitmarker_player.volume_db = -2.0 if killed else -4.5
+	_hitmarker_player.pitch_scale = pitch
+	_hitmarker_player.play()
+
+## Integer-cycle partials keep the one-second charge loop seamless.
+func _make_cannon_charge_loop(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var base := 110.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var saw := 0.0
+		for h: int in range(1, 9):
+			var sign_flip := 1.0 if h % 2 == 1 else -1.0
+			saw += sin(TAU * base * float(h) * t) / float(h) * sign_flip
+		var whine_phase: float = TAU * 1320.0 * t + 0.8 * sin(TAU * 5.0 * t)
+		var whine: float = sin(whine_phase) * 0.18 + sin(whine_phase * 0.5) * 0.10
+		var rumble: float = sin(TAU * 55.0 * t) * 0.22
+		var tremolo: float = 0.72 + 0.28 * sin(TAU * 4.0 * t)
+		samples[i] = clampf((saw * 0.17 + whine + rumble) * tremolo * 0.52, -0.9, 0.9)
+	return _build_wav(samples, true)
+
+func _make_hit_tick_clip(duration: float) -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	samples.resize(roundi(duration * SAMPLE_RATE))
+	var previous := 0.0
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var noise := _rng.randf_range(-1.0, 1.0)
+		var snap := (noise - previous) * 0.13 * exp(-320.0 * t)
+		previous = noise
+		samples[i] = (0.38 * sin(TAU * 2600 * t) + 0.23 * sin(TAU * 4100 * t)) * exp(-145 * t) + 0.16 * sin(TAU * 580 * t) * exp(-300 * t) + snap
+	return _build_wav(samples, false)
+
+func _make_kill_confirm_clip(duration: float) -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	samples.resize(roundi(duration * SAMPLE_RATE))
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var ding := 0.40 * sin(TAU * 1760 * t) + 0.24 * sin(TAU * 2637 * t) + 0.08 * sin(TAU * 3520 * t)
+		samples[i] = ding * exp(-52 * t) + 0.22 * sin(TAU * 145 * t) * exp(-145 * t)
+	return _build_wav(samples, false)
+
+func _make_charge_ready_clip(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var second_hit := 0.052
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var sig := 0.0
+		sig += sin(TAU * 2637.0 * t) * 0.40 * exp(-t * 42.0)
+		sig += sin(TAU * 1975.5 * t) * 0.26 * exp(-t * 30.0)
+		sig += sin(TAU * 3951.0 * t) * 0.14 * exp(-t * 60.0)
+		var t2: float = t - second_hit
+		if t2 > 0.0:
+			sig += sin(TAU * 3520.0 * t2) * 0.34 * exp(-t2 * 52.0)
+			sig += sin(TAU * 5274.0 * t2) * 0.12 * exp(-t2 * 70.0)
+		var click: float = _rng.randf_range(-1.0, 1.0) * exp(-t * 190.0) * 0.30
+		samples[i] = clampf((sig + click) * 0.85, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+func _make_shatter_shotgun_clip(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var shards: Array[Vector3] = []  # start_time, freq, gain
+	for k: int in range(7):
+		shards.append(Vector3(_rng.randf_range(0.008, 0.10), _rng.randf_range(1750.0, 4300.0), _rng.randf_range(0.10, 0.26)))
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var p: float = float(i) / float(n)
+		var freq: float = lerpf(190.0, 34.0, pow(minf(p * 2.4, 1.0), 0.45))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var thump: float = sin(phase) * exp(-t * 10.5) * 0.78
+		var noise: float = _rng.randf_range(-1.0, 1.0)
+		lp = lerpf(lp, noise, 0.42)
+		var crack: float = (noise - lp * 0.35) * exp(-t * 34.0) * 0.55
+		var grit: float = lp * exp(-t * 7.0) * 0.38
+		var ring := 0.0
+		for shard: Vector3 in shards:
+			var st: float = t - shard.x
+			if st > 0.0:
+				ring += sin(TAU * shard.y * st) * shard.z * exp(-st * 21.0)
+		samples[i] = clampf((thump + crack + grit + ring) * 0.82, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+func _make_armor_break_clip(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i: int in range(n):
+		var t: float = float(i) / float(SAMPLE_RATE)
+		var p: float = float(i) / float(n)
+		var freq: float = lerpf(280.0, 68.0, pow(p, 0.5))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var env: float = minf(p * 50.0, 1.0) * pow(1.0 - p, 1.4)
+		var clang: float = sin(TAU * 830.0 * t) * 0.32 + sin(TAU * 1290.0 * t) * 0.24
+		lp = lerpf(lp, _rng.randf_range(-1.0, 1.0), 0.32)
+		samples[i] = clampf((sin(phase) * 0.55 + clang * exp(-p * 6.0) + lp * 0.45) * env, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+func _make_throw_clip(duration: float) -> AudioStreamWAV:
+	var n: int = int(duration * SAMPLE_RATE)
+	var samples: PackedFloat32Array = PackedFloat32Array()
+	samples.resize(n)
+	var phase: float = 0.0
+	var lp: float = 0.0
+	for i: int in range(n):
+		var p: float = float(i) / float(n)
+		var freq: float = lerpf(110.0, 380.0, sqrt(p))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var env: float = minf(p * 32.0, 1.0) * pow(1.0 - p, 1.4)
+		lp = lerpf(lp, _rng.randf_range(-1.0, 1.0), 0.22)
+		samples[i] = clampf((sin(phase) * 0.6 + lp * 0.55) * env, -0.95, 0.95)
 	return _build_wav(samples, false)

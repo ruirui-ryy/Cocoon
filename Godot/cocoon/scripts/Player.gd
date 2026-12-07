@@ -17,6 +17,9 @@ signal mouse_capture_changed(is_captured: bool)
 signal target_prompt_changed(prompt_text: String)
 signal speed_changed(speed: float, is_sliding: bool)
 signal reset_requested
+signal kinetic_state_changed(kinetic_ratio: float, charge_ratio: float, is_charging: bool, wave_ready: bool, cooldown_ratio: float, charge_time: float)
+signal sand_sliced(at_position: Vector3, chunk: Node3D)
+signal hitmarker_triggered(strength: float, armored: bool, killed: bool)
 signal jumped(from_position: Vector3, horizontal_speed: float)
 signal natural_launched(origin: Vector3, launch_velocity: Vector3, launch_angle_deg: float)
 signal landed_with_momentum(at_position: Vector3, incoming_velocity: Vector3, outgoing_velocity: Vector3, retention: float)
@@ -28,6 +31,8 @@ signal sculpt_preview_changed(active: bool)
 signal sculpt_snap_state_changed(snapped: bool)
 signal sculpt_committed(shape: int, snapped: bool)
 
+@export var kinetic_cannon_enabled: bool = false
+var require_mouse_capture_for_tools: bool = true
 @export var move_speed: float = 6.8
 @export var sprint_speed: float = 10.5
 @export var mouse_sensitivity: float = 0.0022
@@ -127,6 +132,28 @@ var _current_prompt: String = ""
 var _slide_sparks: CPUParticles3D
 var _slide_spark_mat: StandardMaterial3D
 
+var _kinetic_meter: float = 0.0
+var _charge_ratio: float = 0.0
+var _is_charging_cannon: bool = false
+var _wave_ready: bool = false
+var _cannon_cooldown_ratio: float = 0.0
+var _shoulder_rig: Node3D
+var _shoulder_barrel: Node3D
+var _shoulder_core_mat: StandardMaterial3D
+var _shoulder_ring_pivots: Array[Node3D] = []
+var _shoulder_fins: Array[MeshInstance3D] = []
+var _shoulder_recoil: float = 0.0
+var _shoulder_charge_visual: float = 0.0
+var _shoulder_deploy: float = 0.0
+var _shoulder_idle: float = 0.0
+var _cam_kick_pitch: float = 0.0
+var _cam_kick_roll: float = 0.0
+var _cam_kick_fov: float = 0.0
+var cannon_effects_root: Node3D
+var _push_pull: ArenaPushPull
+var _cannon_rmb_lockout := false
+
+
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
 
@@ -148,6 +175,7 @@ func _ready() -> void:
 	set_mouse_captured(true)
 	brush_radius_changed.emit(brush_radius)
 	_setup_slide_sparks()
+	_build_shoulder_cannon()
 
 
 func set_sand_terrain(terrain: SandTerrain) -> void:
@@ -186,8 +214,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_preview_dirty = true
 			return
 		rotate_y(-motion.relative.x * mouse_sensitivity)
+		var previous_pitch := _pitch
 		_pitch = clampf(_pitch - motion.relative.y * mouse_sensitivity, deg_to_rad(-85.0), deg_to_rad(85.0))
-		head.rotation.x = _pitch
+		head.rotation.x = head.rotation.x + _pitch - previous_pitch if kinetic_cannon_enabled else _pitch
 		return
 
 	if event.is_action_pressed("reset_terrain"):
@@ -230,7 +259,10 @@ func _physics_process(delta: float) -> void:
 
 	if not _movement_frozen:
 		_handle_movement(delta)
+	_update_kinetic_meter(delta)
 	_handle_interaction_and_sculpting(delta)
+	_sync_cannon_state()
+	_update_shoulder_cannon(delta)
 	_update_camera_feel(delta)
 	_update_slide_sparks()
 
@@ -798,8 +830,9 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_primary_lockout = false
 	if not secondary:
 		_vacuum_lockout = false
+		_cannon_rmb_lockout = false
 
-	if _controls_paused or DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
+	if _controls_paused or (require_mouse_capture_for_tools and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED):
 		_end_magnetic_lift()
 		_clear_highlight()
 		_set_prompt("")
@@ -819,6 +852,9 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_cancel_vector_drag()
 		_primary_lockout = primary
 		_vacuum_lockout = true
+		if kinetic_cannon_enabled:
+			_reset_cannon()
+			_cannon_rmb_lockout = true
 		return
 
 	if _sculpt_dragging:
@@ -828,6 +864,17 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		if not primary:
 			_commit_vector_drag()
 		return
+
+	if kinetic_cannon_enabled and not _cannon_rmb_lockout:
+		if _push_pull == null:
+			_push_pull = ArenaPushPull.new()
+		var cannon := _push_pull.step(self, _sand_terrain, _sound_manager, delta, secondary, Input.is_action_just_pressed("sculpt_demagnetize"))
+		if cannon.consuming_tool:
+			_end_magnetic_lift()
+			_stop_brush_effects()
+			_clear_highlight()
+			_set_prompt(cannon.prompt)
+			return
 
 	if _handle_magnetic_lift(on_sand, hit_pos, delta):
 		_stop_brush_effects()
@@ -852,7 +899,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	var brush_mode: int = 0
 	var indicator_radius: float = brush_radius if legacy_controls else fine_brush_radius
 	var shape_allowed: bool = is_sculpt_shape_allowed(sculpt_shape)
-	var vacuum_active: bool = not legacy_controls and allow_vacuum_input and secondary and not _vacuum_lockout
+	var vacuum_active: bool = not kinetic_cannon_enabled and not legacy_controls and allow_vacuum_input and secondary and not _vacuum_lockout
 	if not shape_allowed and not vacuum_active:
 		_stop_brush_effects()
 		return
@@ -872,7 +919,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			var raise_rate: float = 5.4 if legacy_controls else 4.6
 			_sand_terrain.apply_brush_raise(hit_pos, indicator_radius, delta, raise_rate)
 			sand_raised.emit(hit_pos)
-		elif legacy_controls and allow_vacuum_input and secondary:
+		elif not kinetic_cannon_enabled and legacy_controls and allow_vacuum_input and secondary:
 			brush_mode = 2
 			_emit_demagnetized(hit_pos, _sand_terrain.apply_brush_demagnetize(hit_pos, brush_radius))
 		elif primary_pressed and shape_allowed and sculpt_shape != SculptShape.FINE_BRUSH and not secondary:
@@ -1108,6 +1155,7 @@ func _commit_vector_drag() -> void:
 
 
 func cancel_sculpting() -> void:
+	_reset_cannon()
 	_vector_press_pending = false
 	_cancel_vector_drag()
 	_stop_brush_effects()
@@ -1154,10 +1202,16 @@ func _update_camera_feel(delta: float) -> void:
 	head.position.y = lerpf(head.position.y, target_eye_y, 1.0 - exp(-12.0 * delta))
 	var target_fov: float = lerpf(75.0, 94.0, clampf((velocity.length() - 10.0) / 22.0, 0.0, 1.0))
 	var launch_fov_bonus: float = 5.5 if not _was_on_floor and _air_origin_kind == "launch" else 0.0
-	target_fov += launch_fov_bonus
+	target_fov += launch_fov_bonus + _cam_kick_fov
+	if kinetic_cannon_enabled:
+		head.rotation.x = lerpf(head.rotation.x, _pitch + _cam_kick_pitch, 1.0 - exp(-18.0 * delta))
+		var recoil_decay := exp(-15.0 * delta)
+		_cam_kick_fov *= recoil_decay
+		_cam_kick_pitch *= recoil_decay
+		_cam_kick_roll *= recoil_decay
 	var camera_weight: float = 1.0 - exp(-8.0 * delta)
 	camera.fov = lerpf(camera.fov, target_fov, camera_weight)
-	camera.rotation.z = lerpf(camera.rotation.z, _carve_roll, camera_weight)
+	camera.rotation.z = lerpf(camera.rotation.z, _carve_roll + _cam_kick_roll, camera_weight)
 
 
 func _end_magnetic_lift() -> void:
@@ -1233,3 +1287,341 @@ func _update_slide_sparks() -> void:
 		_slide_spark_mat.albedo_color = Color(0.76, 0.36, 0.24)
 		_slide_spark_mat.emission = Color(0.55, 0.24, 0.14)
 		_slide_spark_mat.emission_energy_multiplier = 0.6
+
+
+func _shoulder_part(mesh: Mesh, mat: Material, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, parent: Node3D = null) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if parent == null:
+		_shoulder_rig.add_child(mi)
+	else:
+		parent.add_child(mi)
+	return mi
+
+
+func _build_shoulder_cannon() -> void:
+	if not kinetic_cannon_enabled or _shoulder_rig != null:
+		return
+	_shoulder_rig = Node3D.new()
+	_shoulder_rig.name = "ShoulderCannonRig"
+	_shoulder_rig.position = Vector3(0.20, 0.66, 0.50)
+	_shoulder_rig.rotation = Vector3(-1.30, 0.85, 0.55)
+	_shoulder_rig.scale = Vector3.ONE * 0.62
+	_shoulder_rig.visible = false
+	camera.add_child(_shoulder_rig)
+
+	var dark: StandardMaterial3D = StandardMaterial3D.new()
+	dark.albedo_color = Color(0.075, 0.088, 0.11)
+	dark.metallic = 0.88
+	dark.roughness = 0.28
+
+	var steel: StandardMaterial3D = StandardMaterial3D.new()
+	steel.albedo_color = Color(0.215, 0.245, 0.285)
+	steel.metallic = 0.94
+	steel.roughness = 0.22
+
+	var rubber: StandardMaterial3D = StandardMaterial3D.new()
+	rubber.albedo_color = Color(0.035, 0.04, 0.05)
+	rubber.roughness = 0.78
+
+	_shoulder_core_mat = StandardMaterial3D.new()
+	_shoulder_core_mat.albedo_color = Color(0.30, 0.88, 1.0)
+	_shoulder_core_mat.emission_enabled = true
+	_shoulder_core_mat.emission = Color(0.30, 0.88, 1.0)
+	_shoulder_core_mat.emission_energy_multiplier = 2.2
+
+	# Hydraulic folding mount, anchored off the left edge of the frame.
+	var hub_mesh: CylinderMesh = CylinderMesh.new()
+	hub_mesh.top_radius = 0.042
+	hub_mesh.bottom_radius = 0.042
+	hub_mesh.height = 0.06
+	hub_mesh.radial_segments = 18
+	_shoulder_part(hub_mesh, steel, Vector3(-0.058, -0.052, 0.09), Vector3(0.0, 0.0, 90.0))
+
+	var arm_mesh: BoxMesh = BoxMesh.new()
+	arm_mesh.size = Vector3(0.05, 0.048, 0.22)
+	_shoulder_part(arm_mesh, dark, Vector3(-0.048, -0.018, 0.015), Vector3(0.0, 14.0, 0.0))
+
+	var brace_mesh: BoxMesh = BoxMesh.new()
+	brace_mesh.size = Vector3(0.02, 0.11, 0.05)
+	_shoulder_part(brace_mesh, steel, Vector3(-0.082, -0.062, 0.105), Vector3(0.0, 0.0, -20.0))
+
+	var cable_mesh: CylinderMesh = CylinderMesh.new()
+	cable_mesh.top_radius = 0.011
+	cable_mesh.bottom_radius = 0.011
+	cable_mesh.height = 0.14
+	cable_mesh.radial_segments = 10
+	_shoulder_part(cable_mesh, rubber, Vector3(-0.072, -0.058, 0.135), Vector3(0.0, 0.0, 68.0))
+
+	# Receivers: two stacked plates read as a heavy breech.
+	var receiver_mesh: BoxMesh = BoxMesh.new()
+	receiver_mesh.size = Vector3(0.155, 0.125, 0.30)
+	_shoulder_part(receiver_mesh, dark, Vector3.ZERO)
+
+	var breech_mesh: BoxMesh = BoxMesh.new()
+	breech_mesh.size = Vector3(0.125, 0.098, 0.035)
+	_shoulder_part(breech_mesh, steel, Vector3(0.0, 0.0, 0.158))
+
+	var rail_mesh: BoxMesh = BoxMesh.new()
+	rail_mesh.size = Vector3(0.05, 0.018, 0.33)
+	_shoulder_part(rail_mesh, steel, Vector3(0.0, 0.073, -0.012))
+
+	var sight_mesh: BoxMesh = BoxMesh.new()
+	sight_mesh.size = Vector3(0.028, 0.026, 0.05)
+	_shoulder_part(sight_mesh, dark, Vector3(0.0, 0.094, -0.12))
+
+	for side: float in [-1.0, 1.0]:
+		var plate_mesh: BoxMesh = BoxMesh.new()
+		plate_mesh.size = Vector3(0.012, 0.085, 0.235)
+		_shoulder_part(plate_mesh, steel, Vector3(0.083 * side, 0.0, -0.012))
+
+	var canister_mesh: CylinderMesh = CylinderMesh.new()
+	canister_mesh.top_radius = 0.028
+	canister_mesh.bottom_radius = 0.028
+	canister_mesh.height = 0.13
+	canister_mesh.radial_segments = 14
+	_shoulder_part(canister_mesh, rubber, Vector3(0.0, -0.079, -0.145), Vector3(90.0, 0.0, 0.0))
+
+	# Barrel shroud with ribs, then the sliding inner barrel that compresses on charge.
+	var shroud_mesh: CylinderMesh = CylinderMesh.new()
+	shroud_mesh.top_radius = 0.05
+	shroud_mesh.bottom_radius = 0.054
+	shroud_mesh.height = 0.29
+	shroud_mesh.radial_segments = 20
+	_shoulder_part(shroud_mesh, dark, Vector3(0.0, 0.006, -0.31), Vector3(90.0, 0.0, 0.0))
+
+	for i: int in range(3):
+		var rib_mesh: BoxMesh = BoxMesh.new()
+		rib_mesh.size = Vector3(0.112, 0.014, 0.018)
+		_shoulder_part(rib_mesh, steel, Vector3(0.0, 0.006, -0.235 - 0.075 * float(i)))
+
+	_shoulder_barrel = Node3D.new()
+	_shoulder_barrel.name = "Barrel"
+	_shoulder_barrel.position = Vector3(0.0, 0.006, -0.44)
+	_shoulder_rig.add_child(_shoulder_barrel)
+
+	var tube_mesh: CylinderMesh = CylinderMesh.new()
+	tube_mesh.top_radius = 0.030
+	tube_mesh.bottom_radius = 0.032
+	tube_mesh.height = 0.22
+	tube_mesh.radial_segments = 18
+	_shoulder_part(tube_mesh, steel, Vector3.ZERO, Vector3(90.0, 0.0, 0.0), _shoulder_barrel)
+
+	var brake_mesh: CylinderMesh = CylinderMesh.new()
+	brake_mesh.top_radius = 0.058
+	brake_mesh.bottom_radius = 0.05
+	brake_mesh.height = 0.055
+	brake_mesh.radial_segments = 18
+	_shoulder_part(brake_mesh, dark, Vector3(0.0, 0.0, -0.115), Vector3(90.0, 0.0, 0.0), _shoulder_barrel)
+
+	for vent: float in [-1.0, 1.0]:
+		var vent_mesh: BoxMesh = BoxMesh.new()
+		vent_mesh.size = Vector3(0.09, 0.012, 0.03)
+		_shoulder_part(vent_mesh, steel, Vector3(0.0, 0.032 * vent, -0.118), Vector3.ZERO, _shoulder_barrel)
+
+	# Segmented accelerator coils: low ring count so the spin actually reads.
+	for i: int in range(3):
+		var pivot: Node3D = Node3D.new()
+		pivot.name = "Coil%d" % i
+		pivot.position = Vector3(0.0, 0.006, -0.275 - 0.062 * float(i))
+		_shoulder_rig.add_child(pivot)
+		var torus: TorusMesh = TorusMesh.new()
+		torus.inner_radius = 0.052
+		torus.outer_radius = 0.063
+		torus.rings = 6
+		torus.ring_segments = 10
+		_shoulder_part(torus, _shoulder_core_mat, Vector3.ZERO, Vector3(90.0, 0.0, 0.0), pivot)
+		_shoulder_ring_pivots.append(pivot)
+
+	# Heat fins: open outward as the capacitors fill.
+	for side: float in [-1.0, 1.0]:
+		for i: int in range(3):
+			var fin_mesh: BoxMesh = BoxMesh.new()
+			fin_mesh.size = Vector3(0.011, 0.058, 0.095)
+			var fin: MeshInstance3D = _shoulder_part(fin_mesh, steel, Vector3(0.09 * side, -0.004, -0.09 - 0.078 * float(i)))
+			fin.set_meta("side", side)
+			_shoulder_fins.append(fin)
+
+	# Exposed capacitor core behind the side plate.
+	var core_mesh: BoxMesh = BoxMesh.new()
+	core_mesh.size = Vector3(0.018, 0.052, 0.12)
+	_shoulder_part(core_mesh, _shoulder_core_mat, Vector3(0.086, 0.014, -0.03))
+
+	var core_glow_mesh: BoxMesh = BoxMesh.new()
+	core_glow_mesh.size = Vector3(0.006, 0.016, 0.09)
+	_shoulder_part(core_glow_mesh, _shoulder_core_mat, Vector3(0.095, 0.014, -0.03))
+
+
+func get_kinetic_meter() -> float:
+	return _kinetic_meter
+
+
+func get_charge_ratio() -> float:
+	return _charge_ratio
+
+
+func is_charging_cannon() -> bool:
+	return _is_charging_cannon
+
+
+func get_effective_charge_duration() -> float:
+	var k: float = clampf(_kinetic_meter, 0.0, 1.0)
+	return lerpf(ArenaPhysicsConfig.charge_time_max, ArenaPhysicsConfig.charge_time_min, pow(k, 0.85))
+
+
+func notify_hitmarker(strength: float = 1.0, armored: bool = false, killed: bool = false) -> void:
+	hitmarker_triggered.emit(strength, armored, killed)
+
+
+func get_sound_manager() -> SoundManager:
+	return _sound_manager
+
+
+func get_shoulder_muzzle_world_pos() -> Vector3:
+	if _shoulder_barrel != null and is_instance_valid(_shoulder_barrel) and _shoulder_deploy > 0.25:
+		return _shoulder_barrel.to_global(Vector3(0.0, 0.0, -0.14))
+	return camera.to_global(Vector3(-0.64, -0.13, -0.82))
+
+
+func trigger_shoulder_recoil(power: float) -> void:
+	var p: float = clampf(power, 0.0, 1.0)
+	_shoulder_recoil = clampf(0.65 + p * 0.65, 0.65, 1.30)
+	_shoulder_idle = 0.62
+	_cam_kick_fov = 2.5 + p * 2.5
+	_cam_kick_pitch = 0.012 + p * 0.022
+	_cam_kick_roll = randf_range(-0.012, 0.012)
+
+
+func _update_kinetic_meter(delta: float) -> void:
+	if not kinetic_cannon_enabled or _controls_paused:
+		return
+	var horiz: float = Vector2(velocity.x, velocity.z).length()
+	var span: float = maxf(ArenaPhysicsConfig.kinetic_max_speed - ArenaPhysicsConfig.kinetic_min_speed, 0.1)
+	var raw: float = clampf((horiz - ArenaPhysicsConfig.kinetic_min_speed) / span, 0.0, 1.0)
+	if _is_sliding:
+		raw = clampf(raw * 1.15 + 0.12, 0.0, 1.0)
+	if raw >= _kinetic_meter:
+		_kinetic_meter = lerpf(_kinetic_meter, raw, minf(1.0, 10.0 * delta))
+	else:
+		_kinetic_meter = move_toward(_kinetic_meter, raw, ArenaPhysicsConfig.kinetic_decay_rate * delta)
+
+
+func _sync_cannon_state() -> void:
+	if not kinetic_cannon_enabled or _controls_paused:
+		return
+	if _push_pull == null:
+		_push_pull = ArenaPushPull.new()
+	_charge_ratio = _push_pull.charge_ratio
+	_is_charging_cannon = _push_pull.is_charging
+	_wave_ready = _is_charging_cannon and _charge_ratio >= ArenaPhysicsConfig.shatter_charge_threshold
+	_cannon_cooldown_ratio = _push_pull.cooldown_ratio()
+	_emit_kinetic_state()
+
+
+func _emit_kinetic_state() -> void:
+	kinetic_state_changed.emit(
+		_kinetic_meter, _charge_ratio, _is_charging_cannon, _wave_ready,
+		_cannon_cooldown_ratio, get_effective_charge_duration()
+	)
+
+
+func _update_shoulder_cannon(delta: float) -> void:
+	if kinetic_cannon_enabled and _shoulder_rig == null:
+		_build_shoulder_cannon()
+	if _shoulder_rig == null:
+		return
+	_shoulder_idle = maxf(0.0, _shoulder_idle - delta)
+	var armed: bool = kinetic_cannon_enabled
+	var wants_deploy: bool = armed and (
+		_is_charging_cannon or _charge_ratio > 0.001 or _shoulder_recoil > 0.02 or _shoulder_idle > 0.0
+	)
+	# Snaps forward fast, folds back to the mount a little slower.
+	var deploy_rate: float = 7.5 if wants_deploy else 3.6
+	_shoulder_deploy = move_toward(_shoulder_deploy, 1.0 if wants_deploy else 0.0, deploy_rate * delta)
+	_shoulder_rig.visible = _shoulder_deploy > 0.004
+	if not _shoulder_rig.visible:
+		_shoulder_charge_visual = 0.0
+		return
+
+	var d: float = _shoulder_deploy
+	var e: float = d * d * (3.0 - 2.0 * d)
+
+	_shoulder_charge_visual = lerpf(_shoulder_charge_visual, _charge_ratio, minf(1.0, 14.0 * delta))
+	var c: float = _shoulder_charge_visual
+	_shoulder_recoil = move_toward(_shoulder_recoil, 0.0, 6.0 * delta)
+
+	var jitter_amp: float = 0.014 * pow(c, 1.5) * e
+	var jitter: Vector3 = Vector3(
+		randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)
+	) * jitter_amp
+
+	# Stowed it parks behind the right shoulder, completely out of frame. Firing
+	# swings it around the head in a wide arc and drops it in front of the chest.
+	var p_stow: Vector3 = Vector3(0.20, 0.66, 0.50)
+	var p_ctrl: Vector3 = Vector3(-0.74, 0.30, 0.16)
+	var p_front: Vector3 = Vector3(-0.64, -0.13, -0.50)
+	var q0: Vector3 = p_stow.lerp(p_ctrl, e)
+	var q1: Vector3 = p_ctrl.lerp(p_front, e)
+	var target_pos: Vector3 = q0.lerp(q1, e) + jitter
+	target_pos.z += 0.16 * _shoulder_recoil * e
+	_shoulder_rig.position = target_pos
+
+	var slide_roll: float = deg_to_rad(-8.0) if _is_sliding else 0.0
+	var rot_stow := Vector3(-1.30, 0.85, 0.55)
+	var rot_front := Vector3(-0.02, -0.20, 0.05)
+	var target_rot: Vector3 = rot_stow.lerp(rot_front, e)
+	target_rot.x -= 0.18 * _shoulder_recoil * e
+	target_rot.z += slide_roll
+	_shoulder_rig.rotation = target_rot
+
+	if _shoulder_barrel != null:
+		_shoulder_barrel.position.z = lerpf(_shoulder_barrel.position.z, -0.44 + 0.06 * c, minf(1.0, 16.0 * delta))
+
+	var coil_spin: float = (2.0 + 22.0 * c) * delta
+	for pivot: Node3D in _shoulder_ring_pivots:
+		if is_instance_valid(pivot):
+			pivot.rotate_z(coil_spin)
+
+	for fin: MeshInstance3D in _shoulder_fins:
+		if not is_instance_valid(fin):
+			continue
+		var side: float = float(fin.get_meta("side", 1.0))
+		fin.rotation.z = lerpf(fin.rotation.z, side * deg_to_rad(30.0) * c, minf(1.0, 12.0 * delta))
+
+	if _shoulder_core_mat != null:
+		var cold: Color = Color(0.30, 0.88, 1.0)
+		var hot: Color = Color(1.0, 0.42, 0.10)
+		var over: Color = Color(1.0, 0.94, 0.76)
+		var col: Color = cold.lerp(hot, clampf(c * 1.35, 0.0, 1.0))
+		if c > 0.75:
+			col = col.lerp(over, clampf((c - 0.75) / 0.25, 0.0, 1.0))
+		_shoulder_core_mat.albedo_color = col
+		_shoulder_core_mat.emission = col
+		_shoulder_core_mat.emission_energy_multiplier = lerpf(1.7, 7.5, c) + 1.4 * _shoulder_recoil
+
+
+func _reset_cannon() -> void:
+	if not kinetic_cannon_enabled and _push_pull == null:
+		return
+	if _push_pull != null:
+		_push_pull.reset(_sand_terrain, _sound_manager)
+	_kinetic_meter = 0.0
+	_charge_ratio = 0.0
+	_is_charging_cannon = false
+	_wave_ready = false
+	_cannon_cooldown_ratio = 0.0
+	_cannon_rmb_lockout = false
+	_shoulder_recoil = 0.0
+	_shoulder_idle = 0.0
+	_shoulder_deploy = 0.0
+	_shoulder_charge_visual = 0.0
+	_cam_kick_pitch = 0.0
+	_cam_kick_roll = 0.0
+	_cam_kick_fov = 0.0
+	if _shoulder_rig != null:
+		_shoulder_rig.hide()
+	_emit_kinetic_state()

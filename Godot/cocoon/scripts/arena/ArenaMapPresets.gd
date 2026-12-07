@@ -19,6 +19,7 @@ class StoneBox:
 
 
 var id: MapId
+var magnet_spawns: Array[Vector2] = []
 var spawn: Vector2
 var spawn_yaw: float
 var monoliths: Array[Vector4] = [] # x, height, z, width
@@ -114,16 +115,10 @@ func _build_crater() -> void:
 		Vector4(55, 12, 89, 4), Vector4(-90, 16, -45, 6), Vector4(86, 19, -45, 6),
 		Vector4(-34, 12, -98, 4), Vector4(55, 13, -84, 5),
 	])
-	var shelves: Array[Vector3] = [Vector3(-24, 4.8, -13), Vector3(23, 6.0, -27), Vector3(3, 8.0, -49)]
-	for shelf: Vector3 in shelves:
-		var top := _surface(shelf.x, shelf.z, shelf.y)
-		stone_boxes.append(StoneBox.new(top - Vector3.UP * 0.85, Vector3(8, 1.7, 6), shelf.x * 0.029))
-		crystals.append(top + Vector3.UP * 1.2)
-		rings.append(top + Vector3.UP * 5.5)
-	ring_scale = 1.9
-	ring_rotations.assign([Vector3(-0.23, -0.38, 0.16), Vector3(0.26, 0.49, -0.28), Vector3(-0.46, 0.12, 0.20)])
-	gates.assign([Vector3(0, 0, 55), Vector3(-31, -0.58, 7), Vector3(25, 0.44, -9)])
-	chain.assign([Vector2(0, 27), Vector2(-26, 10), Vector2(-16, -23), Vector2(22, 2)])
+	magnet_spawns.assign([
+		Vector2(0, 38), Vector2(-34, 24), Vector2(34, 24), Vector2(-44, -18),
+		Vector2(44, -18), Vector2(-18, -50), Vector2(18, -50), Vector2(0, -6),
+	])
 
 
 func _build_mesa() -> void:
