@@ -38,7 +38,7 @@ var _pillar_material: StandardMaterial3D
 var _run_active: bool = false
 var _game_over: bool = false
 var _pause_open: bool = false
-var _slowmo_sculpt_enabled: bool = false
+var _slowmo_sculpt_enabled: bool = true
 var _sculpt_preview_active: bool = false
 
 var _player_s: float = 0.0

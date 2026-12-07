@@ -4,6 +4,10 @@ extends CharacterBody3D
 const MovementConfigScript = preload("res://scripts/movement/MovementConfig.gd")
 const MovementSolverScript = preload("res://scripts/movement/MovementSolver.gd")
 
+const RAMP_HEIGHT_MIN: float = 1.6
+const RAMP_HEIGHT_MAX: float = 8.5
+const RAMP_HEIGHT_DEFAULT: float = 3.2
+
 const LIFT_PROMPT := "[按住 E 上下拖动] 磁力拔高 / 压塌摊宽（质量守恒）"
 
 enum SculptShape { WALL, RAMP, FINE_BRUSH }
@@ -61,6 +65,7 @@ var _is_sliding: bool = false
 var _is_crouching: bool = false
 var _was_on_floor: bool = false
 var _coyote_remaining: float = 0.0
+var _slide_toggled: bool = false
 var _jump_buffer_remaining: float = 0.0
 var _just_jumped: bool = false
 var _launch_grace_remaining: float = 0.0
@@ -102,7 +107,7 @@ var _sculpt_anchor: Vector3 = Vector3.ZERO
 var _sculpt_forward: Vector3 = Vector3.FORWARD
 var _sculpt_right: Vector3 = Vector3.RIGHT
 var _sculpt_wall_curve: float = 0.0
-var _sculpt_ramp_height: float = 5.0
+var _sculpt_ramp_height: float = RAMP_HEIGHT_DEFAULT
 var _preview_dirty: bool = false
 var _demag_sfx_cooldown: float = 0.0
 var _base_head_y: float = 1.6
@@ -170,7 +175,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if sculpt_shape == SculptShape.WALL:
 				_sculpt_wall_curve = clampf(_sculpt_wall_curve + motion.relative.x * 0.0052, -1.0, 1.0)
 			else:
-				_sculpt_ramp_height = clampf(_sculpt_ramp_height - motion.relative.y * 0.018, 2.2, 9.5)
+				_sculpt_ramp_height = clampf(_sculpt_ramp_height - motion.relative.y * 0.018, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
 			_preview_dirty = true
 			return
 		rotate_y(-motion.relative.x * mouse_sensitivity)
@@ -181,6 +186,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("reset_terrain"):
 		reset_requested.emit()
 		return
+	if event is InputEventKey and event.pressed and not event.echo and not legacy_controls:
+		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+		if key == KEY_C:
+			_slide_toggled = not _slide_toggled
+			return
 	if not brush_enabled or DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
 		return
 	if event.is_action_pressed("brush_increase") or event.is_action_pressed("brush_decrease"):
@@ -270,6 +280,7 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	global_position = pos
 	rotation.y = yaw_rad
 	velocity = Vector3.ZERO
+	_slide_toggled = false
 	_is_sliding = false
 	_was_sliding = false
 	_is_crouching = false
@@ -304,6 +315,18 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	cancel_sculpting()
 
 
+func is_slide_toggled() -> bool:
+	return _slide_toggled
+
+
+func set_slide_toggled(enabled: bool) -> void:
+	_slide_toggled = enabled
+
+
+func trigger_buffered_jump() -> void:
+	_jump_buffer_remaining = movement_config.jump_buffer_time
+
+
 func get_movement_telemetry() -> Dictionary:
 	return {
 		"speed_3d": velocity.length(),
@@ -313,6 +336,7 @@ func get_movement_telemetry() -> Dictionary:
 		"slope_deg": _slope_deg,
 		"surface_kind": _surface_kind,
 		"is_sliding": _is_sliding,
+		"slide_toggled": _slide_toggled,
 		"on_floor": _was_on_floor,
 		"on_mag_curve": _on_mag_curve,
 		"accel_signed": _accel_signed,
@@ -409,7 +433,7 @@ func _handle_movement(delta: float) -> void:
 	var input_dir: Vector2 = Vector2.ZERO if _controls_paused else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var shift_held: bool = not _controls_paused and Input.is_key_pressed(KEY_SHIFT)
-	var slide_held: bool = not _controls_paused and (auto_slide or Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
+	var slide_held: bool = not _controls_paused and (auto_slide or _slide_toggled or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
 	var run_speed_override: float = -1.0
 	if legacy_controls:
 		run_speed_override = sprint_speed if shift_held else move_speed
@@ -884,7 +908,7 @@ func _begin_vector_drag(hit_pos: Vector3) -> void:
 
 	# Reset curve factor cleanly so turn direction alone drives outer-side placement.
 	_sculpt_wall_curve = 0.0
-	_sculpt_ramp_height = 5.0
+	_sculpt_ramp_height = RAMP_HEIGHT_DEFAULT
 	_sculpt_snapped = false
 
 	# If a tutorial snap guide is active for this tool and the player aimed near it, snap anchor & heading!
@@ -947,7 +971,7 @@ func _update_vector_preview() -> void:
 						use_curve = target_c
 						now_snapped = true
 				elif sculpt_shape == SculptShape.RAMP:
-					var target_h: float = float(_sculpt_snap_guide.get("target_height", 5.5))
+					var target_h: float = float(_sculpt_snap_guide.get("target_height", RAMP_HEIGHT_DEFAULT))
 					var tol_h: float = float(_sculpt_snap_guide.get("height_tol", 1.8))
 					if absf(_sculpt_ramp_height - target_h) <= tol_h:
 						use_height = target_h
@@ -965,8 +989,8 @@ func _update_vector_preview() -> void:
 			_sculpt_tip = pts[-1] if not pts.is_empty() else _sculpt_anchor
 			_sand_terrain.preview_sculpt_wall(pts, sculpt_wall_height, 1.05)
 		else:
-			var height_t: float = clampf((use_height - 2.2) / (9.5 - 2.2), 0.0, 1.0)
-			var span: float = lerpf(11.0, 18.0, height_t)
+			use_height = clampf(use_height, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+			var span: float = compute_heading_ramp_span(use_height)
 			var tip: Vector3 = _sand_terrain.clamp_world_pos_to_bounds(_sculpt_anchor + _sculpt_forward * span)
 			tip.y = _sand_terrain.get_height_at_world_pos(tip)
 			_sculpt_tip = tip
@@ -986,6 +1010,10 @@ func _update_vector_preview() -> void:
 		if not is_finite(top):
 			top = maxf(_sculpt_tip.y + 0.85, anchor.y + clampf(span * 0.62, 2.0, 8.0))
 		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top, sculpt_ramp_half_width)
+
+
+static func compute_heading_ramp_span(rise: float) -> float:
+	return lerpf(11.5, 18.0, clampf((rise - RAMP_HEIGHT_MIN) / (RAMP_HEIGHT_MAX - RAMP_HEIGHT_MIN), 0.0, 1.0))
 
 
 static func compute_heading_wall_lateral_offset(curve: float, wall_height: float, half_thickness: float = 1.05, player_radius: float = 0.38) -> float:

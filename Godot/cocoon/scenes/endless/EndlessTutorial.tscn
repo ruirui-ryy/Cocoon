@@ -55,16 +55,16 @@ shadow_enabled = true
 process_mode = 1
 collision_layer = 2
 script = ExtResource("2_sand")
-grid_size = 136
-cell_size = 1.0
-minimum_height = -32.0
-maximum_height = 42.0
+grid_size = 224
+cell_size = 1.25
+minimum_height = -64.0
+maximum_height = 64.0
 power_network_enabled = false
 sculpt_erupt_duration = 0.14
 
 [node name="Player" parent="." instance=ExtResource("3_player")]
 process_mode = 1
-position = Vector3(-24, 12, 56)
+position = Vector3(-32, 24, 124)
 lift_enabled = false
 ray_length = 80.0
 enable_fall_respawn = false

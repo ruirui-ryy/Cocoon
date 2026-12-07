@@ -5,7 +5,13 @@ const DesertMonolithScript = preload("res://scripts/endless/DesertMonolith.gd")
 const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
 
 enum Stage {
-	APPROACH_CHASM,
+	APPROACH_SLIDE,
+	PAUSE_SLIDE,
+	RUN_SLIDE,
+	PAUSE_STEER,
+	RUN_STEER,
+	PAUSE_JUMP,
+	RUN_JUMP,
 	PAUSE_SCULPT_RAMP,
 	FLY_CHASM,
 	PAUSE_SCULPT_WALL,
@@ -21,13 +27,15 @@ const TEXT_COLOR := Color(0.90, 0.96, 0.98)
 const MUTED_COLOR := Color(0.66, 0.77, 0.82)
 const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
 
-const LANE_X: float = -24.0
-const RAMP_ANCHOR_XZ := Vector2(LANE_X, 15.0)
-const RAMP_TARGET_HEIGHT: float = 3.0
-const WALL_ANCHOR_XZ := Vector2(LANE_X, -31.0)
-const WALL_TARGET_CURVE: float = 0.64 # ~70 deg right bend
+const LANE_X: float = -32.0
+const SLOPE_K: float = 0.203
+const JUMP_SPEED: float = 26.0
+const RAMP_ANCHOR_XZ := Vector2(LANE_X, -48.0)
+const RAMP_TARGET_HEIGHT: float = 3.2
+const WALL_ANCHOR_XZ := Vector2(LANE_X, -104.0)
+const WALL_TARGET_CURVE: float = 0.64
 
-var _stage: int = Stage.APPROACH_CHASM
+var _stage: Stage = Stage.APPROACH_SLIDE
 var _pause_open: bool = false
 var _capture_before_pause: bool = true
 var _prev_player_pos: Vector3 = Vector3.ZERO
@@ -50,6 +58,7 @@ var _banner_body: Label
 var _speed_label: Label
 var _state_label: Label
 var _tools: Array[Label] = []
+var _toolbar: PanelContainer
 var _crosshair: Label
 var _complete_overlay: ColorRect
 
@@ -95,52 +104,121 @@ func _input(event: InputEvent) -> void:
 			_set_pause_open(not _pause_open)
 			get_viewport().set_input_as_handled()
 			return
+		if _pause_open:
+			return
 		if _stage == Stage.COMPLETE and key == KEY_SPACE:
 			_go_to_endless()
 			get_viewport().set_input_as_handled()
 			return
-		if not _pause_open and key == KEY_R:
+		if key == KEY_R:
 			_restart_tutorial()
 			get_viewport().set_input_as_handled()
 			return
 
+	if _pause_open or event.is_echo():
+		return
+	if _stage == Stage.PAUSE_JUMP and event.is_action_pressed("jump"):
+		_resume_lesson(Stage.RUN_JUMP, "腾空飞跃", "空中可微调方向，平稳落地！")
+		_player.trigger_buffered_jump()
+	else:
+		_check_lesson_input()
 
-func _physics_process(delta: float) -> void:
-	if _pause_open:
+
+func _physics_process(_delta: float) -> void:
+	if _pause_open or _stage == Stage.COMPLETE:
 		return
 
 	_update_hud_telemetry()
-	if _anchor_beacon != null and _anchor_beacon.visible:
+	if _anchor_beacon.visible:
 		var pulse: float = 1.0 + 0.14 * sin(Time.get_ticks_msec() * 0.008)
 		_anchor_beacon.scale = Vector3(pulse, 1.0, pulse)
 
-	if _stage == Stage.COMPLETE:
-		return
-
-	if _stage == Stage.PAUSE_SCULPT_RAMP or _stage == Stage.PAUSE_SCULPT_WALL:
-		return
-
-	_check_collectibles()
-	_sound.set_avalanche_loop(_sand_terrain.active_collapse_intensity)
-
 	var p: Vector3 = _player.global_position
-	if _stage == Stage.APPROACH_CHASM and p.z <= 24.5:
-		_enter_sculpt_ramp_lesson()
-	elif _stage == Stage.FLY_CHASM and p.z <= -21.5:
-		_enter_sculpt_wall_lesson()
-	elif _stage == Stage.RIDE_TURN and p.x >= 24.0:
-		_enter_complete()
-
-	if p.y < -28.0:
+	if p.y < -56.0:
 		_restart_tutorial()
 		return
 
+	if _stage in [Stage.PAUSE_SLIDE, Stage.PAUSE_STEER, Stage.PAUSE_JUMP, Stage.PAUSE_SCULPT_RAMP, Stage.PAUSE_SCULPT_WALL]:
+		_check_lesson_input()
+		return
+
+	_check_collectibles()
+	if _stage == Stage.COMPLETE:
+		return
+	_sound.set_avalanche_loop(_sand_terrain.active_collapse_intensity)
+
+	match _stage:
+		Stage.APPROACH_SLIDE:
+			if p.z <= 118.0:
+				_pause_lesson(Stage.PAUSE_SLIDE, _player.velocity)
+				_set_banner("1/5 · 滑铲加速", "按住 [Shift / Ctrl]，或按一下 [C] 切换滑铲", ACCENT_GOLD)
+			elif _player.is_on_floor():
+				# Coast to the first prompt even without movement input.
+				_player.velocity = _downhill_velocity(7.0)
+		Stage.RUN_SLIDE:
+			if p.z <= 60.0:
+				var speed: float = clampf(_horizontal_speed(), 23.5, 26.5)
+				_pause_lesson(Stage.PAUSE_STEER, _downhill_velocity(speed))
+				_set_banner("2/5 · 左右转向", "按 [A / D] 控制方向，沿金币弧线滑行", ACCENT_GOLD)
+		Stage.RUN_STEER:
+			if p.z <= 2.0:
+				var jump_velocity: Vector3 = _downhill_velocity(JUMP_SPEED)
+				jump_velocity.x = (LANE_X - p.x) * 0.6
+				_pause_lesson(Stage.PAUSE_JUMP, jump_velocity)
+				_set_banner("3/5 · 空格跳跃", "按 [Space] 起跳，飞跃前方红沙沟", ACCENT_GOLD)
+		Stage.RUN_JUMP:
+			if p.z <= -38.0:
+				_enter_sculpt_ramp_lesson()
+		Stage.FLY_CHASM:
+			if p.z <= -92.0:
+				_enter_sculpt_wall_lesson()
+		Stage.RIDE_TURN:
+			if p.x >= 26.0:
+				_enter_complete()
+
 	_prev_player_pos = p
+	_check_lesson_input()
+
+
+func _check_lesson_input() -> void:
+	match _stage:
+		Stage.PAUSE_SLIDE:
+			if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or _player.is_slide_toggled():
+				_resume_lesson(Stage.RUN_SLIDE, "保持滑铲", "沿磁砂直线加速，吃光前方金币")
+		Stage.PAUSE_STEER:
+			if Input.is_action_pressed("move_left") or Input.is_action_pressed("move_right"):
+				_resume_lesson(Stage.RUN_STEER, "控制方向", "按 [A / D] 转向并回正对准前方槽道")
+		Stage.PAUSE_JUMP:
+			if Input.is_action_just_pressed("jump") or Input.is_action_pressed("jump"):
+				_resume_lesson(Stage.RUN_JUMP, "腾空飞跃", "空中可微调方向，平稳落地！")
+				_player.trigger_buffered_jump()
+
+
+func _downhill_velocity(speed: float) -> Vector3:
+	return Vector3(0.0, -speed * SLOPE_K, -speed)
+
+
+func _horizontal_speed() -> float:
+	return Vector2(_player.velocity.x, _player.velocity.z).length()
+
+
+func _pause_lesson(stage: Stage, resume_velocity: Vector3) -> void:
+	_stage = stage
+	_saved_velocity = resume_velocity
+	_player.set_movement_frozen(true)
+
+
+func _resume_lesson(stage: Stage, title: String, body: String) -> void:
+	_stage = stage
+	_player.velocity = _saved_velocity
+	_player.set_movement_frozen(false)
+	_set_banner(title, body, ACCENT_CYAN)
 
 
 func _restart_tutorial() -> void:
 	_set_pause_open(false, false)
-	_stage = Stage.APPROACH_CHASM
+	_stage = Stage.APPROACH_SLIDE
+	_saved_velocity = Vector3.ZERO
 	_snapped = false
 	_complete_overlay.visible = false
 	_hide_ghost()
@@ -149,66 +227,55 @@ func _restart_tutorial() -> void:
 	_sand_terrain.set_terrain_preset(_sample_height, _sample_mag)
 	_rebuild_props()
 
-	var spawn := Vector3(LANE_X, 0.0, 56.0)
-	spawn.y = _sand_terrain.get_height_at_world_pos(spawn) + 0.9
+	var spawn := _surface_position(LANE_X, 124.0, 0.9)
+	_player.brush_enabled = false
+	_toolbar.visible = false
 	_player.clear_sculpt_snap_guide()
 	_player.set_movement_frozen(false)
 	_player.teleport_to(spawn, 0.0)
 	_player.set_sculpt_shape(Player.SculptShape.FINE_BRUSH)
 	_player.set_controls_paused(false)
 	_player.set_mouse_captured(true)
-	_player.velocity = Vector3(0.0, 0.0, -9.0)
+	_player.velocity = Vector3(0.0, 0.0, -7.0)
 	_prev_player_pos = _player.global_position
 	_crosshair.visible = true
 
-	_set_banner(
-		"新手教学 · 磁塑驰行",
-		"按住 [Shift / C] 沿磁化铁砂加速下滑！即将进入「磁坡」与「磁弧墙」实战教学。",
-		ACCENT_CYAN
-	)
+	_set_banner("准备下滑", "即将开始基础滑行教学", ACCENT_CYAN)
 
 
 func _enter_sculpt_ramp_lesson() -> void:
-	_stage = Stage.PAUSE_SCULPT_RAMP
+	_pause_lesson(Stage.PAUSE_SCULPT_RAMP, _downhill_velocity(maxf(_horizontal_speed(), 25.0)))
+	_player.brush_enabled = true
+	_toolbar.visible = true
 	_snapped = false
-	_saved_velocity = _player.velocity
-	if Vector2(_saved_velocity.x, _saved_velocity.z).length() < 19.0:
-		_saved_velocity = Vector3(0.0, 0.0, -21.0)
-	_player.set_movement_frozen(true)
 
-	var anchor_y: float = _sand_terrain.get_height_at_world_pos(Vector3(RAMP_ANCHOR_XZ.x, 0.0, RAMP_ANCHOR_XZ.y))
-	var anchor := Vector3(RAMP_ANCHOR_XZ.x, anchor_y, RAMP_ANCHOR_XZ.y)
+	var anchor: Vector3 = _surface_position(RAMP_ANCHOR_XZ.x, RAMP_ANCHOR_XZ.y)
 	_player.set_sculpt_snap_guide({
 		"shape": Player.SculptShape.RAMP,
 		"anchor": anchor,
-		"forward": Vector3(0.0, 0.0, -1.0),
-		"snap_radius": 14.0,
+		"forward": Vector3.FORWARD,
+		"snap_radius": 15.0,
 		"target_height": RAMP_TARGET_HEIGHT,
-		"height_tol": 0.85,
+		"height_tol": 0.90,
 	})
-	_show_ramp_ghost(anchor, Vector3(0.0, 0.0, -1.0), RAMP_TARGET_HEIGHT)
+	_show_ramp_ghost(anchor, Vector3.FORWARD, RAMP_TARGET_HEIGHT)
 	_refresh_lesson_banner()
 
 
 func _enter_sculpt_wall_lesson() -> void:
-	_stage = Stage.PAUSE_SCULPT_WALL
+	_pause_lesson(Stage.PAUSE_SCULPT_WALL, _downhill_velocity(maxf(_horizontal_speed(), 24.0)))
 	_snapped = false
-	_saved_velocity = _player.velocity
-	if Vector2(_saved_velocity.x, _saved_velocity.z).length() < 21.0:
-		_saved_velocity = Vector3(0.0, 0.0, -23.0)
-	_player.set_movement_frozen(true)
 
-	var anchor_y: float = _sand_terrain.get_height_at_world_pos(Vector3(WALL_ANCHOR_XZ.x, 0.0, WALL_ANCHOR_XZ.y))
-	var anchor := Vector3(WALL_ANCHOR_XZ.x, anchor_y, WALL_ANCHOR_XZ.y)
+	var anchor: Vector3 = _surface_position(WALL_ANCHOR_XZ.x, WALL_ANCHOR_XZ.y)
 	_player.set_sculpt_snap_guide({
 		"shape": Player.SculptShape.WALL,
 		"anchor": anchor,
-		"forward": Vector3(0.0, 0.0, -1.0),
+		"forward": Vector3.FORWARD,
 		"snap_radius": 16.0,
 		"target_curve": WALL_TARGET_CURVE,
 		"curve_tol": 0.30,
 	})
-	_show_wall_ghost(anchor, Vector3(0.0, 0.0, -1.0), WALL_TARGET_CURVE)
+	_show_wall_ghost(anchor, Vector3.FORWARD, WALL_TARGET_CURVE)
 	_refresh_lesson_banner()
 
 
@@ -233,85 +300,40 @@ func _on_sculpt_snap_state_changed(snapped: bool) -> void:
 
 
 func _on_sculpt_committed(shape: int, snapped: bool) -> void:
-	if _stage == Stage.PAUSE_SCULPT_RAMP:
-		if shape == Player.SculptShape.RAMP and snapped:
+	match _stage:
+		Stage.PAUSE_SCULPT_RAMP:
+			if shape != Player.SculptShape.RAMP or not snapped:
+				_set_banner("再试一次", "按 [2] 切磁坡，瞄准金圈拖动对齐虚影后松手", ACCENT_GOLD)
+				return
 			_sound.play_collect(6)
-			_hide_ghost()
-			_player.clear_sculpt_snap_guide()
-			_player.velocity = _saved_velocity
-			_player.set_movement_frozen(false)
-			_stage = Stage.FLY_CHASM
-			_set_banner(
-				"完美生成磁坡！",
-				"按住 [Shift / C] 冲上磁坡，直接飞越前方深坑！",
-				ACCENT_GREEN
-			)
-		else:
-			_set_banner(
-				"【教学 1/2 · 磁坡飞跃】再试一次",
-				"请先按 [2] 切到「磁坡」，瞄准金色发光圆环按住左键，上下拖动吸附到金色虚影再松手！",
-				ACCENT_GOLD
-			)
-	elif _stage == Stage.PAUSE_SCULPT_WALL:
-		if shape == Player.SculptShape.WALL and snapped:
+			_resume_lesson(Stage.FLY_CHASM, "飞跃深坑", "保持滑铲，冲上磁坡！")
+		Stage.PAUSE_SCULPT_WALL:
+			if shape != Player.SculptShape.WALL or not snapped:
+				_set_banner("再试一次", "按 [1] 切磁弧墙，瞄准金圈右拖对齐虚影后松手", ACCENT_GOLD)
+				return
 			_sound.play_collect(8)
-			_hide_ghost()
-			_player.clear_sculpt_snap_guide()
-			_player.velocity = _saved_velocity
-			_player.set_movement_frozen(false)
-			_stage = Stage.RIDE_TURN
-			_set_banner(
-				"完美生成磁弧墙！",
-				"按住 [Shift / C] 扎上左侧弧墙，贴壁甩过右侧超级大弯并穿过终点星环！",
-				ACCENT_GREEN
-			)
-		else:
-			_set_banner(
-				"【教学 2/2 · 磁弧墙过弯】再试一次",
-				"请先按 [1] 切到「磁弧墙」，瞄准金色发光圆环按住左键，向右拖动弯曲吸附到金色虚影再松手！",
-				ACCENT_GOLD
-			)
+			_resume_lesson(Stage.RIDE_TURN, "贴壁过弯", "保持滑铲，贴墙甩过弯道穿过星环！")
+		_:
+			return
+	_hide_ghost()
+	_player.clear_sculpt_snap_guide()
 
 
 func _refresh_lesson_banner() -> void:
 	if _stage == Stage.PAUSE_SCULPT_RAMP:
 		if _player.sculpt_shape != Player.SculptShape.RAMP:
-			_set_banner(
-				"【教学 1/2 · 磁坡飞跃】已暂停",
-				"前方是宽阔的红沙深坑！请先按 [2] 或滚轮切换到「磁坡」。",
-				ACCENT_GOLD
-			)
+			_set_banner("4/5 · 磁坡跳台", "按 [2] 切换磁坡", ACCENT_GOLD)
 		elif _snapped:
-			_set_banner(
-				"✓ 已吸附标准答案！",
-				"松开鼠标左键生成「磁坡」，继续滑行飞跃深坑！",
-				ACCENT_GREEN
-			)
+			_set_banner("✓ 已对齐", "松开左键生成磁坡", ACCENT_GREEN)
 		else:
-			_set_banner(
-				"【教学 1/2 · 磁坡飞跃】绘制低平磁坡",
-				"瞄准前方金色圆环，按住左键「向下拖动」调低坡度对齐虚影（靠近自动吸附），松手成型！",
-				ACCENT_CYAN
-			)
+			_set_banner("4/5 · 磁坡跳台", "瞄准金圈按住左键上下拖，对齐虚影", ACCENT_CYAN)
 	elif _stage == Stage.PAUSE_SCULPT_WALL:
 		if _player.sculpt_shape != Player.SculptShape.WALL:
-			_set_banner(
-				"【教学 2/2 · 磁弧墙过弯】已暂停",
-				"前方是 70° 超级右转大弯！请先按 [1] 或滚轮切换到「磁弧墙」。",
-				ACCENT_GOLD
-			)
+			_set_banner("5/5 · 磁弧墙过弯", "按 [1] 切换磁弧墙", ACCENT_GOLD)
 		elif _snapped:
-			_set_banner(
-				"✓ 已吸附标准答案！",
-				"松开鼠标左键生成「磁弧墙」，贴壁高速甩过超级大弯！",
-				ACCENT_GREEN
-			)
+			_set_banner("✓ 已对齐", "松开左键生成磁弧墙", ACCENT_GREEN)
 		else:
-			_set_banner(
-				"【教学 2/2 · 磁弧墙过弯】绘制磁弧墙",
-				"瞄准弯前金色圆环，按住左键向右拖动弯曲对齐虚影（靠近会自动吸附），松手成型！",
-				ACCENT_CYAN
-			)
+			_set_banner("5/5 · 磁弧墙过弯", "瞄准金圈按住左键向右拖，对齐虚影", ACCENT_CYAN)
 
 
 func _enter_complete() -> void:
@@ -331,93 +353,74 @@ func _go_to_endless() -> void:
 
 
 func _sample_height(x: float, z: float) -> float:
-	# Smooth downhill valley: starts along -Z at x = LANE_X, then sweeps 75 deg right toward +X after z = -34.
-	var base_y: float = 0.0
-	if z >= -34.0:
-		base_y = (z - 10.0) * 0.21
-	else:
-		# Continue sloping downhill as the track sweeps toward +X!
-		var bend_progress: float = maxf(x - LANE_X, 0.0)
-		base_y = (-34.0 - 10.0) * 0.21 - bend_progress * 0.20
+	var base_y: float = (z - 10.0) * SLOPE_K
+	if z < -108.0:
+		var exit_s: float = maxf(x - LANE_X, 0.0) + maxf(-108.0 - z, 0.0) * 0.25
+		base_y = (-108.0 - 10.0) * SLOPE_K - exit_s * 0.18
 
-	# Lesson 1: Wide red-sand chasm across the runway at z in [-10, +4] (walls < 28 deg talus).
-	var dz_pit: float = absf(z - (-3.0))
-	var pit_z: float = 1.0 - smoothstep(4.5, 13.5, dz_pit)
-	var pit_x: float = 1.0 - smoothstep(10.0, 20.0, absf(x - LANE_X))
-	base_y -= 5.8 * pit_z * pit_x
+	var lane_dist: float = absf(x - LANE_X)
+	var dz_ditch: float = absf(z - (-12.0))
+	base_y -= 2.4 * (1.0 - smoothstep(3.5, 7.5, dz_ditch)) * (1.0 - smoothstep(9.0, 15.0, lane_dist))
+	var dz_chasm: float = absf(z - (-73.0))
+	base_y -= 6.5 * (1.0 - smoothstep(5.5, 11.5, dz_chasm)) * (1.0 - smoothstep(10.0, 18.0, lane_dist))
 
-	# Gentle framing canyon walls far outside the playable track (strictly below 32 deg talus).
-	var dist_left: float = maxf((LANE_X - 18.0) - x, 0.0)
-	var dist_back: float = maxf((-52.0) - z, 0.0)
-	var wall_t: float = maxf(dist_left, dist_back)
-	if wall_t > 0.0:
-		base_y += wall_t * 0.30
-	return base_y
+	var dist_left: float = maxf(LANE_X - 24.0 - x, 0.0)
+	var dist_back: float = maxf(-126.0 - z, 0.0)
+	return base_y + maxf(dist_left, dist_back) * 0.26
 
 
 func _sample_mag(x: float, z: float) -> bool:
-	# Starter runway & post-chasm runway along x = LANE_X
-	var on_entry: bool = absf(x - LANE_X) <= 6.5 and z >= 14.0 and z <= 60.0
-	var on_landing: bool = absf(x - LANE_X) <= 7.0 and z >= -32.0 and z <= -10.0
-	# Rightward exit highway after the 70 deg grand turn (x > -8, z around -38)
-	var on_exit: bool = x >= -6.0 and x <= 58.0 and absf(z - (-39.0)) <= 7.0
-	return on_entry or on_landing or on_exit
+	var lane_dist: float = absf(x - LANE_X)
+	var on_slide: bool = lane_dist <= 7.0 and z >= 58.0 and z <= 130.0
+	var on_steer: bool = x >= LANE_X - 6.0 and x <= LANE_X + 12.5 and z >= 2.0 and z <= 62.0
+	var on_ramp_approach: bool = lane_dist <= 7.5 and z >= -61.5 and z <= -18.0
+	var on_wall_approach: bool = lane_dist <= 8.0 and z >= -108.0 and z <= -82.0
+	var on_exit: bool = x >= -14.0 and x <= 92.0 and absf(z - (-112.0)) <= 8.0
+	return on_slide or on_steer or on_ramp_approach or on_wall_approach or on_exit
+
+
+func _surface_position(x: float, z: float, height_offset: float = 0.0) -> Vector3:
+	var pos := Vector3(x, 0.0, z)
+	pos.y = _sand_terrain.get_height_at_world_pos(pos) + height_offset
+	return pos
+
+
+func _add_collectible(kind: int, pos: Vector3, yaw: float = 0.0) -> Node3D:
+	var item := EndlessCollectibleScript.new()
+	item.setup(kind, pos, yaw)
+	_props_root.add_child(item)
+	_collectibles.append(item)
+	return item
 
 
 func _rebuild_props() -> void:
 	for child: Node in _props_root.get_children():
+		_props_root.remove_child(child)
 		child.queue_free()
 	_collectibles.clear()
-	_finish_ring = null
 
-	# Lesson 1: Exact parabolic trajectory for RAMP_TARGET_HEIGHT = 3.0m (span ~11.8m, crest at z = +3.2m, y = 4.05m,
-	# launch v0 ~ 19.5 m/s at 21.8 deg -> vz = -18.1 m/s, vy = +7.24 m/s, g_air = 24.0 m/s^2).
-	var z_crest: float = 3.23
-	var y_crest: float = 4.05
-	for i: int in range(5):
-		var cz: float = lerpf(1.0, -13.0, float(i) / 4.0)
-		var flight_t: float = maxf((z_crest - cz) / 18.1, 0.0)
-		var cy: float = y_crest + 7.24 * flight_t - 12.0 * flight_t * flight_t + 0.9
-		var c = EndlessCollectibleScript.new()
-		c.setup(EndlessCollectibleScript.Kind.CRYSTAL, Vector3(LANE_X, cy, cz), 0.0)
-		_props_root.add_child(c)
-		_collectibles.append(c)
+	for i: int in range(6):
+		var z: float = lerpf(110.0, 68.0, float(i) / 5.0)
+		_add_collectible(EndlessCollectibleScript.Kind.CRYSTAL, _surface_position(LANE_X, z, 1.15))
 
-	# Lesson 2: Outer-left corner monolith placed well outside the sculpted curve wall (zero overlap!).
-	for pt: Vector2 in [Vector2(LANE_X - 13.5, -43.0)]:
-		var py: float = _sand_terrain.get_height_at_world_pos(Vector3(pt.x, 0.0, pt.y))
-		var body := DesertMonolithScript.create(Vector3(pt.x, py + 4.5, pt.y), Vector3(4.5, 11.0, 4.5), pt.x + pt.y)
-		_props_root.add_child(body)
+	for i: int in range(7):
+		var t: float = float(i) / 6.0
+		var z: float = lerpf(52.0, 10.0, t)
+		var x: float = LANE_X + 6.5 * sin(t * PI)
+		_add_collectible(EndlessCollectibleScript.Kind.CRYSTAL, _surface_position(x, z, 1.15))
 
-	# Lesson 2: Crystals curving right along the sculpted wall-ride arc
-	var wall_pts: PackedVector3Array = _compute_wall_arc(
-		Vector3(WALL_ANCHOR_XZ.x, 0.0, WALL_ANCHOR_XZ.y),
-		Vector3(0.0, 0.0, -1.0),
-		WALL_TARGET_CURVE,
-		34.0
-	)
-	for i: int in range(2, wall_pts.size() - 2, 2):
-		var wp: Vector3 = wall_pts[i]
-		var prev_p: Vector3 = wall_pts[i - 1]
-		var next_p: Vector3 = wall_pts[i + 1]
-		var tangent := Vector3(next_p.x - prev_p.x, 0.0, next_p.z - prev_p.z).normalized()
-		if tangent.length_squared() < 0.0001:
-			tangent = Vector3(0.0, 0.0, -1.0)
-		var inward: Vector3 = tangent.cross(Vector3.UP).normalized() * signf(WALL_TARGET_CURVE)
-		var crystal_xz: Vector3 = wp + inward * 2.6
-		var pos := Vector3(crystal_xz.x, _sand_terrain.get_height_at_world_pos(crystal_xz) + 3.6, crystal_xz.z)
-		var c = EndlessCollectibleScript.new()
-		c.setup(EndlessCollectibleScript.Kind.CRYSTAL, pos, 0.0)
-		_props_root.add_child(c)
-		_collectibles.append(c)
+	var takeoff: Vector3 = _surface_position(LANE_X, 2.0)
+	var cfg = _player.movement_config
+	var half_gravity: float = 0.5 * cfg.gravity * cfg.air_gravity_scale
+	for t: float in [0.18, 0.34, 0.50, 0.66, 0.82]:
+		var z: float = takeoff.z - JUMP_SPEED * t
+		var y: float = takeoff.y + cfg.jump_velocity * t - half_gravity * t * t + 0.95
+		_add_collectible(EndlessCollectibleScript.Kind.CRYSTAL, Vector3(takeoff.x, y, z))
 
-	# Finish Sky Ring on the rightward exit highway (rotated 90 deg to face +X travel!)
-	var ring_pos := Vector3(18.0, _sand_terrain.get_height_at_world_pos(Vector3(18.0, 0.0, -39.0)) + 3.8, -39.0)
-	var ring = EndlessCollectibleScript.new()
-	ring.setup(EndlessCollectibleScript.Kind.SKY_RING, ring_pos, -PI * 0.5)
-	_props_root.add_child(ring)
-	_collectibles.append(ring)
-	_finish_ring = ring
+	var monolith_pos: Vector3 = _surface_position(LANE_X - 15.0, -116.0, 4.5)
+	var monolith := DesertMonolithScript.create(monolith_pos, Vector3(4.5, 11.0, 4.5), monolith_pos.x + monolith_pos.z)
+	_props_root.add_child(monolith)
+	_finish_ring = _add_collectible(EndlessCollectibleScript.Kind.SKY_RING, _surface_position(16.0, -112.0, 3.8), -PI * 0.5)
 
 
 func _check_collectibles() -> void:
@@ -432,7 +435,6 @@ func _check_collectibles() -> void:
 				_enter_complete()
 				return
 			_sound.play_collect(4)
-			_player.add_speed_boost(0.8, -_player.global_basis.z)
 			continue
 		remaining.append(item)
 	_collectibles = remaining
@@ -478,17 +480,17 @@ func _build_ghost_visuals() -> void:
 
 
 func _show_ramp_ghost(anchor: Vector3, forward: Vector3, rise: float) -> void:
-	var height_t: float = clampf((rise - 2.2) / (9.5 - 2.2), 0.0, 1.0)
-	var span: float = lerpf(11.0, 18.0, height_t)
+	var span: float = Player.compute_heading_ramp_span(rise)
 	var hw: float = _player.sculpt_ramp_half_width
 	var right: Vector3 = forward.cross(Vector3.UP).normalized()
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	var steps: int = 12
+	var crest_start: float = maxf(span - 0.35, span * 0.86)
 	for i: int in range(steps + 1):
-		var u: float = float(i) / float(steps)
-		var y_off: float = pow(u, 1.35) * rise
-		var center: Vector3 = anchor + forward * (u * span) + Vector3.UP * (y_off + 0.15)
+		var distance: float = span * float(i) / float(steps)
+		var rise_fraction: float = pow(minf(distance / crest_start, 1.0), 1.35)
+		var center: Vector3 = anchor + forward * distance + Vector3.UP * (rise_fraction * rise + 0.15)
 		mesh.surface_add_vertex(center - right * hw)
 		mesh.surface_add_vertex(center + right * hw)
 	mesh.surface_end()
@@ -499,7 +501,7 @@ func _show_ramp_ghost(anchor: Vector3, forward: Vector3, rise: float) -> void:
 
 
 func _show_wall_ghost(anchor: Vector3, forward: Vector3, curve: float) -> void:
-	var pts: PackedVector3Array = _compute_wall_arc(anchor, forward, curve, _player.sculpt_wall_length)
+	var pts: PackedVector3Array = Player.build_heading_wall_arc(anchor, forward, curve, _player.sculpt_wall_length, _player.sculpt_wall_height, _sand_terrain, 1.05)
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	for i: int in range(pts.size()):
@@ -507,7 +509,6 @@ func _show_wall_ghost(anchor: Vector3, forward: Vector3, curve: float) -> void:
 		var end_env: float = smoothstep(0.0, 0.20, t) * (1.0 - smoothstep(0.80, 1.0, t))
 		var h: float = _player.sculpt_wall_height * lerpf(0.24, 1.0, end_env)
 		var p: Vector3 = pts[i]
-		p.y = _sand_terrain.get_height_at_world_pos(p)
 		mesh.surface_add_vertex(p + Vector3.UP * 0.15)
 		mesh.surface_add_vertex(p + Vector3.UP * (h + 0.15))
 	mesh.surface_end()
@@ -515,11 +516,6 @@ func _show_wall_ghost(anchor: Vector3, forward: Vector3, curve: float) -> void:
 	_ghost_mesh_inst.visible = true
 	_anchor_beacon.position = anchor + Vector3.UP * 0.35
 	_anchor_beacon.visible = true
-
-
-func _compute_wall_arc(anchor: Vector3, forward: Vector3, curve: float, total_len: float) -> PackedVector3Array:
-	var wall_h: float = _player.sculpt_wall_height if _player != null else 9.5
-	return Player.build_heading_wall_arc(anchor, forward, curve, total_len, wall_h, null, 1.05)
 
 
 func _hide_ghost() -> void:
@@ -579,19 +575,19 @@ func _build_hud() -> void:
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 
 	# Bottom tool bar
-	var b_panel := PanelContainer.new()
-	b_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	b_panel.offset_left = 18.0
-	b_panel.offset_right = -18.0
-	b_panel.offset_bottom = -18.0
-	b_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	b_panel.add_theme_stylebox_override("panel", _style(BG_PANEL, 11, 8))
-	root.add_child(b_panel)
+	_toolbar = PanelContainer.new()
+	_toolbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toolbar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_toolbar.offset_left = 18.0
+	_toolbar.offset_right = -18.0
+	_toolbar.offset_bottom = -18.0
+	_toolbar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_toolbar.add_theme_stylebox_override("panel", _style(BG_PANEL, 11, 8))
+	root.add_child(_toolbar)
 	var b_vbox := VBoxContainer.new()
 	b_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b_vbox.add_theme_constant_override("separation", 5)
-	b_panel.add_child(b_vbox)
+	_toolbar.add_child(b_vbox)
 	var tools := HBoxContainer.new()
 	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tools.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -602,7 +598,7 @@ func _build_hud() -> void:
 		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tools.add_child(tile)
 		_tools.append(_label(tile, t_lbl, 17, TEXT_COLOR))
-	var hint := _label(b_vbox, "1-3 / 滚轮切换模块 · LMB 对齐虚影塑形 · Shift/C 滑行 · R 重玩教学 · ESC 切换场景", 14, MUTED_COLOR)
+	var hint := _label(b_vbox, "1–3 / 滚轮切换 · 左键塑形 · Shift/Ctrl 按住或 C 切换滑铲 · R 重来 · ESC 菜单", 14, MUTED_COLOR)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# Completion overlay
@@ -622,13 +618,13 @@ func _build_hud() -> void:
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 12)
 	c_panel.add_child(cv)
-	var ct := _label(cv, "教学通关！", 30, ACCENT_GREEN)
+	var ct := _label(cv, "教学完成", 30, ACCENT_GREEN)
 	ct.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var cb := _label(cv, "你已掌握「磁坡飞跃」与「磁弧墙过弯」两大核心技巧！", 16, TEXT_COLOR)
+	var cb := _label(cv, "你已完成滑铲、转向、跳跃、磁坡与磁弧墙五项练习。", 16, TEXT_COLOR)
 	cb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var go_btn := Button.new()
-	go_btn.text = "进入正式模式 · 沙海驰行 (Space)"
+	go_btn.text = "进入沙海驰骋 (Space)"
 	go_btn.custom_minimum_size.y = 42.0
 	go_btn.pressed.connect(_go_to_endless)
 	cv.add_child(go_btn)
