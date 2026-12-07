@@ -10,7 +10,7 @@
 
 [sub_resource type="PanoramaSkyMaterial" id="SkyMaterial"]
 panorama = ExtResource("Texture2D_sunset")
-energy_multiplier = 1.05
+energy_multiplier = 0.46
 
 [sub_resource type="Sky" id="Sky"]
 sky_material = SubResource("SkyMaterial")
@@ -20,19 +20,23 @@ background_mode = 2
 sky = SubResource("Sky")
 sky_rotation = Vector3(0, 0, 0)
 ambient_light_source = 3
-ambient_light_sky_contribution = 0.85
-ambient_light_energy = 0.72
+ambient_light_color = Color(0.58, 0.28, 0.22, 1)
+ambient_light_sky_contribution = 0.55
+ambient_light_energy = 0.52
 reflected_light_source = 2
 tonemap_mode = 3
-tonemap_exposure = 1.05
+tonemap_exposure = 0.88
 glow_enabled = true
-glow_intensity = 0.68
-glow_bloom = 0.12
-glow_hdr_threshold = 1.08
+glow_intensity = 0.45
+glow_bloom = 0.06
+glow_hdr_threshold = 1.35
 fog_enabled = true
-fog_light_color = Color(0.86, 0.45, 0.27, 1)
-fog_density = 0.0040
-fog_sky_affect = 0.24
+fog_light_color = Color(0.76, 0.29, 0.18, 1)
+fog_light_energy = 0.92
+fog_sun_scatter = 0.28
+fog_density = 0.0078
+fog_aerial_perspective = 0.35
+fog_sky_affect = 0.62
 
 [node name="EndlessTutorial" type="Node3D"]
 process_mode = 3
@@ -43,8 +47,8 @@ environment = SubResource("Environment")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-16, -38, 0)
-light_color = Color(1, 0.74, 0.46, 1)
-light_energy = 1.65
+light_color = Color(1, 0.58, 0.34, 1)
+light_energy = 1.18
 shadow_enabled = true
 
 [node name="SandTerrain" type="StaticBody3D" parent="."]

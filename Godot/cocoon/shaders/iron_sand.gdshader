@@ -8,12 +8,12 @@ uniform vec3 em_glow_color : source_color = vec3(0.20, 0.88, 1.0);
 uniform vec3 power_color : source_color = vec3(1.0, 0.82, 0.28);
 uniform vec3 sun_glint_color : source_color = vec3(1.0, 0.92, 0.72);
 
-uniform float em_rim_strength : hint_range(0.0, 4.0) = 1.45;
+uniform float em_rim_strength : hint_range(0.0, 4.0) = 1.15;
 uniform float em_edge_strength : hint_range(0.0, 4.0) = 1.25;
 uniform float power_glow_strength : hint_range(0.0, 6.0) = 2.60;
 uniform float grain_strength : hint_range(0.0, 0.35) = 0.11;
 uniform float ripple_strength : hint_range(0.0, 0.45) = 0.20;
-uniform float glint_strength : hint_range(0.0, 2.0) = 0.65;
+uniform float glint_strength : hint_range(0.0, 2.0) = 0.42;
 uniform vec3 world_origin_offset = vec3(0.0, 0.0, 0.0);
 
 // Optional PBR maps for loose sand and magnetized iron-sand.
@@ -129,8 +129,8 @@ void fragment() {
 	base_loose *= (1.0 + grain * grain_strength * 1.45);
 
 	vec3 base_mag = magnetized_color * (1.0 + grain * grain_strength * 0.55 + brushed * 0.16);
-	float loose_roughness = 0.88 - r0 * 0.05;
-	float mag_roughness = 0.28;
+	float loose_roughness = 0.93 - r0 * 0.03;
+	float mag_roughness = 0.54;
 	if (custom_detail_blend > 0.001) {
 		vec3 tex_col = mix(sample_triplanar(loose_albedo_tex, uv_x, uv_y, uv_z, weights),
 			sample_triplanar(loose_albedo_tex, secondary_x, secondary_y, secondary_z, weights), 0.28);
@@ -138,13 +138,13 @@ void fragment() {
 		base_loose *= mix(vec3(1.0), clamp(rel, vec3(0.65), vec3(1.45)), 0.38 * custom_detail_blend);
 		float loose_r = mix(sample_triplanar(loose_roughness_tex, uv_x, uv_y, uv_z, weights).r,
 			sample_triplanar(loose_roughness_tex, secondary_x, secondary_y, secondary_z, weights).r, 0.28);
-		loose_roughness = clamp(loose_roughness + (loose_r - 0.5) * 0.16 * custom_detail_blend, 0.76, 0.94);
+		loose_roughness = clamp(loose_roughness + (loose_r - 0.5) * 0.10 * custom_detail_blend, 0.86, 0.98);
 
 		vec3 mag_col = sample_triplanar(mag_albedo_tex, mag_x, mag_y, mag_z, weights);
 		float lum = dot(mag_col, vec3(0.2126, 0.7152, 0.0722));
 		base_mag *= mix(1.0, clamp(lum / 0.35, 0.72, 1.32), 0.35 * custom_detail_blend);
 		float mag_r = sample_triplanar(mag_roughness_tex, mag_x, mag_y, mag_z, weights).r;
-		mag_roughness = clamp(mix(0.28, mag_r * 0.55 + 0.12, custom_detail_blend), 0.14, 0.62);
+		mag_roughness = clamp(mix(0.54, mag_r * 0.44 + 0.36, custom_detail_blend), 0.38, 0.82);
 	}
 	base_mag += em_glow_color * contour_line * 0.08;
 
@@ -172,7 +172,8 @@ void fragment() {
 
 	ALBEDO = clamp(albedo_col, vec3(0.0), vec3(1.0));
 	ROUGHNESS = mix(loose_roughness, mag_roughness, mag);
-	METALLIC = mix(0.06, 0.84, mag);
+	METALLIC = mix(0.0, 0.46, mag);
+	SPECULAR = mix(0.18, 0.36, mag);
 
 	// Journey-style sun-glint micro sparkles on loose desert sand
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);

@@ -9,8 +9,9 @@ static func _ensure_materials() -> void:
 	if _stone_mat == null:
 		_stone_mat = StandardMaterial3D.new()
 		_stone_mat.albedo_color = Color(0.56, 0.50, 0.48, 1.0)
-		_stone_mat.metallic = 0.08
-		_stone_mat.roughness = 0.92
+		_stone_mat.metallic = 0.0
+		_stone_mat.metallic_specular = 0.22
+		_stone_mat.roughness = 0.95
 		_stone_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 		_stone_mat.normal_scale = 1.25
 		_stone_mat.ao_light_affect = 0.55
