@@ -209,14 +209,83 @@ func _horizontal_speed() -> float:
 func _pause_lesson(stage: Stage, resume_velocity: Vector3) -> void:
 	_stage = stage
 	_saved_velocity = resume_velocity
+	_apply_stage_gates()
 	_player.set_movement_frozen(true)
 
 
 func _resume_lesson(stage: Stage, title: String, body: String) -> void:
 	_stage = stage
+	_apply_stage_gates()
 	_player.velocity = _saved_velocity
 	_player.set_movement_frozen(false)
 	_set_banner(title, body, ACCENT_CYAN)
+
+
+func _apply_stage_gates() -> void:
+	if _player == null:
+		return
+	var shapes: Array[int] = []
+	match _stage:
+		Stage.APPROACH_SLIDE, Stage.COMPLETE:
+			_player.allow_slide_input = false
+			_player.allow_steer_input = false
+			_player.allow_brake_input = false
+			_player.allow_jump_input = false
+			_player.allow_vacuum_input = false
+			_player.brush_enabled = false
+		Stage.PAUSE_SLIDE, Stage.RUN_SLIDE:
+			_player.allow_slide_input = true
+			_player.allow_steer_input = false
+			_player.allow_brake_input = false
+			_player.allow_jump_input = false
+			_player.allow_vacuum_input = false
+			_player.brush_enabled = false
+		Stage.PAUSE_STEER, Stage.RUN_STEER:
+			_player.allow_slide_input = true
+			_player.allow_steer_input = true
+			_player.allow_brake_input = false
+			_player.allow_jump_input = false
+			_player.allow_vacuum_input = false
+			_player.brush_enabled = false
+		Stage.PAUSE_JUMP, Stage.RUN_JUMP, Stage.FLY_CHASM, Stage.RIDE_TURN:
+			_player.allow_slide_input = true
+			_player.allow_steer_input = true
+			_player.allow_brake_input = false
+			_player.allow_jump_input = true
+			_player.allow_vacuum_input = false
+			_player.brush_enabled = false
+		Stage.PAUSE_SCULPT_RAMP:
+			_player.allow_slide_input = true
+			_player.allow_steer_input = true
+			_player.allow_brake_input = false
+			_player.allow_jump_input = true
+			_player.allow_vacuum_input = false
+			_player.brush_enabled = true
+			shapes = [Player.SculptShape.RAMP]
+		Stage.PAUSE_SCULPT_WALL:
+			_player.allow_slide_input = true
+			_player.allow_steer_input = true
+			_player.allow_brake_input = false
+			_player.allow_jump_input = true
+			_player.allow_vacuum_input = false
+			_player.brush_enabled = true
+			shapes = [Player.SculptShape.WALL]
+	_player.allowed_sculpt_shapes = shapes
+	_refresh_toolbar_visuals()
+
+
+func _refresh_toolbar_visuals() -> void:
+	if _player == null:
+		return
+	var shape: int = _player.sculpt_shape
+	for i: int in range(_tools.size()):
+		var active: bool = i == shape
+		var allowed: bool = _player.is_sculpt_shape_allowed(i)
+		var lbl: Label = _tools[i]
+		var tile := lbl.get_parent() as Control
+		lbl.add_theme_color_override("font_color", Color(0.05, 0.17, 0.21) if (active and allowed) else TEXT_COLOR)
+		tile.add_theme_stylebox_override("panel", _style(ACCENT_CYAN if (active and allowed) else Color(0.14, 0.23, 0.28), 7, 4))
+		tile.modulate = Color.WHITE if allowed else Color(1.0, 1.0, 1.0, 0.35)
 
 
 func _restart_tutorial() -> void:
@@ -232,12 +301,13 @@ func _restart_tutorial() -> void:
 	_rebuild_props()
 
 	var spawn := _surface_position(LANE_X, 124.0, 0.9)
-	_player.brush_enabled = false
 	_toolbar.visible = false
 	_player.clear_sculpt_snap_guide()
 	_player.set_movement_frozen(false)
 	_player.teleport_to(spawn, 0.0)
+	_player.set_slide_toggled(false)
 	_player.set_sculpt_shape(Player.SculptShape.FINE_BRUSH)
+	_apply_stage_gates()
 	_player.set_controls_paused(false)
 	_player.set_mouse_captured(true)
 	_player.velocity = Vector3(0.0, 0.0, -7.0)
@@ -249,7 +319,6 @@ func _restart_tutorial() -> void:
 
 func _enter_sculpt_ramp_lesson() -> void:
 	_pause_lesson(Stage.PAUSE_SCULPT_RAMP, _downhill_velocity(maxf(_horizontal_speed(), 25.0)))
-	_player.brush_enabled = true
 	_toolbar.visible = true
 	_snapped = false
 
@@ -261,6 +330,7 @@ func _enter_sculpt_ramp_lesson() -> void:
 		"snap_radius": 15.0,
 		"target_height": RAMP_TARGET_HEIGHT,
 		"height_tol": 0.90,
+		"require_snap": true,
 	})
 	_show_ramp_ghost(anchor, Vector3.FORWARD, RAMP_TARGET_HEIGHT)
 	_refresh_lesson_banner()
@@ -278,17 +348,14 @@ func _enter_sculpt_wall_lesson() -> void:
 		"snap_radius": 16.0,
 		"target_curve": WALL_TARGET_CURVE,
 		"curve_tol": 0.30,
+		"require_snap": true,
 	})
 	_show_wall_ghost(anchor, Vector3.FORWARD, WALL_TARGET_CURVE)
 	_refresh_lesson_banner()
 
 
-func _on_sculpt_shape_changed(shape: int) -> void:
-	for i: int in range(_tools.size()):
-		var active: bool = i == shape
-		var lbl: Label = _tools[i]
-		lbl.add_theme_color_override("font_color", Color(0.05, 0.17, 0.21) if active else TEXT_COLOR)
-		lbl.get_parent().add_theme_stylebox_override("panel", _style(ACCENT_CYAN if active else Color(0.14, 0.23, 0.28), 7, 4))
+func _on_sculpt_shape_changed(_shape: int) -> void:
+	_refresh_toolbar_visuals()
 	if _stage == Stage.PAUSE_SCULPT_RAMP or _stage == Stage.PAUSE_SCULPT_WALL:
 		_refresh_lesson_banner()
 
@@ -342,6 +409,7 @@ func _refresh_lesson_banner() -> void:
 
 func _enter_complete() -> void:
 	_stage = Stage.COMPLETE
+	_apply_stage_gates()
 	_player.set_controls_paused(true)
 	_player.set_mouse_captured(false)
 	_sound.stop_loops()

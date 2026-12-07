@@ -51,6 +51,13 @@ signal sculpt_committed(shape: int, snapped: bool)
 @export var heading_aligned_sculpt: bool = true
 @export var sculpt_wall_length: float = 34.0
 
+var allow_slide_input: bool = true
+var allow_steer_input: bool = true
+var allow_brake_input: bool = true
+var allow_jump_input: bool = true
+var allow_vacuum_input: bool = true
+var allowed_sculpt_shapes: Array[int] = []
+
 var brush_radius: float = 3.0
 var sculpt_shape: int = SculptShape.RAMP
 var movement_config = MovementConfigScript.new()
@@ -188,7 +195,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and not legacy_controls:
 		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
-		if key == KEY_C:
+		if key == KEY_C and allow_slide_input:
 			_slide_toggled = not _slide_toggled
 			return
 	if not brush_enabled or DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
@@ -197,14 +204,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		var step: int = 1 if event.is_action_pressed("brush_increase") else -1
 		if legacy_controls:
 			_adjust_brush_radius(step * brush_radius_step)
+		elif not allowed_sculpt_shapes.is_empty():
+			var idx: int = allowed_sculpt_shapes.find(sculpt_shape)
+			var next_idx: int = 0 if idx < 0 else posmod(idx - step, allowed_sculpt_shapes.size())
+			set_sculpt_shape(allowed_sculpt_shapes[next_idx])
 		else:
 			set_sculpt_shape(posmod(sculpt_shape - step, SculptShape.size()))
 	elif event is InputEventKey and event.pressed and not event.echo and not legacy_controls:
 		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		match key:
-			KEY_1: set_sculpt_shape(SculptShape.WALL)
-			KEY_2: set_sculpt_shape(SculptShape.RAMP)
-			KEY_3: set_sculpt_shape(SculptShape.FINE_BRUSH)
+			KEY_1:
+				if is_sculpt_shape_allowed(SculptShape.WALL):
+					set_sculpt_shape(SculptShape.WALL)
+			KEY_2:
+				if is_sculpt_shape_allowed(SculptShape.RAMP):
+					set_sculpt_shape(SculptShape.RAMP)
+			KEY_3:
+				if is_sculpt_shape_allowed(SculptShape.FINE_BRUSH):
+					set_sculpt_shape(SculptShape.FINE_BRUSH)
 
 
 func _physics_process(delta: float) -> void:
@@ -315,6 +332,10 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	cancel_sculpting()
 
 
+func is_sculpt_shape_allowed(shape: int) -> bool:
+	return allowed_sculpt_shapes.is_empty() or shape in allowed_sculpt_shapes
+
+
 func is_slide_toggled() -> bool:
 	return _slide_toggled
 
@@ -324,7 +345,8 @@ func set_slide_toggled(enabled: bool) -> void:
 
 
 func trigger_buffered_jump() -> void:
-	_jump_buffer_remaining = movement_config.jump_buffer_time
+	if allow_jump_input:
+		_jump_buffer_remaining = movement_config.jump_buffer_time
 
 
 func get_movement_telemetry() -> Dictionary:
@@ -425,15 +447,20 @@ func _handle_movement(delta: float) -> void:
 	floor_max_angle = deg_to_rad(cfg.floor_max_angle_deg)
 	_launch_grace_remaining = maxf(_launch_grace_remaining - delta, 0.0)
 	var on_floor_now: bool = _was_on_floor and is_on_floor() and _launch_grace_remaining <= 0.0
-	var jump_pressed: bool = not _controls_paused and Input.is_action_just_pressed("jump")
-	_jump_buffer_remaining = cfg.jump_buffer_time if jump_pressed else maxf(_jump_buffer_remaining - delta, 0.0)
+	var jump_pressed: bool = not _controls_paused and allow_jump_input and Input.is_action_just_pressed("jump")
+	if not allow_jump_input:
+		_jump_buffer_remaining = 0.0
+	else:
+		_jump_buffer_remaining = cfg.jump_buffer_time if jump_pressed else maxf(_jump_buffer_remaining - delta, 0.0)
 	_slide_kick_cooldown = maxf(_slide_kick_cooldown - delta, 0.0)
 	_just_jumped = false
 
-	var input_dir: Vector2 = Vector2.ZERO if _controls_paused else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir: Vector2 = Vector2.ZERO if (_controls_paused or not allow_steer_input) else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if not allow_brake_input:
+		input_dir.y = minf(input_dir.y, 0.0)
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	var shift_held: bool = not _controls_paused and Input.is_key_pressed(KEY_SHIFT)
-	var slide_held: bool = not _controls_paused and (auto_slide or _slide_toggled or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
+	var slide_held: bool = not _controls_paused and allow_slide_input and (auto_slide or _slide_toggled or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
 	var run_speed_override: float = -1.0
 	if legacy_controls:
 		run_speed_override = sprint_speed if shift_held else move_speed
@@ -824,8 +851,12 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 
 	var brush_mode: int = 0
 	var indicator_radius: float = brush_radius if legacy_controls else fine_brush_radius
-	var vacuum_active: bool = not legacy_controls and secondary and not _vacuum_lockout
-	var raising: bool = primary and not _primary_lockout and (legacy_controls or sculpt_shape == SculptShape.FINE_BRUSH)
+	var shape_allowed: bool = is_sculpt_shape_allowed(sculpt_shape)
+	var vacuum_active: bool = not legacy_controls and allow_vacuum_input and secondary and not _vacuum_lockout
+	if not shape_allowed and not vacuum_active:
+		_stop_brush_effects()
+		return
+	var raising: bool = primary and not _primary_lockout and shape_allowed and (legacy_controls or sculpt_shape == SculptShape.FINE_BRUSH)
 	if vacuum_active:
 		var vacuum_radius: float = clampf(brush_radius * 0.85, 2.0, 3.8)
 		var result: Dictionary = _sand_terrain.apply_vacuum_suction(hit_pos, vacuum_radius, delta, 4.8)
@@ -841,10 +872,10 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			var raise_rate: float = 5.4 if legacy_controls else 4.6
 			_sand_terrain.apply_brush_raise(hit_pos, indicator_radius, delta, raise_rate)
 			sand_raised.emit(hit_pos)
-		elif legacy_controls and secondary:
+		elif legacy_controls and allow_vacuum_input and secondary:
 			brush_mode = 2
 			_emit_demagnetized(hit_pos, _sand_terrain.apply_brush_demagnetize(hit_pos, brush_radius))
-		elif primary_pressed and sculpt_shape != SculptShape.FINE_BRUSH and not secondary:
+		elif primary_pressed and shape_allowed and sculpt_shape != SculptShape.FINE_BRUSH and not secondary:
 			_begin_vector_drag(hit_pos)
 			if not primary:
 				_commit_vector_drag()
@@ -1063,6 +1094,10 @@ func _build_heading_wall_points() -> PackedVector3Array:
 func _commit_vector_drag() -> void:
 	var committed_shape: int = sculpt_shape
 	var was_snapped: bool = _sculpt_snapped
+	if bool(_sculpt_snap_guide.get("require_snap", false)) and not was_snapped:
+		_cancel_vector_drag()
+		sculpt_committed.emit(committed_shape, false)
+		return
 	var result: Dictionary = _sand_terrain.commit_sculpt_preview(false)
 	_cancel_vector_drag()
 	if result.ok:
