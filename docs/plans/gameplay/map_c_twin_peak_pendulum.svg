@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="960" viewBox="0 0 1600 960">
+
+  <defs>
+    <style>
+      .bg { fill: #0e131a; }
+      .panel { fill: #151c26; stroke: #2a394d; stroke-width: 1.5; rx: 10; }
+      .title { font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif; font-size: 26px; font-weight: 700; fill: #f3e8d2; }
+      .subtitle { font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif; font-size: 14px; fill: #8fa6c2; }
+      .sec-title { font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif; font-size: 15px; font-weight: 700; fill: #e8c37d; }
+      .label { font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif; font-size: 12.5px; font-weight: 600; fill: #e6eef8; }
+      .label-dark { font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif; font-size: 12px; font-weight: 700; fill: #10161e; }
+      .label-sub { font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif; font-size: 11.5px; fill: #9fb3c8; }
+      .elev { font-family: 'Consolas', 'Microsoft YaHei', monospace; font-size: 11px; fill: #d7b68a; opacity: 0.88; }
+      .grid-line { stroke: #2c3e55; stroke-width: 1; stroke-dasharray: 4 4; opacity: 0.45; }
+      .chunk-line { stroke: #4cc9f0; stroke-width: 1; stroke-dasharray: 6 6; opacity: 0.28; }
+      .route-go { fill: none; stroke: #38e8ff; stroke-width: 4; stroke-linecap: round; }
+      .route-ret { fill: none; stroke: #ffb703; stroke-width: 3.5; stroke-dasharray: 9 6; stroke-linecap: round; }
+      .hard-track { fill: none; stroke: #00f5d4; stroke-width: 9; stroke-linecap: round; opacity: 0.35; }
+      .profile-sand { fill: url(#sandProfileGrad); stroke: #e09f67; stroke-width: 2.5; }
+    </style>
+
+    <linearGradient id="sandProfileGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c97442" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#3c2216" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <radialGradient id="craterGrad" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#2f3f4f"/>
+      <stop offset="18%" stop-color="#22303e"/>
+      <stop offset="48%" stop-color="#6b3e26"/>
+      <stop offset="78%" stop-color="#a85a32"/>
+      <stop offset="100%" stop-color="#d4844a"/>
+    </radialGradient>
+
+    <radialGradient id="mesaGrad" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#df9152"/>
+      <stop offset="30%" stop-color="#b86637"/>
+      <stop offset="60%" stop-color="#804528"/>
+      <stop offset="85%" stop-color="#472b20"/>
+      <stop offset="100%" stop-color="#252226"/>
+    </radialGradient>
+
+    <linearGradient id="twinGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d8864c"/>
+      <stop offset="22%" stop-color="#9e532e"/>
+      <stop offset="50%" stop-color="#4d3428"/>
+      <stop offset="78%" stop-color="#9e532e"/>
+      <stop offset="100%" stop-color="#d8864c"/>
+    </linearGradient>
+
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38e8ff"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ffb703"/>
+    </marker>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+<rect width="1600" height="960" class="bg"/>
+<text x="36" y="46" class="title">方案 C · 双峰钟摆盆地（Twin-Peak Pendulum Basin）</text>
+<text x="36" y="72" class="subtitle">尺寸：448m × 352m（4×3 Chunk，步长 0.90m）｜ 最大高差：60m（双峰 +60m，中段 5–20m 波浪脊谷）｜ 定位：双向基建超导立交 · 8 字钟摆冲刺</text>
+<rect x="36" y="92" width="880" height="700" class="panel"/>
+<text x="56" y="120" class="sec-title">俯视双峰波浪脊谷与 8 字超导复利（Top-Down Blueprint）</text>
+<line x1="96.0" y1="155" x2="96.0" y2="725" class="chunk-line"/>
+<line x1="286.0" y1="155" x2="286.0" y2="725" class="chunk-line"/>
+<line x1="476.0" y1="155" x2="476.0" y2="725" class="chunk-line"/>
+<line x1="666.0" y1="155" x2="666.0" y2="725" class="chunk-line"/>
+<line x1="856.0" y1="155" x2="856.0" y2="725" class="chunk-line"/>
+<line x1="96" y1="155.0" x2="856" y2="155.0" class="chunk-line"/>
+<line x1="96" y1="345.0" x2="856" y2="345.0" class="chunk-line"/>
+<line x1="96" y1="535.0" x2="856" y2="535.0" class="chunk-line"/>
+<line x1="96" y1="725.0" x2="856" y2="725.0" class="chunk-line"/>
+<text x="104" y="173" class="elev">4×3 Chunk 网格 (每块 112m)</text>
+<rect x="110" y="179" width="732" height="522" rx="40" fill="url(#twinGrad)" stroke="#d9935a" stroke-width="2.5"/>
+<path d="M 356 210 Q 384 360 344 440 Q 321 535 370 670" fill="none" stroke="#f0c492" stroke-width="1.6" stroke-dasharray="6 5" opacity="0.55"/>
+<path d="M 436 210 Q 464 360 424 440 Q 401 535 450 670" fill="none" stroke="#f0c492" stroke-width="1.6" stroke-dasharray="6 5" opacity="0.55"/>
+<path d="M 516 210 Q 544 360 504 440 Q 481 535 530 670" fill="none" stroke="#f0c492" stroke-width="1.6" stroke-dasharray="6 5" opacity="0.55"/>
+<path d="M 596 210 Q 624 360 584 440 Q 561 535 610 670" fill="none" stroke="#f0c492" stroke-width="1.6" stroke-dasharray="6 5" opacity="0.55"/>
+<text x="394" y="207" class="elev">中段连续波浪脊谷 (+5m ~ +20m, 零纯平死区)</text>
+<ellipse cx="214" cy="440" rx="88" ry="165" fill="none" stroke="#f8d29c" stroke-width="1.8" stroke-dasharray="7 4" opacity="0.75"/>
+<ellipse cx="214" cy="440" rx="44" ry="82" fill="#e59a5b" stroke="#fff0d4" stroke-width="2"/>
+<circle cx="214" cy="440" r="14" fill="#38e8ff" stroke="#fff" stroke-width="2" filter="url(#glow)"/>
+<text x="158" y="546" class="label">西峰能源塔 (+60m)</text>
+<ellipse cx="738" cy="440" rx="88" ry="165" fill="none" stroke="#f8d29c" stroke-width="1.8" stroke-dasharray="7 4" opacity="0.75"/>
+<ellipse cx="738" cy="440" rx="44" ry="82" fill="#e59a5b" stroke="#fff0d4" stroke-width="2"/>
+<circle cx="738" cy="440" r="14" fill="#38e8ff" stroke="#fff" stroke-width="2" filter="url(#glow)"/>
+<text x="682" y="546" class="label">东峰能源塔 (+60m)</text>
+<path d="M 460 225 Q 494 440 458 655" fill="none" stroke="#9b5de5" stroke-width="34" stroke-opacity="0.34" stroke-dasharray="10 6"/>
+<text x="426" y="689" class="label" fill="#c89bff">中央干涸裂隙 (禁触区)</text>
+<rect x="416" y="293" width="96" height="24" rx="4" fill="#46586b" stroke="#a6c4de" stroke-width="2"/>
+<rect x="436" y="428" width="96" height="24" rx="4" fill="#46586b" stroke="#a6c4de" stroke-width="2"/>
+<rect x="413" y="563" width="96" height="24" rx="4" fill="#46586b" stroke="#a6c4de" stroke-width="2"/>
+<text x="554" y="292" class="label" fill="#b8d4ec">3 座错位 3D 残桥门廊</text>
+<path d="M 561 480 Q 508 456 544 382" class="hard-track"/>
+<text x="574" y="460" class="label" fill="#00f5d4">★ 压实双面超级坡/弧</text>
+<path d="M 718 480 Q 616 502 531 458 L 401 428 Q 274 395 234 330" class="route-go" marker-end="url(#arrowCyan)"/>
+<text x="591" y="526" class="label" fill="#38e8ff">① 东→西：画坡跨裂隙撞穿破壁门</text>
+<path d="M 239 555 Q 381 605 514 568 Q 554 472 532 392 Q 596 285 710 360" class="route-ret" marker-end="url(#arrowAmber)"/>
+<text x="261" y="622" class="label" fill="#ffb703">② 西→东 8字折返：侧切①的硬轨背面当变向弧，直冲东北门廊！</text>
+<rect x="455" y="299" width="18" height="12" rx="2" fill="#ff595e" stroke="#fff" stroke-width="1.2"/>
+<text x="402" y="291" class="label">破壁门</text>
+<rect x="475" y="434" width="18" height="12" rx="2" fill="#ff595e" stroke="#fff" stroke-width="1.2"/>
+<text x="422" y="424" class="label">破壁门</text>
+<rect x="452" y="569" width="18" height="12" rx="2" fill="#ff595e" stroke="#fff" stroke-width="1.2"/>
+<text x="399" y="597" class="label">破壁门</text>
+<circle cx="484" cy="305" r="8" fill="#38e8ff" stroke="#ffffff" stroke-width="2" filter="url(#glow)"/>
+<text x="500" y="331" class="label">门廊顶信标</text>
+<circle cx="276" cy="320" r="11" fill="none" stroke="#00f5d4" stroke-width="3" filter="url(#glow)"/>
+<text x="234" y="300" class="label">西半山蓄能碗</text>
+<circle cx="676" cy="560" r="11" fill="none" stroke="#00f5d4" stroke-width="3" filter="url(#glow)"/>
+<text x="624" y="586" class="label">东半山蓄能碗</text>
+<polygon points="306,516 315,525 306,534 297,525" fill="#ffd166" stroke="#10161e" stroke-width="1.2"/>
+<text x="318" y="529" class="label">链1</text>
+<polygon points="468,566 477,575 468,584 459,575" fill="#ffd166" stroke="#10161e" stroke-width="1.2"/>
+<text x="480" y="579" class="label">链2</text>
+<polygon points="643,346 652,355 643,364 634,355" fill="#ffd166" stroke="#10161e" stroke-width="1.2"/>
+<text x="655" y="359" class="label">链3</text>
+<polygon points="502,296 511,305 502,314 493,305" fill="#ffd166" stroke="#10161e" stroke-width="1.2"/>
+<text x="514" y="297" class="label">链4</text>
+<rect x="940" y="92" width="624" height="430" class="panel"/>
+<text x="958" y="120" class="sec-title">图例与反 QTE 验收目标</text>
+<rect x="958" y="137" width="16" height="12" rx="2" fill="#ff595e"/>
+<text x="986" y="147" class="label-sub">动能破壁门 (撞击 v ≥ 35m/s)</text>
+<circle cx="966" cy="170" r="7" fill="#38e8ff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="986" y="174" class="label-sub">悬空信标 (高空/建筑顶触达)</text>
+<polygon points="966,189 973,197 966,205 959,197" fill="#ffd166"/>
+<text x="986" y="201" class="label-sub">限时共振链 (4s衰减自由串联)</text>
+<rect x="958" y="218" width="16" height="12" rx="2" fill="#9b5de5" fill-opacity="0.45" stroke="#9b5de5" stroke-width="1.5" stroke-dasharray="3 2"/>
+<text x="986" y="228" class="label-sub">禁触跃迁区 (流沙/裂谷禁触地)</text>
+<circle cx="966" cy="251" r="7" fill="none" stroke="#00f5d4" stroke-width="3"/>
+<text x="986" y="255" class="label-sub">极速蓄能碗 (高速维持蓄能)</text>
+<line x1="956" y1="278" x2="976" y2="278" stroke="#38e8ff" stroke-width="3.5"/>
+<text x="986" y="282" class="label-sub">去程压实固化硬轨 (3次复滑锁定)</text>
+<line x1="956" y1="305" x2="976" y2="305" stroke="#ffb703" stroke-width="3" stroke-dasharray="5 3"/>
+<text x="986" y="309" class="label-sub">回程/跨区复用动线 (空间复利)</text>
+<line x1="958" y1="339" x2="1546" y2="339" stroke="#2a394d" stroke-width="1"/>
+<text x="958" y="363" class="sec-title">核心空间复利与设计亮点</text>
+<text x="958" y="387" class="label-sub">• 【钟摆势能循环】双峰+60m 互为天然发射台，下冲→过门廊→爬对峰折返永不断速</text>
+<text x="958" y="410" class="label-sub">• 【修补初版短板】从 700m 压回 4×3 Chunk (448m)，中段改波浪脊谷消灭平地死区</text>
+<text x="958" y="433" class="label-sub">• 【8 字超导基建】一次单向飞跃坡在反向 8 字切线时变身导流墙，越跑越像磁悬浮</text>
+<text x="958" y="456" class="label-sub">• 【反QTE示例】4s 跨谷共振链可走门廊直穿、可从裂隙边缘接力跳、可沿南北高脊切线</text>
+<rect x="940" y="542" width="624" height="250" class="panel"/>
+<text x="958" y="570" class="sec-title">东西向双峰钟摆剖面（天然重力钟摆 + 波浪泵速）</text>
+<line x1="992" y1="626" x2="1540" y2="626" class="grid-line"/>
+<text x="954" y="630" class="elev">+60m</text>
+<line x1="992" y1="689" x2="1540" y2="689" class="grid-line"/>
+<text x="954" y="693" class="elev">+30m</text>
+<line x1="992" y1="752" x2="1540" y2="752" class="grid-line"/>
+<text x="954" y="756" class="elev">0m</text>
+<path d="M 1000 626 Q 1055 634 1095 704 Q 1140 746 1180 716 Q 1222.0 697 1251.0 750 L 1283.0 750 Q 1312.0 697 1354 716 Q 1394 746 1439 704 Q 1479 634 1534 626 L 1534 772 L 1000 772 Z" class="profile-sand"/>
+<rect x="1243.0" y="684" width="48" height="12" fill="#6f879e" stroke="#d0e4f5" stroke-width="1.5"/>
+<line x1="1249.0" y1="696" x2="1249.0" y2="744" stroke="#5b7185" stroke-width="5"/>
+<line x1="1285.0" y1="696" x2="1285.0" y2="744" stroke="#5b7185" stroke-width="5"/>
+<text x="1229.0" y="676" class="label-sub" fill="#b8d4ec">残桥门廊+信标</text>
+<path d="M 1025 626 Q 1110 740 1267.0 710 Q 1424 740 1509 626" class="route-go" marker-end="url(#arrowCyan)"/>
+<text x="1012" y="618" class="elev">西峰(+60m)</text>
+<text x="1466" y="618" class="elev">东峰(+60m)</text>
+<rect x="36" y="812" width="1528" height="116" class="panel"/>
+<text x="56" y="842" class="sec-title">统一持久化防画废铁律（三套方案共享）</text>
+<text x="56" y="868" class="label-sub">1. 【浪涌起坡 + 泵送】静止/低速一键脚下拱浪+下挖俯冲，2.2–2.5s 内稳破 70% 满速，彻底消灭空跑死区。</text>
+<text x="56" y="892" class="label-sub">2. 【3次复滑固化 + 惰性风化】高速同向滑过 3 次才锁定为永久高亮硬轨（笔刷可随时覆写/横切犁碎）；120m 视野外废笔自动风化回弹，绝不成狗啃废墟。</text>
+<text x="56" y="916" class="label-sub">3. 【极速尾流熨平 + 物理预算】v ≥ 60% 自动沿切线平滑毛刺（禁止静止精修）；脏 Chunk 分帧 15–20Hz 更新碰撞体，单帧塑形 ≤ 2.0ms。</text>
+</svg>
