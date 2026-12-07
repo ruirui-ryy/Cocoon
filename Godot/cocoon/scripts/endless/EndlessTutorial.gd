@@ -34,6 +34,9 @@ const RAMP_ANCHOR_XZ := Vector2(LANE_X, -48.0)
 const RAMP_TARGET_HEIGHT: float = 3.2
 const WALL_ANCHOR_XZ := Vector2(LANE_X, -104.0)
 const WALL_TARGET_CURVE: float = 0.64
+const EXIT_ORIGIN_XZ := Vector2(-20.82, -126.04)
+const EXIT_DIR_XZ := Vector2(0.8015, -0.5979)
+const FINISH_RING_ALONG: float = 24.0
 
 var _stage: Stage = Stage.APPROACH_SLIDE
 var _pause_open: bool = false
@@ -134,7 +137,7 @@ func _physics_process(_delta: float) -> void:
 		_anchor_beacon.scale = Vector3(pulse, 1.0, pulse)
 
 	var p: Vector3 = _player.global_position
-	if p.y < -56.0:
+	if p.y < -72.0:
 		_restart_tutorial()
 		return
 
@@ -159,7 +162,7 @@ func _physics_process(_delta: float) -> void:
 			if p.z <= 60.0:
 				var speed: float = clampf(_horizontal_speed(), 23.5, 26.5)
 				_pause_lesson(Stage.PAUSE_STEER, _downhill_velocity(speed))
-				_set_banner("2/5 · 左右转向", "按 [A / D] 控制方向，沿金币弧线滑行", ACCENT_GOLD)
+				_set_banner("2/5 · 方向控制", "按 [A / W / D] 控制方向，沿金币弧线滑行", ACCENT_GOLD)
 		Stage.RUN_STEER:
 			if p.z <= 2.0:
 				var jump_velocity: Vector3 = _downhill_velocity(JUMP_SPEED)
@@ -173,7 +176,8 @@ func _physics_process(_delta: float) -> void:
 			if p.z <= -92.0:
 				_enter_sculpt_wall_lesson()
 		Stage.RIDE_TURN:
-			if p.x >= 26.0:
+			var exit_along: float = (Vector2(p.x, p.z) - EXIT_ORIGIN_XZ).dot(EXIT_DIR_XZ)
+			if exit_along >= FINISH_RING_ALONG + 12.0:
 				_enter_complete()
 
 	_prev_player_pos = p
@@ -186,8 +190,8 @@ func _check_lesson_input() -> void:
 			if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or _player.is_slide_toggled():
 				_resume_lesson(Stage.RUN_SLIDE, "保持滑铲", "沿磁砂直线加速，吃光前方金币")
 		Stage.PAUSE_STEER:
-			if Input.is_action_pressed("move_left") or Input.is_action_pressed("move_right"):
-				_resume_lesson(Stage.RUN_STEER, "控制方向", "按 [A / D] 转向并回正对准前方槽道")
+			if Input.is_action_pressed("move_left") or Input.is_action_pressed("move_right") or Input.is_action_pressed("move_forward"):
+				_resume_lesson(Stage.RUN_STEER, "控制方向", "按 [A / W / D] 控制方向，回正对准前方槽道")
 		Stage.PAUSE_JUMP:
 			if Input.is_action_just_pressed("jump") or Input.is_action_pressed("jump"):
 				_resume_lesson(Stage.RUN_JUMP, "腾空飞跃", "空中可微调方向，平稳落地！")
@@ -353,10 +357,10 @@ func _go_to_endless() -> void:
 
 
 func _sample_height(x: float, z: float) -> float:
-	var base_y: float = (z - 10.0) * SLOPE_K
-	if z < -108.0:
-		var exit_s: float = maxf(x - LANE_X, 0.0) + maxf(-108.0 - z, 0.0) * 0.25
-		base_y = (-108.0 - 10.0) * SLOPE_K - exit_s * 0.18
+	var straight_drop: float = (minf(z, 130.0) - 10.0) * SLOPE_K
+	var turn_blend: float = smoothstep(-96.0, -132.0, z)
+	var right_drop: float = maxf(x - LANE_X, 0.0) * 0.19 * turn_blend
+	var base_y: float = straight_drop - right_drop
 
 	var lane_dist: float = absf(x - LANE_X)
 	var dz_ditch: float = absf(z - (-12.0))
@@ -364,8 +368,8 @@ func _sample_height(x: float, z: float) -> float:
 	var dz_chasm: float = absf(z - (-73.0))
 	base_y -= 6.5 * (1.0 - smoothstep(5.5, 11.5, dz_chasm)) * (1.0 - smoothstep(10.0, 18.0, lane_dist))
 
-	var dist_left: float = maxf(LANE_X - 24.0 - x, 0.0)
-	var dist_back: float = maxf(-126.0 - z, 0.0)
+	var dist_left: float = maxf(LANE_X - 26.0 - x, 0.0)
+	var dist_back: float = maxf(-156.0 - z, 0.0)
 	return base_y + maxf(dist_left, dist_back) * 0.26
 
 
@@ -375,7 +379,10 @@ func _sample_mag(x: float, z: float) -> bool:
 	var on_steer: bool = x >= LANE_X - 6.0 and x <= LANE_X + 12.5 and z >= 2.0 and z <= 62.0
 	var on_ramp_approach: bool = lane_dist <= 7.5 and z >= -61.5 and z <= -18.0
 	var on_wall_approach: bool = lane_dist <= 8.0 and z >= -108.0 and z <= -82.0
-	var on_exit: bool = x >= -14.0 and x <= 92.0 and absf(z - (-112.0)) <= 8.0
+	var rel_exit: Vector2 = Vector2(x, z) - EXIT_ORIGIN_XZ
+	var exit_along: float = rel_exit.dot(EXIT_DIR_XZ)
+	var exit_perp: float = absf(rel_exit.x * (-EXIT_DIR_XZ.y) + rel_exit.y * EXIT_DIR_XZ.x)
+	var on_exit: bool = exit_along >= -4.0 and exit_along <= 95.0 and exit_perp <= 9.0
 	return on_slide or on_steer or on_ramp_approach or on_wall_approach or on_exit
 
 
@@ -420,7 +427,9 @@ func _rebuild_props() -> void:
 	var monolith_pos: Vector3 = _surface_position(LANE_X - 15.0, -116.0, 4.5)
 	var monolith := DesertMonolithScript.create(monolith_pos, Vector3(4.5, 11.0, 4.5), monolith_pos.x + monolith_pos.z)
 	_props_root.add_child(monolith)
-	_finish_ring = _add_collectible(EndlessCollectibleScript.Kind.SKY_RING, _surface_position(16.0, -112.0, 3.8), -PI * 0.5)
+	var ring_xz: Vector2 = EXIT_ORIGIN_XZ + EXIT_DIR_XZ * FINISH_RING_ALONG
+	var ring_yaw: float = atan2(-EXIT_DIR_XZ.x, -EXIT_DIR_XZ.y)
+	_finish_ring = _add_collectible(EndlessCollectibleScript.Kind.SKY_RING, _surface_position(ring_xz.x, ring_xz.y, 3.2), ring_yaw)
 
 
 func _check_collectibles() -> void:
