@@ -882,14 +882,8 @@ func _begin_vector_drag(hit_pos: Vector3) -> void:
 		_sculpt_forward = cam_fwd.normalized() if cam_fwd.length_squared() > 0.001 else Vector3.FORWARD
 	_sculpt_right = _sculpt_forward.cross(Vector3.UP).normalized()
 
-	# Default wall curve bends gently inward to catch the player based on which side they aimed.
-	var side_offset: float = (_sculpt_anchor - global_position).dot(_sculpt_right)
-	if side_offset > 1.8:
-		_sculpt_wall_curve = -0.35
-	elif side_offset < -1.8:
-		_sculpt_wall_curve = 0.35
-	else:
-		_sculpt_wall_curve = 0.0
+	# Reset curve factor cleanly so turn direction alone drives outer-side placement.
+	_sculpt_wall_curve = 0.0
 	_sculpt_ramp_height = 5.0
 	_sculpt_snapped = false
 
@@ -994,25 +988,48 @@ func _update_vector_preview() -> void:
 		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top, sculpt_ramp_half_width)
 
 
-func _build_heading_wall_points() -> PackedVector3Array:
+static func compute_heading_wall_lateral_offset(curve: float, wall_height: float, half_thickness: float = 1.05, player_radius: float = 0.38) -> float:
+	var clamped_rise: float = clampf(wall_height, 0.8, 15.0)
+	var crest_hw: float = maxf(half_thickness * 0.65, 0.55)
+	var slope_run: float = maxf(clamped_rise * 0.58, half_thickness * 2.1)
+	var outer_hw: float = crest_hw + slope_run
+	var tip_outer_hw: float = outer_hw * 0.62
+	var full_offset: float = tip_outer_hw + player_radius + 0.12
+	var blend: float = clampf(-curve / 0.10, -1.0, 1.0)
+	return full_offset * blend
+
+
+static func build_heading_wall_arc(anchor: Vector3, forward: Vector3, curve: float, total_len: float, wall_height: float, sand_terrain: SandTerrain = null, half_thickness: float = 1.05) -> PackedVector3Array:
 	var pts := PackedVector3Array()
 	var steps: int = 18
-	var total_len: float = maxf(sculpt_wall_length, 8.0)
-	var step_len: float = total_len / float(steps)
-	var max_turn_rad: float = deg_to_rad(110.0)
-	var total_turn: float = _sculpt_wall_curve * max_turn_rad
+	var safe_len: float = maxf(total_len, 8.0)
+	var step_len: float = safe_len / float(steps)
+	var total_turn: float = curve * deg_to_rad(110.0)
+	var fwd_flat := Vector3(forward.x, 0.0, forward.z).normalized()
+	if fwd_flat.length_squared() < 0.0001:
+		fwd_flat = Vector3.FORWARD
+	var right: Vector3 = fwd_flat.cross(Vector3.UP).normalized()
+	var lateral_offset: float = compute_heading_wall_lateral_offset(curve, wall_height, half_thickness)
 
-	var cursor: Vector3 = _sculpt_anchor
-	cursor.y = _sand_terrain.get_height_at_world_pos(cursor)
+	var cursor: Vector3 = anchor + right * lateral_offset
+	if sand_terrain != null:
+		cursor = sand_terrain.clamp_world_pos_to_bounds(cursor)
+		cursor.y = sand_terrain.get_height_at_world_pos(cursor)
 	pts.append(cursor)
 
 	for i: int in range(1, steps + 1):
-		var t: float = float(i) / float(steps)
-		var heading: Vector3 = _sculpt_forward.rotated(Vector3.UP, -total_turn * t)
-		cursor = _sand_terrain.clamp_world_pos_to_bounds(cursor + heading * step_len)
-		cursor.y = _sand_terrain.get_height_at_world_pos(cursor)
+		var t: float = (float(i) - 0.5) / float(steps)
+		var heading: Vector3 = fwd_flat.rotated(Vector3.UP, -total_turn * t)
+		cursor = cursor + heading * step_len
+		if sand_terrain != null:
+			cursor = sand_terrain.clamp_world_pos_to_bounds(cursor)
+			cursor.y = sand_terrain.get_height_at_world_pos(cursor)
 		pts.append(cursor)
 	return pts
+
+
+func _build_heading_wall_points() -> PackedVector3Array:
+	return build_heading_wall_arc(_sculpt_anchor, _sculpt_forward, _sculpt_wall_curve, sculpt_wall_length, sculpt_wall_height, _sand_terrain, 1.05)
 
 
 func _commit_vector_drag() -> void:

@@ -24,7 +24,7 @@ const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
 const LANE_X: float = -24.0
 const RAMP_ANCHOR_XZ := Vector2(LANE_X, 15.0)
 const RAMP_TARGET_HEIGHT: float = 3.0
-const WALL_ANCHOR_XZ := Vector2(LANE_X - 2.2, -31.0)
+const WALL_ANCHOR_XZ := Vector2(LANE_X, -31.0)
 const WALL_TARGET_CURVE: float = 0.64 # ~70 deg right bend
 
 var _stage: int = Stage.APPROACH_CHASM
@@ -398,9 +398,14 @@ func _rebuild_props() -> void:
 	)
 	for i: int in range(2, wall_pts.size() - 2, 2):
 		var wp: Vector3 = wall_pts[i]
-		# Offset slightly inward (right of wall) and up along the riding face
-		var right_inward := Vector3(1.8, 0.0, 1.2)
-		var pos := Vector3(wp.x + right_inward.x, _sand_terrain.get_height_at_world_pos(wp) + 3.6, wp.z + right_inward.z)
+		var prev_p: Vector3 = wall_pts[i - 1]
+		var next_p: Vector3 = wall_pts[i + 1]
+		var tangent := Vector3(next_p.x - prev_p.x, 0.0, next_p.z - prev_p.z).normalized()
+		if tangent.length_squared() < 0.0001:
+			tangent = Vector3(0.0, 0.0, -1.0)
+		var inward: Vector3 = tangent.cross(Vector3.UP).normalized() * signf(WALL_TARGET_CURVE)
+		var crystal_xz: Vector3 = wp + inward * 2.6
+		var pos := Vector3(crystal_xz.x, _sand_terrain.get_height_at_world_pos(crystal_xz) + 3.6, crystal_xz.z)
 		var c = EndlessCollectibleScript.new()
 		c.setup(EndlessCollectibleScript.Kind.CRYSTAL, pos, 0.0)
 		_props_root.add_child(c)
@@ -513,18 +518,8 @@ func _show_wall_ghost(anchor: Vector3, forward: Vector3, curve: float) -> void:
 
 
 func _compute_wall_arc(anchor: Vector3, forward: Vector3, curve: float, total_len: float) -> PackedVector3Array:
-	var pts := PackedVector3Array()
-	var steps: int = 18
-	var step_len: float = total_len / float(steps)
-	var total_turn: float = curve * deg_to_rad(110.0)
-	var cursor: Vector3 = anchor
-	pts.append(cursor)
-	for i: int in range(1, steps + 1):
-		var t: float = float(i) / float(steps)
-		var dir: Vector3 = forward.rotated(Vector3.UP, -total_turn * t)
-		cursor = cursor + dir * step_len
-		pts.append(cursor)
-	return pts
+	var wall_h: float = _player.sculpt_wall_height if _player != null else 9.5
+	return Player.build_heading_wall_arc(anchor, forward, curve, total_len, wall_h, null, 1.05)
 
 
 func _hide_ghost() -> void:
