@@ -66,7 +66,7 @@ func _draw() -> void:
 	elif charging:
 		status = "蓄力 %d%% · %.2fs" % [int(round(charge * 100.0)), charge_time * (1.0 - charge)]
 	else:
-		status = "右键按住蓄力"
+		status = "左键按住蓄力"
 	var status_color: Color = GOLD if wave_ready else Color(0.62, 0.80, 0.86)
 	draw_string(font, Vector2(0.0, 11.0), status, HORIZONTAL_ALIGNMENT_RIGHT, w, 12, status_color)
 
@@ -92,4 +92,4 @@ func _draw() -> void:
 	draw_string(font, Vector2(0.0, 38.0), "动能代偿 %d%%" % int(round(kinetic * 100.0)), HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.62, 0.80, 0.86))
 	var burst_hint: String = "瞬发区" if kinetic >= BURST_ZONE else "滑铲蓄速"
 	draw_string(font, Vector2(0.0, 38.0), burst_hint, HORIZONTAL_ALIGNMENT_RIGHT, w, 12, Color(0.45, 0.62, 0.68))
-	draw_string(font, Vector2(0.0, 60.0), "右键蓄力发射 · 高蓄力一炮轰碎完整磁体 · 高速滑行缩短蓄力", HORIZONTAL_ALIGNMENT_CENTER, w, 11, Color(0.40, 0.56, 0.62))
+	draw_string(font, Vector2(0.0, 60.0), "左键蓄力发射 · 高蓄力一炮轰碎完整磁体 · 高速滑行缩短蓄力", HORIZONTAL_ALIGNMENT_CENTER, w, 11, Color(0.40, 0.56, 0.62))

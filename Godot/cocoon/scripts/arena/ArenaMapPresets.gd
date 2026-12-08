@@ -48,10 +48,8 @@ func height_at(x: float, z: float) -> float:
 	match id:
 		MapId.CRATER_BOWL:
 			var mound := 2.8 * (1.0 - smoothstep(0.0, 22.0, radius))
-			var bowl := 22.0 * smoothstep(28.0, 110.0, radius)
-			var rim := 20.0 * smoothstep(76.0, 109.0, radius)
-			rim *= (1.0 - 0.82 * smoothstep(112.0, 144.0, radius)) * _rim_fraction(atan2(z, x))
-			return 2.1 + mound + bowl + rim + 0.38 * sin(x * 0.065) * cos(z * 0.08)
+			var bowl := 20.0 * smoothstep(32.0, 118.0, radius)
+			return 2.1 + mound + bowl + 0.38 * sin(x * 0.065) * cos(z * 0.08)
 		MapId.SPIRAL_MESA:
 			var spiral := _spiral_radius(radius, atan2(z, x))
 			var angle := atan2(z, x)
@@ -74,10 +72,8 @@ func is_magnetized(x: float, z: float) -> bool:
 	var radius := Vector2(x, z).length()
 	match id:
 		MapId.CRATER_BOWL:
-			# Outside the fractured rim, the radial bowl and ripples together are below 0.45.
-			var rim := radius >= 72.0 and _rim_fraction(atan2(z, x)) > 0.0
 			var strip := absf(x - 9.0 * sin(z * 0.046)) < 3.6 and cos(z * 0.125) > -0.20
-			return rim or strip
+			return strip
 		MapId.SPIRAL_MESA:
 			var spiral := _spiral_radius(radius, atan2(z, x))
 			var angle := atan2(z, x)
@@ -116,9 +112,9 @@ func _build_crater() -> void:
 		Vector4(-34, 12, -98, 4), Vector4(55, 13, -84, 5),
 	])
 	magnet_spawns.assign([
-		Vector2(25, 0), Vector2(-25, 0), Vector2(0, -25),
-		Vector2(18, 22), Vector2(-18, 22),
-		Vector2(0, 48), Vector2(-42, -24), Vector2(42, -24),
+		Vector2(36, 0), Vector2(-36, 0), Vector2(0, -36),
+		Vector2(26, 26), Vector2(-26, 26),
+		Vector2(0, 62), Vector2(-60, -34), Vector2(60, -34),
 	])
 
 
