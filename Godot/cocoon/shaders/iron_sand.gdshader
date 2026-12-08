@@ -90,6 +90,7 @@ void vertex() {
 }
 
 void fragment() {
+	float hardened = clamp(UV2.x, 0.0, 1.0);
 	float unstable = clamp(UV2.y, 0.0, 1.0);
 	float mag = clamp(COLOR.r, 0.0, 1.0);
 	float mag_edge = clamp(COLOR.g, 0.0, 1.0);
@@ -206,5 +207,17 @@ void fragment() {
 	float u_pulse = 0.68 + 0.32 * sin(TIME * 11.0 + world_pos.y * 5.0);
 	vec3 unstable_col = mix(unstable_core_color, unstable_crack_color, crack);
 	vec3 unstable_emission = unstable_col * unstable * (0.22 + fresnel * 1.5 + mag_edge * 0.8 + crack * 4.6) * u_pulse;
-	EMISSION = em_emission + power_emission + sun_glint_color * sand_glint + unstable_emission;
+	vec2 plate_uv = vec2(sample_pos.x + sample_pos.y * 0.68, sample_pos.z - sample_pos.y * 0.73) * 1.55;
+	plate_uv.x += mod(floor(plate_uv.y), 2.0) * 0.5;
+	vec2 plate_cell = fract(plate_uv);
+	vec2 plate_edge = min(plate_cell, 1.0 - plate_cell);
+	float edge_dist = min(plate_edge.x, plate_edge.y);
+	float seam = 1.0 - smoothstep(0.018, 0.034, edge_dist);
+	float bevel = smoothstep(0.025, 0.045, edge_dist) * (1.0 - smoothstep(0.045, 0.072, edge_dist));
+	vec3 forged_albedo = vec3(0.27, 0.23, 0.20) * (1.0 - seam * 0.64 + bevel * 0.42);
+	vec3 forged_emission = vec3(1.0, 0.56, 0.14) * (0.045 + fresnel * 1.05 + mag_edge * 0.68 + bevel * 0.24 + contour_line * 0.44);
+	ALBEDO = mix(ALBEDO, forged_albedo, hardened);
+	METALLIC = mix(METALLIC, 0.88, hardened);
+	ROUGHNESS = mix(ROUGHNESS, 0.25, hardened);
+	EMISSION = mix(em_emission + power_emission + sun_glint_color * sand_glint + unstable_emission, forged_emission, hardened);
 }

@@ -57,7 +57,24 @@ var _chain_glow: StandardMaterial3D
 var _console_parts: Dictionary = {}
 var _console_pos := Vector3.ZERO
 var _has_console := false
+const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
+const MAG_TUNING := {
+	"mag_gun_pull_accel": ["牵引加速度", 10.0, 100.0, 1.0, "m/s²"],
+	"mag_gun_max_speed": ["径向速度上限", 10.0, 65.0, 1.0, "m/s"],
+	"mag_gun_range": ["锁定射程", 15.0, 100.0, 1.0, "m"],
+	"mag_gun_detach_distance": ["自动脱离距离", 1.5, 9.0, 0.1, "m"],
+}
+
 var _console_open := false
+var _console_panel: PanelContainer
+var _equipment_panel: PanelContainer
+var _equipment_from_console := false
+var _equipment_checks: Dictionary = {}
+var _equipment_selectors: Dictionary = {}
+var _equipment_close: Button
+var _mag_tuning_controls: Dictionary = {}
+var _weapon_labels: Array[Label] = []
+var _equipment_shortcuts: Label
 var _console_anim_time := 0.0
 var _bug_rate_scale: float = BUG_DEFAULT_RATE_SCALE
 
@@ -103,6 +120,7 @@ func _ready() -> void:
 	_player.set_sand_terrain(_sand_terrain)
 	_player.set_sound_manager(_sound)
 	_player.sand_sliced.connect(_on_sand_sliced)
+	_player.target_prompt_changed.connect(_on_weapon_prompt)
 	_player.reset_requested.connect(_restart)
 	_player.sculpt_preview_changed.connect(_on_preview_changed)
 	_pause_menu.resume_requested.connect(_set_pause_open.bind(false))
@@ -111,6 +129,10 @@ func _ready() -> void:
 	_pause_menu.set_slowmo_option(true, _slowmo_enabled)
 	_build_hud()
 	_build_console_panel()
+	var loadout = _player.get_equipment_loadout()
+	loadout.loadout_changed.connect(_refresh_equipment_controls)
+	loadout.active_weapon_changed.connect(func(_id: StringName) -> void: _refresh_equipment_controls())
+	_refresh_equipment_controls()
 	_load_map(Presets.MapId.CRATER_BOWL)
 
 
@@ -128,6 +150,16 @@ func _input(event: InputEvent) -> void:
 		if key == KEY_ESCAPE:
 			_pause_menu.close_settings()
 			get_viewport().set_input_as_handled()
+		return
+	var equipment_pressed := event.is_action_pressed("equipment_menu")
+	if _equipment_panel.visible:
+		if equipment_pressed or key == KEY_ESCAPE:
+			_close_equipment_panel()
+			get_viewport().set_input_as_handled()
+		return
+	if equipment_pressed and not _paused:
+		_open_equipment_panel()
+		get_viewport().set_input_as_handled()
 		return
 	var interact_pressed := event.is_action_pressed("interact")
 	if _console_open:
@@ -310,6 +342,7 @@ func _refresh_console_shortcuts() -> void:
 	var binding := UserSettings.get_action_binding_text(&"interact")
 	_interact_prompt.text = "[%s] 打开战场控制台" % binding
 	_console_hint.text = "调整战场实时参数 · 按 [%s] 或 [ESC] 关闭" % binding
+	_refresh_weapon_bar()
 
 
 func _is_near_console() -> bool:
@@ -328,6 +361,8 @@ func _set_console_open(open: bool) -> void:
 		_refresh_console_labels()
 	_console_open = open
 	_console_layer.visible = open
+	_console_panel.show()
+	_equipment_panel.hide()
 	Engine.time_scale = 1.0
 	get_tree().paused = open
 	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
@@ -706,12 +741,13 @@ func _build_hud() -> void:
 	_crosshair.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	_boost_aim_hint = _label(root, "爆破推进", 13, GOLD)
+	_boost_aim_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_boost_aim_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_boost_aim_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
 	_boost_aim_hint.offset_top = 18.0
 	_boost_aim_hint.hide()
-	var hint := _label(root, "左键塑形 · 右键蓄力动能炮(高蓄力直碎完整磁体) · F1-F3 切图 · R 重置 · Q 慢放 · ESC 菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键塑形 · 右键使用武器 · F1-F3 切图 · R 重置 · Q 慢放 · ESC 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	_interact_prompt = _label(root, "", 18, CYAN)
@@ -743,6 +779,19 @@ func _build_hud() -> void:
 	var hitmarker := ArenaHitmarker.new()
 	root.add_child(hitmarker)
 	_player.hitmarker_triggered.connect(hitmarker.trigger)
+
+	var weapon_bar := VBoxContainer.new()
+	weapon_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(weapon_bar)
+	weapon_bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	weapon_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	weapon_bar.position += Vector2(22, -116)
+	var slots := HBoxContainer.new()
+	slots.add_theme_constant_override("separation", 12)
+	weapon_bar.add_child(slots)
+	for i in range(3):
+		_weapon_labels.append(_label(slots, "", 16, Color.WHITE))
+	_equipment_shortcuts = _label(weapon_bar, "", 13, Color(0.74, 0.84, 0.86))
 
 	_fade = ColorRect.new()
 	_fade.color = Color(0.045, 0.027, 0.024, 0.0)
@@ -779,10 +828,17 @@ func _build_console_panel() -> void:
 	style.content_margin_bottom = 20
 	panel.add_theme_stylebox_override("panel", style)
 	center.add_child(panel)
+	_console_panel = panel
+	_build_equipment_panel(center, style)
 
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(460, 520)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 5)
-	panel.add_child(rows)
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(rows)
 	_label(rows, "战场控制台", 22, CYAN)
 	_console_hint = _label(rows, "", 13, Color(0.74, 0.84, 0.86))
 	_refresh_console_shortcuts()
@@ -862,6 +918,18 @@ func _build_console_panel() -> void:
 		_refresh_console_labels()
 	)
 	_sync_explosion_boost_controls()
+	_console_rows.add_child(HSeparator.new())
+	_label(_console_rows, "磁力枪", 16, CYAN)
+	for stat: String in MAG_TUNING:
+		var spec: Array = MAG_TUNING[stat]
+		var value_label := Label.new()
+		var slider := _add_console_slider(_console_rows, spec[0], value_label, spec[1], spec[2], spec[3])
+		_mag_tuning_controls[stat] = {"slider": slider, "value_label": value_label}
+		slider.value_changed.connect(func(value: float) -> void:
+			_set_mag_tuning(stat, value)
+			_refresh_mag_tuning()
+		)
+	_refresh_mag_tuning()
 	rows.add_child(HSeparator.new())
 
 	var footer := HBoxContainer.new()
@@ -872,6 +940,10 @@ func _build_console_panel() -> void:
 	reset.text = "恢复默认"
 	reset.pressed.connect(_reset_console_defaults)
 	footer.add_child(reset)
+	var equipment := Button.new()
+	equipment.text = "打开装备配置"
+	equipment.pressed.connect(_open_equipment_panel)
+	footer.add_child(equipment)
 	var close := Button.new()
 	close.text = "关闭"
 	close.pressed.connect(_set_console_open.bind(false))
@@ -901,6 +973,7 @@ func _add_console_slider(parent: VBoxContainer, caption: String, value_label: La
 func _reset_console_defaults() -> void:
 	_bug_rate_slider.value = BUG_DEFAULT_RATE_SCALE
 	ArenaPhysicsConfig.reset_defaults()
+	_refresh_mag_tuning()
 	_sync_explosion_boost_controls()
 	_refresh_console_labels()
 
@@ -945,6 +1018,14 @@ func _label(parent: Control, caption: String, font_size: int, color: Color) -> L
 	return label
 
 
+func _on_weapon_prompt(message: String) -> void:
+	match message:
+		"钢化完成 · 持久磁体", "钢化磁体 · 无法摧毁":
+			_show_feedback(message, GOLD)
+		"解除钢化 · 恢复普通磁体":
+			_show_feedback(message, CYAN)
+
+
 func _show_feedback(message: String, color: Color) -> void:
 	_feedback.text = message
 	_feedback.add_theme_color_override("font_color", color)
@@ -953,12 +1034,12 @@ func _show_feedback(message: String, color: Color) -> void:
 
 
 func _update_hud() -> void:
-	var boost_aim := _player.is_explosion_boost_aim_ready() and not _paused and not _console_open
-	var crosshair_text := "◎" if boost_aim else "+"
-	if _crosshair.text != crosshair_text:
-		_crosshair.text = crosshair_text
-		_crosshair.add_theme_color_override("font_color", GOLD if boost_aim else Color(0.9, 0.98, 1.0, 0.85))
-	_boost_aim_hint.visible = boost_aim
+	var aim := _player.get_weapon_aim_hint()
+	_crosshair.text = aim.crosshair
+	_crosshair.add_theme_color_override("font_color", aim.color)
+	_boost_aim_hint.text = aim.text
+	_boost_aim_hint.add_theme_color_override("font_color", aim.color)
+	_boost_aim_hint.visible = not aim.text.is_empty() and not _paused and not _console_open
 
 	var data := _player.get_movement_telemetry()
 	var state := "地面" if bool(data.get("on_floor", false)) else "腾空"
@@ -986,3 +1067,148 @@ func _update_hud() -> void:
 		_rings_taken, _preset.rings.size(), _crystals_taken, _preset.crystals.size(),
 		_gates_broken, _gates.size(), _chain_taken, _chain.size(), timer,
 	]
+
+func _refresh_weapon_bar() -> void:
+	var loadout = _player.get_equipment_loadout()
+	for slot in range(_weapon_labels.size()):
+		var label := _weapon_labels[slot]
+		label.visible = slot < loadout.equipped_weapons.size()
+		if label.visible:
+			var item := EquipmentRegistry.get_item(loadout.equipped_weapons[slot])
+			var active: bool = slot == loadout.active_weapon_index
+			label.text = "[%d] %s" % [slot + 4, item.name]
+			label.add_theme_color_override("font_color", item.color if active else Color(0.63, 0.70, 0.74))
+	_equipment_shortcuts.text = "配件 %d/2  ·  [%s] 切枪  ·  [%s] 装备" % [
+		loadout.equipped_modifiers.size(), UserSettings.get_action_binding_text(&"weapon_cycle"),
+		UserSettings.get_action_binding_text(&"equipment_menu"),
+	]
+
+
+func _build_equipment_panel(center: CenterContainer, style: StyleBoxFlat) -> void:
+	_equipment_panel = PanelContainer.new()
+	_equipment_panel.add_theme_stylebox_override("panel", style)
+	center.add_child(_equipment_panel)
+	_equipment_panel.hide()
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 7)
+	_equipment_panel.add_child(rows)
+	_label(rows, "装备配置测试界面", 22, CYAN)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(460, 420)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rows.add_child(scroll)
+	var items := VBoxContainer.new()
+	items.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(items)
+	var titles := ["武器", "笔刷", "配件 · 最多两件"]
+	for category in [EquipmentRegistry.Category.WEAPON, EquipmentRegistry.Category.BRUSH, EquipmentRegistry.Category.MODIFIER]:
+		items.add_child(HSeparator.new())
+		_label(items, titles[category], 16, CYAN)
+		for id in EquipmentRegistry.get_ids(category):
+			var entry := EquipmentRegistry.get_item(id)
+			var line := HBoxContainer.new()
+			items.add_child(line)
+			var check := CheckBox.new()
+			check.text = entry.name
+			line.add_child(check)
+			_equipment_checks[id] = check
+			check.toggled.connect(_toggle_equipment.bind(id))
+			var description := _label(line, entry.short_desc, 12, Color(0.74, 0.84, 0.86))
+			description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			if category == EquipmentRegistry.Category.WEAPON:
+				var pick := Button.new()
+				pick.pressed.connect(_select_equipment_weapon.bind(id))
+				line.add_child(pick)
+				_equipment_selectors[id] = pick
+	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_END
+	rows.add_child(footer)
+	var reset := Button.new()
+	reset.text = "恢复默认"
+	reset.pressed.connect(_player.get_equipment_loadout().reset_defaults)
+	footer.add_child(reset)
+	_equipment_close = Button.new()
+	_equipment_close.text = "返回"
+	_equipment_close.pressed.connect(_close_equipment_panel)
+	footer.add_child(_equipment_close)
+
+
+func _toggle_equipment(equipped: bool, id: StringName) -> void:
+	var loadout = _player.get_equipment_loadout()
+	match EquipmentRegistry.get_item(id).category:
+		EquipmentRegistry.Category.WEAPON:
+			loadout.set_weapon_equipped(id, equipped)
+		EquipmentRegistry.Category.BRUSH:
+			loadout.set_brush_equipped(id, equipped)
+		EquipmentRegistry.Category.MODIFIER:
+			loadout.set_modifier_equipped(id, equipped)
+	_refresh_equipment_controls()
+
+
+func _select_equipment_weapon(id: StringName) -> void:
+	_player.select_weapon_by_id(id)
+
+
+func _refresh_equipment_controls() -> void:
+	var loadout = _player.get_equipment_loadout()
+	for id: StringName in _equipment_checks:
+		var check: CheckBox = _equipment_checks[id]
+		match EquipmentRegistry.get_item(id).category:
+			EquipmentRegistry.Category.WEAPON:
+				var equipped: bool = id in loadout.equipped_weapons
+				var active := id == _player.get_active_weapon_id()
+				check.set_pressed_no_signal(equipped)
+				check.disabled = equipped and loadout.equipped_weapons.size() == 1
+				var select: Button = _equipment_selectors[id]
+				select.disabled = not equipped or active
+				select.text = "使用中" if active else "切换"
+			EquipmentRegistry.Category.BRUSH:
+				var equipped: bool = id in loadout.equipped_brushes
+				check.set_pressed_no_signal(equipped)
+				check.disabled = equipped and loadout.equipped_brushes.size() == 1
+			EquipmentRegistry.Category.MODIFIER:
+				var equipped: bool = id in loadout.equipped_modifiers
+				check.set_pressed_no_signal(equipped)
+				check.disabled = not equipped and loadout.equipped_modifiers.size() >= 2
+	_refresh_weapon_bar()
+
+
+func _open_equipment_panel() -> void:
+	_equipment_from_console = _console_open
+	if not _console_open:
+		_set_console_open(true)
+	_console_panel.hide()
+	_equipment_panel.show()
+	_refresh_equipment_controls()
+	_equipment_close.grab_focus()
+
+
+func _close_equipment_panel() -> void:
+	_equipment_panel.hide()
+	_console_panel.show()
+	if _equipment_from_console:
+		_bug_rate_slider.grab_focus()
+	else:
+		_set_console_open(false)
+
+
+func _set_mag_tuning(stat: String, value: float) -> void:
+	match stat:
+		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel = value
+		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed = value
+		"mag_gun_range": ArenaPhysicsConfig.mag_gun_range = value
+		"mag_gun_detach_distance": ArenaPhysicsConfig.mag_gun_detach_distance = value
+
+
+func _refresh_mag_tuning() -> void:
+	var values := {
+		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel,
+		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed,
+		"mag_gun_range": ArenaPhysicsConfig.mag_gun_range,
+		"mag_gun_detach_distance": ArenaPhysicsConfig.mag_gun_detach_distance,
+	}
+	for stat: String in _mag_tuning_controls:
+		var control: Dictionary = _mag_tuning_controls[stat]
+		control.slider.set_value_no_signal(values[stat])
+		control.value_label.text = "%.1f %s" % [values[stat], MAG_TUNING[stat][4]]

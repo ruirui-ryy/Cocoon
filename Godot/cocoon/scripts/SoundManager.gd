@@ -1,6 +1,10 @@
 class_name SoundManager
 extends Node
 
+var _equipment_clips: Dictionary = {}
+var _mag_tether_player: AudioStreamPlayer
+var _mag_tether_clip: AudioStreamWAV
+
 const SAMPLE_RATE: int = 22050
 
 const SILENT_DB: float = -60.0
@@ -128,6 +132,7 @@ func set_vacuum_loop(active: bool) -> void:
 
 
 func stop_loops() -> void:
+	set_mag_tether_loop(false)
 	_charge_active = false
 	if is_instance_valid(_charge_player):
 		_charge_player.stop()
@@ -215,6 +220,10 @@ func play_ring_boost() -> void:
 
 
 func _setup_players() -> void:
+	_mag_tether_player = AudioStreamPlayer.new()
+	_mag_tether_player.stream = _mag_tether_clip
+	_mag_tether_player.volume_db = -25.0
+	add_child(_mag_tether_player)
 	_charge_player = AudioStreamPlayer.new()
 	_charge_player.volume_db = SILENT_DB
 	add_child(_charge_player)
@@ -270,6 +279,18 @@ func _synthesize_all_clips() -> void:
 	_clip_cannon_charge_loop = _make_cannon_charge_loop(1.0)
 	_clip_charge_ready = _make_charge_ready_clip(0.15)
 	_clip_shatter_shotgun = _make_shatter_shotgun_clip(0.42)
+	_equipment_clips[&"forge"] = _make_equipment_chirp(0.33, 165.0, 330.0, 0.58)
+	_equipment_clips[&"cool"] = _make_equipment_chirp(0.27, 580.0, 135.0, 0.16)
+	_equipment_clips[&"ricochet"] = _make_equipment_chirp(0.23, 960.0, 570.0, 0.77)
+	_equipment_clips[&"latch"] = _make_equipment_chirp(0.17, 220.0, 710.0, 0.18)
+	_equipment_clips[&"release"] = _make_equipment_chirp(0.16, 390.0, 82.0, 0.09)
+	var hum := PackedFloat32Array()
+	hum.resize(SAMPLE_RATE)
+	for i in range(hum.size()):
+		var t := float(i) / SAMPLE_RATE
+		var beat := 0.78 + sin(TAU * 11.0 * t) * 0.22
+		hum[i] = (sin(TAU * 96.0 * t) * 0.40 + sin(TAU * 248.0 * t) * 0.15) * beat
+	_mag_tether_clip = _build_wav(hum, true)
 	_clip_armor_break = _make_armor_break_clip(0.34)
 	_clip_throw = _make_throw_clip(0.24)
 	_clip_hit_tick = _make_hit_tick_clip(0.05)
@@ -770,4 +791,51 @@ func _make_throw_clip(duration: float) -> AudioStreamWAV:
 		var env: float = minf(p * 32.0, 1.0) * pow(1.0 - p, 1.4)
 		lp = lerpf(lp, _rng.randf_range(-1.0, 1.0), 0.22)
 		samples[i] = clampf((sin(phase) * 0.6 + lp * 0.55) * env, -0.95, 0.95)
+	return _build_wav(samples, false)
+
+func play_harden_forge() -> void:
+	_play_oneshot(_equipment_clips.get(&"forge"), -8.0, 1.0)
+
+
+func play_harden_release() -> void:
+	_play_oneshot(_equipment_clips.get(&"cool"), -10.0, 1.0)
+
+
+func play_harden_ricochet() -> void:
+	_play_oneshot(_equipment_clips.get(&"ricochet"), -7.0, 1.0)
+
+
+func play_mag_latch() -> void:
+	_play_oneshot(_equipment_clips.get(&"latch"), -9.0, 1.0)
+
+
+func play_mag_release() -> void:
+	_play_oneshot(_equipment_clips.get(&"release"), -12.0, 1.0)
+
+
+func set_mag_tether_loop(active: bool, tension: float = 0.5) -> void:
+	if not is_instance_valid(_mag_tether_player):
+		return
+	if not active:
+		if _mag_tether_player.playing:
+			_mag_tether_player.stop()
+		return
+	var load := clampf(tension, 0.0, 1.0)
+	_mag_tether_player.volume_db = lerpf(-28.0, -19.0, load)
+	_mag_tether_player.pitch_scale = lerpf(0.82, 1.24, load)
+	if not _mag_tether_player.playing:
+		_mag_tether_player.play()
+
+
+func _make_equipment_chirp(duration: float, start_hz: float, end_hz: float, metal: float) -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	samples.resize(roundi(duration * SAMPLE_RATE))
+	var phase := 0.0
+	for i in range(samples.size()):
+		var t := float(i) / SAMPLE_RATE
+		var progress := t / duration
+		phase += TAU * lerpf(start_hz, end_hz, progress) / SAMPLE_RATE
+		var envelope := minf(t * 330.0, 1.0) * exp(-progress * 5.0) * (1.0 - progress)
+		var harmonics := sin(phase * 2.47) * 0.32 + sin(phase * 4.19) * 0.21
+		samples[i] = (sin(phase) * 0.73 + harmonics * metal) * envelope
 	return _build_wav(samples, false)

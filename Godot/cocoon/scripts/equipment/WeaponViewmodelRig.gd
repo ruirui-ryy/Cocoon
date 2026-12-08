@@ -1,0 +1,476 @@
+extends Node3D
+
+const KINETIC := &"kinetic_cannon"
+const HARDENING := &"hardening_gun"
+const MAGNETIC := &"magnetic_gun"
+
+var _requested_weapon := KINETIC
+var _shown_weapon := KINETIC
+var _deployment := 0.0
+var _time := 0.0
+var _pose_action := 0.0
+var _coil_speed := 1.0
+var _coil_angle := 0.0
+var _models: Dictionary = {}
+var _muzzles: Dictionary = {}
+var _jaws: Array[Node3D] = []
+var _mag_coils: Array[Node3D] = []
+var _forge_core: StandardMaterial3D
+var _mag_core: StandardMaterial3D
+var _field: MeshInstance3D
+var _beam := ImmediateMesh.new()
+var _beam_instance: MeshInstance3D
+var _beam_outer: StandardMaterial3D
+var _beam_inner: StandardMaterial3D
+
+var _shoulder_rig: Node3D
+var _shoulder_barrel: Node3D
+var _shoulder_core_mat: StandardMaterial3D
+var _shoulder_ring_pivots: Array[Node3D] = []
+var _shoulder_fins: Array[MeshInstance3D] = []
+var _shoulder_recoil: float = 0.0
+var _shoulder_charge_visual: float = 0.0
+
+func _shoulder_part(mesh: Mesh, mat: Material, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, parent: Node3D = null) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if parent == null:
+		_shoulder_rig.add_child(mi)
+	else:
+		parent.add_child(mi)
+	return mi
+
+
+func _build_shoulder_cannon() -> void:
+	_shoulder_rig = Node3D.new()
+	_shoulder_rig.name = "ShoulderCannonRig"
+	_shoulder_rig.position = Vector3(-0.63, -0.73, -0.38)
+	_shoulder_rig.rotation = Vector3(-0.54, 0.30, 0.36)
+	_shoulder_rig.scale = Vector3.ONE * 0.62
+	_shoulder_rig.visible = false
+	add_child(_shoulder_rig)
+
+	var dark: StandardMaterial3D = StandardMaterial3D.new()
+	dark.albedo_color = Color(0.075, 0.088, 0.11)
+	dark.metallic = 0.88
+	dark.roughness = 0.28
+
+	var steel: StandardMaterial3D = StandardMaterial3D.new()
+	steel.albedo_color = Color(0.215, 0.245, 0.285)
+	steel.metallic = 0.94
+	steel.roughness = 0.22
+
+	var rubber: StandardMaterial3D = StandardMaterial3D.new()
+	rubber.albedo_color = Color(0.035, 0.04, 0.05)
+	rubber.roughness = 0.78
+
+	_shoulder_core_mat = StandardMaterial3D.new()
+	_shoulder_core_mat.albedo_color = Color(0.30, 0.88, 1.0)
+	_shoulder_core_mat.emission_enabled = true
+	_shoulder_core_mat.emission = Color(0.30, 0.88, 1.0)
+	_shoulder_core_mat.emission_energy_multiplier = 2.2
+
+	# Hydraulic folding mount, anchored off the left edge of the frame.
+	var hub_mesh: CylinderMesh = CylinderMesh.new()
+	hub_mesh.top_radius = 0.042
+	hub_mesh.bottom_radius = 0.042
+	hub_mesh.height = 0.06
+	hub_mesh.radial_segments = 18
+	_shoulder_part(hub_mesh, steel, Vector3(-0.058, -0.052, 0.09), Vector3(0.0, 0.0, 90.0))
+
+	var arm_mesh: BoxMesh = BoxMesh.new()
+	arm_mesh.size = Vector3(0.05, 0.048, 0.22)
+	_shoulder_part(arm_mesh, dark, Vector3(-0.048, -0.018, 0.015), Vector3(0.0, 14.0, 0.0))
+
+	var brace_mesh: BoxMesh = BoxMesh.new()
+	brace_mesh.size = Vector3(0.02, 0.11, 0.05)
+	_shoulder_part(brace_mesh, steel, Vector3(-0.082, -0.062, 0.105), Vector3(0.0, 0.0, -20.0))
+
+	var cable_mesh: CylinderMesh = CylinderMesh.new()
+	cable_mesh.top_radius = 0.011
+	cable_mesh.bottom_radius = 0.011
+	cable_mesh.height = 0.14
+	cable_mesh.radial_segments = 10
+	_shoulder_part(cable_mesh, rubber, Vector3(-0.072, -0.058, 0.135), Vector3(0.0, 0.0, 68.0))
+
+	# Receivers: two stacked plates read as a heavy breech.
+	var receiver_mesh: BoxMesh = BoxMesh.new()
+	receiver_mesh.size = Vector3(0.155, 0.125, 0.30)
+	_shoulder_part(receiver_mesh, dark, Vector3.ZERO)
+
+	var breech_mesh: BoxMesh = BoxMesh.new()
+	breech_mesh.size = Vector3(0.125, 0.098, 0.035)
+	_shoulder_part(breech_mesh, steel, Vector3(0.0, 0.0, 0.158))
+
+	var rail_mesh: BoxMesh = BoxMesh.new()
+	rail_mesh.size = Vector3(0.05, 0.018, 0.33)
+	_shoulder_part(rail_mesh, steel, Vector3(0.0, 0.073, -0.012))
+
+	var sight_mesh: BoxMesh = BoxMesh.new()
+	sight_mesh.size = Vector3(0.028, 0.026, 0.05)
+	_shoulder_part(sight_mesh, dark, Vector3(0.0, 0.094, -0.12))
+
+	for side: float in [-1.0, 1.0]:
+		var plate_mesh: BoxMesh = BoxMesh.new()
+		plate_mesh.size = Vector3(0.012, 0.085, 0.235)
+		_shoulder_part(plate_mesh, steel, Vector3(0.083 * side, 0.0, -0.012))
+
+	var canister_mesh: CylinderMesh = CylinderMesh.new()
+	canister_mesh.top_radius = 0.028
+	canister_mesh.bottom_radius = 0.028
+	canister_mesh.height = 0.13
+	canister_mesh.radial_segments = 14
+	_shoulder_part(canister_mesh, rubber, Vector3(0.0, -0.079, -0.145), Vector3(90.0, 0.0, 0.0))
+
+	# Barrel shroud with ribs, then the sliding inner barrel that compresses on charge.
+	var shroud_mesh: CylinderMesh = CylinderMesh.new()
+	shroud_mesh.top_radius = 0.05
+	shroud_mesh.bottom_radius = 0.054
+	shroud_mesh.height = 0.29
+	shroud_mesh.radial_segments = 20
+	_shoulder_part(shroud_mesh, dark, Vector3(0.0, 0.006, -0.31), Vector3(90.0, 0.0, 0.0))
+
+	for i: int in range(3):
+		var rib_mesh: BoxMesh = BoxMesh.new()
+		rib_mesh.size = Vector3(0.112, 0.014, 0.018)
+		_shoulder_part(rib_mesh, steel, Vector3(0.0, 0.006, -0.235 - 0.075 * float(i)))
+
+	_shoulder_barrel = Node3D.new()
+	_shoulder_barrel.name = "Barrel"
+	_shoulder_barrel.position = Vector3(0.0, 0.006, -0.44)
+	_shoulder_rig.add_child(_shoulder_barrel)
+
+	var tube_mesh: CylinderMesh = CylinderMesh.new()
+	tube_mesh.top_radius = 0.030
+	tube_mesh.bottom_radius = 0.032
+	tube_mesh.height = 0.22
+	tube_mesh.radial_segments = 18
+	_shoulder_part(tube_mesh, steel, Vector3.ZERO, Vector3(90.0, 0.0, 0.0), _shoulder_barrel)
+
+	var brake_mesh: CylinderMesh = CylinderMesh.new()
+	brake_mesh.top_radius = 0.058
+	brake_mesh.bottom_radius = 0.05
+	brake_mesh.height = 0.055
+	brake_mesh.radial_segments = 18
+	_shoulder_part(brake_mesh, dark, Vector3(0.0, 0.0, -0.115), Vector3(90.0, 0.0, 0.0), _shoulder_barrel)
+
+	for vent: float in [-1.0, 1.0]:
+		var vent_mesh: BoxMesh = BoxMesh.new()
+		vent_mesh.size = Vector3(0.09, 0.012, 0.03)
+		_shoulder_part(vent_mesh, steel, Vector3(0.0, 0.032 * vent, -0.118), Vector3.ZERO, _shoulder_barrel)
+
+	# Segmented accelerator coils: low ring count so the spin actually reads.
+	for i: int in range(3):
+		var pivot: Node3D = Node3D.new()
+		pivot.name = "Coil%d" % i
+		pivot.position = Vector3(0.0, 0.006, -0.275 - 0.062 * float(i))
+		_shoulder_rig.add_child(pivot)
+		var torus: TorusMesh = TorusMesh.new()
+		torus.inner_radius = 0.052
+		torus.outer_radius = 0.063
+		torus.rings = 6
+		torus.ring_segments = 10
+		_shoulder_part(torus, _shoulder_core_mat, Vector3.ZERO, Vector3(90.0, 0.0, 0.0), pivot)
+		_shoulder_ring_pivots.append(pivot)
+
+	# Heat fins: open outward as the capacitors fill.
+	for side: float in [-1.0, 1.0]:
+		for i: int in range(3):
+			var fin_mesh: BoxMesh = BoxMesh.new()
+			fin_mesh.size = Vector3(0.011, 0.058, 0.095)
+			var fin: MeshInstance3D = _shoulder_part(fin_mesh, steel, Vector3(0.09 * side, -0.004, -0.09 - 0.078 * float(i)))
+			fin.set_meta("side", side)
+			_shoulder_fins.append(fin)
+
+	# Exposed capacitor core behind the side plate.
+	var core_mesh: BoxMesh = BoxMesh.new()
+	core_mesh.size = Vector3(0.018, 0.052, 0.12)
+	_shoulder_part(core_mesh, _shoulder_core_mat, Vector3(0.086, 0.014, -0.03))
+
+	var core_glow_mesh: BoxMesh = BoxMesh.new()
+	core_glow_mesh.size = Vector3(0.006, 0.016, 0.09)
+	_shoulder_part(core_glow_mesh, _shoulder_core_mat, Vector3(0.095, 0.014, -0.03))
+
+
+
+func _update_kinetic(delta: float, is_sliding: bool, charge_ratio: float, action: float) -> void:
+	var d: float = _deployment
+	var e: float = d * d * (3.0 - 2.0 * d)
+
+	_shoulder_charge_visual = lerpf(_shoulder_charge_visual, charge_ratio, minf(1.0, 14.0 * delta))
+	var c: float = _shoulder_charge_visual
+
+	var jitter_amp: float = 0.014 * pow(c, 1.5) * e
+	var jitter: Vector3 = Vector3(
+		sin(_time * 97.0), cos(_time * 113.0), sin(_time * 137.0)
+	) * jitter_amp
+
+	# Keep the folding motion below the sightline during weapon swaps.
+	var p_stow: Vector3 = Vector3(-0.63, -0.73, -0.38)
+	var p_ctrl: Vector3 = Vector3(-0.76, -0.48, -0.49)
+	var p_front: Vector3 = Vector3(-0.64, -0.26 + 0.13 * action, -0.57)
+	var q0: Vector3 = p_stow.lerp(p_ctrl, e)
+	var q1: Vector3 = p_ctrl.lerp(p_front, e)
+	var target_pos: Vector3 = q0.lerp(q1, e) + jitter
+	target_pos.y += sin(_time * 2.8) * 0.009 * e
+	target_pos.z += 0.16 * _shoulder_recoil * e
+	_shoulder_rig.position = target_pos
+
+	var slide_roll: float = deg_to_rad(-8.0) if is_sliding else 0.0
+	var rot_stow := Vector3(-0.54, 0.30, 0.36)
+	var rot_front := Vector3(-0.02, -0.20, 0.05)
+	var target_rot: Vector3 = rot_stow.lerp(rot_front, e)
+	target_rot.x -= 0.18 * _shoulder_recoil * e
+	target_rot.z += slide_roll
+	_shoulder_rig.rotation = target_rot
+
+	if _shoulder_barrel != null:
+		_shoulder_barrel.position.z = lerpf(_shoulder_barrel.position.z, -0.44 + 0.06 * c, minf(1.0, 16.0 * delta))
+
+	var coil_spin: float = (2.0 + 22.0 * c) * delta
+	for pivot: Node3D in _shoulder_ring_pivots:
+		if is_instance_valid(pivot):
+			pivot.rotate_z(coil_spin)
+
+	for fin: MeshInstance3D in _shoulder_fins:
+		if not is_instance_valid(fin):
+			continue
+		var side: float = float(fin.get_meta("side", 1.0))
+		fin.rotation.z = lerpf(fin.rotation.z, side * deg_to_rad(30.0) * c, minf(1.0, 12.0 * delta))
+
+	if _shoulder_core_mat != null:
+		var cold: Color = Color(0.30, 0.88, 1.0)
+		var hot: Color = Color(1.0, 0.42, 0.10)
+		var over: Color = Color(1.0, 0.94, 0.76)
+		var col: Color = cold.lerp(hot, clampf(c * 1.35, 0.0, 1.0))
+		if c > 0.75:
+			col = col.lerp(over, clampf((c - 0.75) / 0.25, 0.0, 1.0))
+		_shoulder_core_mat.albedo_color = col
+		_shoulder_core_mat.emission = col
+		_shoulder_core_mat.emission_energy_multiplier = lerpf(1.7, 7.5, c) + 1.4 * _shoulder_recoil
+
+
+
+func _ready() -> void:
+	_build_shoulder_cannon()
+	_models[KINETIC] = _shoulder_rig
+	_build_hardening_gun()
+	_build_magnetic_gun()
+	_beam_outer = _material(Color(0.08, 0.54, 1.0, 0.50), 0.0, 1.0, 1.9)
+	_beam_outer.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_beam_inner = _material(Color(0.51, 0.96, 1.0), 0.0, 1.0, 3.5)
+	for material: StandardMaterial3D in [_beam_outer, _beam_inner]:
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_beam_instance = MeshInstance3D.new()
+	_beam_instance.mesh = _beam
+	_beam_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_beam_instance.hide()
+	add_child(_beam_instance)
+	_beam_instance.top_level = true
+	_beam_instance.global_transform = Transform3D.IDENTITY
+	_show_weapon(_requested_weapon)
+
+
+func set_weapon(weapon_id: StringName) -> void:
+	if weapon_id in [KINETIC, HARDENING, MAGNETIC]:
+		_requested_weapon = weapon_id
+		if _deployment <= 0.0 and not _models.is_empty():
+			_show_weapon(weapon_id)
+
+
+func trigger_recoil(power: float) -> void:
+	if _shown_weapon != _requested_weapon:
+		_show_weapon(_requested_weapon)
+	_shoulder_recoil = 0.65 + clampf(power, 0.0, 1.0) * 0.65
+
+
+func get_muzzle_world_pos() -> Vector3:
+	if _requested_weapon == KINETIC and _deployment > 0.25:
+		return _shoulder_barrel.to_global(Vector3(0.0, 0.0, -0.14))
+	var muzzle: Node3D = _muzzles.get(_requested_weapon)
+	if muzzle != null and _shown_weapon == _requested_weapon and _deployment > 0.4:
+		return muzzle.global_position
+	return to_global(Vector3(-0.58, -0.22, -0.96))
+
+
+func update_rig(delta: float, armed: bool, is_sliding: bool, charge_ratio: float, is_charging: bool, is_tethering: bool, tether_tension: float) -> void:
+	_time += delta
+	visible = armed
+	var deploying := armed and _requested_weapon == _shown_weapon
+	_deployment = move_toward(_deployment, 1.0 if deploying else 0.0, delta * (7.8 if deploying else 10.0))
+	if _deployment <= 0.0 and _requested_weapon != _shown_weapon:
+		_show_weapon(_requested_weapon)
+	var action := is_charging or is_tethering or _shoulder_recoil > 0.05
+	_pose_action = lerpf(_pose_action, float(action), 1.0 - exp(-12.0 * delta))
+	if _shown_weapon == KINETIC:
+		_update_kinetic(delta, is_sliding, charge_ratio, _pose_action)
+	else:
+		_update_special_pose(delta, is_sliding, is_tethering, tether_tension)
+	_shoulder_recoil = move_toward(_shoulder_recoil, 0.0, 6.0 * delta)
+
+
+func _show_weapon(id: StringName) -> void:
+	_shown_weapon = id
+	_shoulder_charge_visual = 0.0
+	_shoulder_recoil = 0.0
+	for model_id in _models:
+		_models[model_id].visible = model_id == id
+
+
+func _update_special_pose(delta: float, sliding: bool, pulling: bool, tension: float) -> void:
+	var model: Node3D = _models[_shown_weapon]
+	var deploy := smoothstep(0.0, 1.0, _deployment)
+	model.position = Vector3(-0.63, -0.72, -0.42).lerp(Vector3(-0.56, -0.29 + 0.05 * _pose_action, -0.62), deploy)
+	model.position.y += sin(_time * 2.8) * 0.009 * deploy
+	model.position.z += _shoulder_recoil * 0.085
+	var roll := -0.14 if sliding else 0.025
+	model.rotation = Vector3(-0.43, 0.36, 0.27).lerp(Vector3(-0.045, -0.14, roll), deploy)
+	if _shown_weapon == HARDENING:
+		for i in range(_jaws.size()):
+			var side := -1.0 if i == 0 else 1.0
+			_jaws[i].position.y = side * (0.102 - 0.034 * _shoulder_recoil)
+			_jaws[i].position.z = -0.035 * _shoulder_recoil
+		_forge_core.emission_energy_multiplier = 2.4 + 4.8 * _shoulder_recoil
+	else:
+		_coil_speed = lerpf(_coil_speed, 17.0 if pulling else 1.0, 1.0 - exp(-8.0 * delta))
+		_coil_angle = fmod(_coil_angle + _coil_speed * delta, TAU)
+		for i in range(_mag_coils.size()):
+			var ring := _mag_coils[i]
+			var phase := _time * 3.3 + i * 1.8
+			ring.position.y = sin(phase) * 0.018
+			ring.position.z = -0.18 - i * 0.21 - 0.076 * _pose_action + cos(phase) * 0.013
+			ring.rotation = Vector3(PI * 0.5 + sin(phase) * 0.12, 0.0, _coil_angle * (-1.0 if i == 1 else 1.0) + i)
+		_field.scale = Vector3(1.0 + 0.28 * _pose_action, 1.0, 3.1 + 0.65 * _pose_action)
+		_mag_core.emission_energy_multiplier = 2.0 + _pose_action * (2.8 + tension)
+
+
+func _build_hardening_gun() -> void:
+	var model := Node3D.new()
+	model.name = "HardeningGun"
+	model.scale = Vector3.ONE * 0.62
+	add_child(model)
+	_models[HARDENING] = model
+	var cast_steel := _material(Color(0.19, 0.21, 0.24), 0.87, 0.39)
+	var bronze := _material(Color(0.34, 0.21, 0.12), 0.82, 0.42)
+	var dark := _material(Color(0.055, 0.063, 0.071), 0.55, 0.57)
+	_forge_core = _material(Color(1.0, 0.52, 0.10), 0.2, 0.21, 2.4)
+	_box(model, Vector3(0, 0, 0.12), Vector3(0.42, 0.32, 0.49), cast_steel)
+	_box(model, Vector3(0, -0.18, 0.17), Vector3(0.18, 0.22, 0.28), dark, Vector3(-18, 0, 0))
+	_box(model, Vector3(0, 0, -0.15), Vector3(0.34, 0.26, 0.14), bronze)
+	for side in [-1.0, 1.0]:
+		_box(model, Vector3(side * 0.195, 0, -0.25), Vector3(0.085, 0.19, 0.29), bronze)
+		for i in range(5):
+			_box(model, Vector3(side * 0.217, 0.035, 0.24 - i * 0.066), Vector3(0.04, 0.18, 0.028), dark, Vector3(24, 0, 0))
+		var jaw := Node3D.new()
+		model.add_child(jaw)
+		_jaws.append(jaw)
+		_box(jaw, Vector3(0, side * 0.065, -0.37), Vector3(0.39, 0.09, 0.36), cast_steel)
+		_box(jaw, Vector3(0, side * 0.022, -0.53), Vector3(0.35, 0.11, 0.14), bronze, Vector3(side * 16, 0, 0))
+		for x in [-0.122, 0.122]:
+			var piston := CylinderMesh.new()
+			piston.top_radius = 0.038
+			piston.bottom_radius = 0.046
+			piston.height = 0.31
+			_shoulder_part(piston, cast_steel, Vector3(x, side * 0.075, -0.17), Vector3(90, 0, 0), jaw)
+	for i in range(4):
+		var rod := CylinderMesh.new()
+		rod.top_radius = 0.023
+		rod.bottom_radius = 0.027
+		rod.height = 0.32
+		_shoulder_part(rod, _forge_core, Vector3(-0.09 + 0.06 * i, 0, -0.34), Vector3(90, 0, 0), model)
+	_make_muzzle(model, HARDENING, -0.62)
+
+
+func _build_magnetic_gun() -> void:
+	var model := Node3D.new()
+	model.name = "MagneticGun"
+	model.scale = Vector3.ONE * 0.62
+	add_child(model)
+	_models[MAGNETIC] = model
+	var titanium := _material(Color(0.29, 0.39, 0.49), 0.91, 0.26)
+	var rail_insert := _material(Color(0.09, 0.14, 0.20), 0.68, 0.35)
+	_mag_core = _material(Color(0.24, 0.88, 1.0), 0.14, 0.22, 2.0)
+	_box(model, Vector3(0, 0, 0.14), Vector3(0.31, 0.19, 0.27), titanium)
+	_box(model, Vector3(0, -0.13, 0.19), Vector3(0.12, 0.22, 0.14), rail_insert, Vector3(-23, 0, 0))
+	for side in [-1.0, 1.0]:
+		_box(model, Vector3(side * 0.185, 0, -0.32), Vector3(0.061, 0.072, 0.89), titanium)
+		_box(model, Vector3(side * 0.185, -0.054, -0.21), Vector3(0.028, 0.037, 0.53), rail_insert)
+		_box(model, Vector3(side * 0.185, 0, -0.75), Vector3(0.084, 0.09, 0.10), titanium, Vector3(15, 0, 0))
+		for z in [-0.17, -0.36, -0.55]:
+			_box(model, Vector3(side * 0.183, 0.038, z), Vector3(0.045, 0.011, 0.055), _mag_core)
+	for i in range(3):
+		var pivot := Node3D.new()
+		model.add_child(pivot)
+		_mag_coils.append(pivot)
+		var ring := TorusMesh.new()
+		ring.inner_radius = 0.100 - i * 0.008
+		ring.outer_radius = 0.134 - i * 0.008
+		ring.rings = 24
+		ring.ring_segments = 12
+		_shoulder_part(ring, titanium, Vector3.ZERO, Vector3.ZERO, pivot)
+		for n in range(4):
+			var angle := n * TAU / 4.0
+			var position := Vector3(cos(angle), 0.0, sin(angle)) * (ring.outer_radius - 0.008)
+			_box(pivot, position, Vector3(0.032, 0.035, 0.029), _mag_core, Vector3(0, -rad_to_deg(angle), 0))
+	var field_mesh := SphereMesh.new()
+	field_mesh.radius = 0.062
+	field_mesh.height = 0.124
+	_field = _shoulder_part(field_mesh, _mag_core, Vector3(0, 0, -0.37), Vector3.ZERO, model)
+	_field.scale.z = 3.1
+	_make_muzzle(model, MAGNETIC, -0.80)
+
+
+func _make_muzzle(model: Node3D, id: StringName, z: float) -> void:
+	var muzzle := Marker3D.new()
+	muzzle.position.z = z
+	model.add_child(muzzle)
+	_muzzles[id] = muzzle
+
+
+func _material(color: Color, metallic: float, roughness: float, emission: float = 0.0) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.metallic = metallic
+	material.roughness = roughness
+	material.emission_enabled = emission > 0.0
+	material.emission = color
+	material.emission_energy_multiplier = emission
+	return material
+
+
+func _box(parent: Node3D, pos: Vector3, size: Vector3, material: Material, rotation_deg: Vector3 = Vector3.ZERO) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_shoulder_part(mesh, material, pos, rotation_deg, parent)
+
+
+func update_tether(active: bool, anchor: Vector3, tension: float) -> void:
+	if _beam_instance == null:
+		return
+	_beam_instance.visible = active and visible
+	if not _beam_instance.visible:
+		return
+	var muzzle := get_muzzle_world_pos()
+	var direction := (anchor - muzzle).normalized()
+	var side := direction.cross(Vector3.UP).normalized()
+	if side.is_zero_approx():
+		side = Vector3.RIGHT
+	var up := direction.cross(side)
+	var radius := 0.020 + tension * 0.018 + sin(_time * 38.0) * 0.004
+	_beam.clear_surfaces()
+	_draw_beam(muzzle, anchor, side, up, radius, _beam_outer)
+	_draw_beam(muzzle, anchor, side, up, radius * 0.33, _beam_inner)
+
+
+func _draw_beam(start: Vector3, end: Vector3, side: Vector3, up: Vector3, radius: float, material: Material) -> void:
+	_beam.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
+	for axis: Vector3 in [side, up]:
+		var offset := axis * radius
+		for vertex: Vector3 in [start - offset, end - offset, end + offset, start - offset, end + offset, start + offset]:
+			_beam.surface_add_vertex(vertex)
+	_beam.surface_end()

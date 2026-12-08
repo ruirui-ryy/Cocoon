@@ -20,6 +20,13 @@ func cooldown_ratio() -> float:
 	return clampf(_blast_cd / maxf(ArenaPhysicsConfig.cannon_cooldown, 0.01), 0.0, 1.0)
 
 
+func cancel_charge(sound: SoundManager) -> void:
+	is_charging = false
+	charge_ratio = 0.0
+	_ready_notified = false
+	_set_charge_audio(sound, false)
+
+
 func reset(_sand: SandTerrain = null, sound: SoundManager = null) -> void:
 	is_charging = false
 	charge_ratio = 0.0
@@ -32,9 +39,13 @@ func reset(_sand: SandTerrain = null, sound: SoundManager = null) -> void:
 	_set_charge_audio(sound, false)
 
 
-func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, trigger_held: bool, trigger_just_pressed: bool) -> Dictionary:
+func advance_cooldown(delta: float) -> void:
 	_blast_cd = maxf(0.0, _blast_cd - delta)
 	_vm_flash_timer = maxf(0.0, _vm_flash_timer - delta)
+
+
+func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, trigger_held: bool, trigger_just_pressed: bool) -> Dictionary:
+	advance_cooldown(delta)
 	var charge_time := player.get_effective_charge_duration()
 	kinetic = player.get_kinetic_meter()
 	var prompt := ""
@@ -96,7 +107,9 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 		var high_charge := charge >= ArenaPhysicsConfig.shatter_charge_threshold
 		if high_charge or _is_unstable(sand, wall_pos):
 			var shatter := _shatter_magnet_cluster(sand, wall_pos, player.global_position)
-			if bool(shatter.get("shattered", false)):
+			if bool(shatter.get("blocked_by_hardened", false)):
+				wall_action = "hardened_blocked"
+			elif bool(shatter.get("shattered", false)):
 				if shatter.has("surface_normal") and player.has_method("apply_explosion_boost"):
 					boost_res = player.apply_explosion_boost(
 						Vector3(shatter["surface_normal"]),
@@ -119,12 +132,19 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 					player.sand_demagnetized.emit(shatter_origin)
 				wall_action = "shattered"
 				prompt = "磁墙轰碎 · 霰弹风暴"
+		elif sand.is_hardened_magnet_cluster(wall_pos):
+			wall_action = "hardened_blocked"
 		elif _mark_unstable(sand, wall_pos) > 0:
 			ArenaVFX.spawn_shockwave_ring(host, wall_pos, 2.6, Color(0.50, 0.42, 1.0))
 			ArenaVFX.spawn_armor_shatter(host, wall_pos, -forward + Vector3.UP * 0.4)
 			_play_shot_sound(sound, &"play_armor_break", &"play_demagnetize")
 			wall_action = "unstable"
 			prompt = "磁墙不稳态 · 再次发射可击碎"
+
+	if wall_action == "hardened_blocked":
+		prompt = "钢化磁体 · 无法摧毁"
+		ArenaVFX.spawn_enemy_hit_sparks(host, hit.position, hit.normal, Color(1.0, 0.77, 0.45), 13)
+		_play_shot_sound(sound, &"play_harden_ricochet", &"play_armor_break")
 
 	var shattered := wall_action == "shattered"
 	if shattered:

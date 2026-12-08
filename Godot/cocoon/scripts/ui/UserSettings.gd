@@ -3,6 +3,8 @@ extends RefCounted
 const CONFIG_PATH := "user://settings.cfg"
 const DEFAULT_MOUSE_SENSITIVITY := 0.0022
 const REBINDABLE_ACTIONS := [
+	{"action": &"weapon_cycle", "label": "切换武器"},
+	{"action": &"equipment_menu", "label": "装备配置"},
 	{"action": &"move_forward", "label": "前进"},
 	{"action": &"move_back", "label": "后退"},
 	{"action": &"move_left", "label": "左移"},
@@ -26,6 +28,8 @@ static var _default_events: Dictionary = {}
 static func ensure_loaded() -> void:
 	_ensure_key_action(&"slide_hold", [KEY_SHIFT, KEY_CTRL])
 	_ensure_key_action(&"slide_toggle", [KEY_C])
+	_ensure_key_action(&"weapon_cycle", [KEY_F])
+	_ensure_key_action(&"equipment_menu", [KEY_B])
 	if not _defaults_captured:
 		for entry: Dictionary in REBINDABLE_ACTIONS:
 			var action: StringName = entry["action"]
