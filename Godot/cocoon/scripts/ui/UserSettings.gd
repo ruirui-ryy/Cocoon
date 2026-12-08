@@ -12,8 +12,8 @@ const REBINDABLE_ACTIONS := [
 	{"action": &"jump", "label": "跳跃"},
 	{"action": &"slide_hold", "label": "按住滑铲"},
 	{"action": &"slide_toggle", "label": "切换滑铲"},
-	{"action": &"sculpt_raise", "label": "塑形 / 建造"},
-	{"action": &"sculpt_demagnetize", "label": "动能炮 / 消磁"},
+	{"action": &"sculpt_raise", "label": "武器开火 / 驰行塑形"},
+	{"action": &"sculpt_demagnetize", "label": "笔刷塑形 / 消磁"},
 	{"action": &"interact", "label": "交互 / 控制台"},
 	{"action": &"reset_terrain", "label": "重新开始 / 重置"},
 ]

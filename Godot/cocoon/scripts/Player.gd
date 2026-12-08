@@ -154,7 +154,7 @@ var _boost_ready_aim: bool = false
 var _last_move_dir: Vector3 = Vector3.ZERO
 var cannon_effects_root: Node3D
 var _push_pull: ArenaPushPull
-var _cannon_rmb_lockout := false
+var _weapon_fire_lockout := false
 
 
 @onready var head: Node3D = $Head
@@ -204,8 +204,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event is InputEventKey and event.pressed:
 			var weapon_key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
-			if weapon_key >= KEY_4 and weapon_key <= KEY_6:
-				select_weapon_slot(weapon_key - KEY_4)
+			if weapon_key >= KEY_3 and weapon_key <= KEY_6:
+				select_weapon_slot(weapon_key - KEY_3)
 				get_viewport().set_input_as_handled()
 				return
 
@@ -215,7 +215,6 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed \
 			and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
-		_primary_lockout = true
 		set_mouse_captured(true)
 		return
 
@@ -242,9 +241,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("slide_toggle") and not legacy_controls and allow_slide_input:
 		_slide_toggled = not _slide_toggled
 		return
-	if event.is_action_released("sculpt_raise"):
+	if kinetic_cannon_enabled and event.is_action_released(get_weapon_fire_action()):
+		_weapon_fire_lockout = false
+	if event.is_action_released(get_sculpt_action()):
 		_primary_lockout = false
-	elif event.is_action_pressed("sculpt_raise") and brush_enabled and not legacy_controls and not _primary_lockout \
+	elif event.is_action_pressed(get_sculpt_action()) and brush_enabled and not legacy_controls and not _primary_lockout \
 			and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
 		_vector_press_pending = true
 	if not brush_enabled or DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
@@ -269,7 +270,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if is_sculpt_shape_allowed(SculptShape.RAMP):
 					set_sculpt_shape(SculptShape.RAMP)
 			KEY_3:
-				if is_sculpt_shape_allowed(SculptShape.FINE_BRUSH):
+				if not kinetic_cannon_enabled and is_sculpt_shape_allowed(SculptShape.FINE_BRUSH):
 					set_sculpt_shape(SculptShape.FINE_BRUSH)
 
 
@@ -286,6 +287,9 @@ func _physics_process(delta: float) -> void:
 	_sync_cannon_state()
 	_ensure_weapon_rig()
 	if _weapon_rig != null:
+		_weapon_rig.sand_spraying = _equipment_controller.sand_spraying
+		_weapon_rig.update_storm(is_mag_field_active(), get_mag_field_center(),
+			_equipment_controller.effective_field_radius, _equipment_controller.pulled_enemy_positions, delta)
 		_weapon_rig.update_rig(delta, kinetic_cannon_enabled, _is_sliding, _charge_ratio,
 			_is_charging_cannon, is_mag_tethering(), _equipment_controller.tension)
 		_weapon_rig.update_tether(is_mag_field_active(), get_mag_field_center(), _equipment_controller.tension if is_mag_tethering() else 0.45)
@@ -485,9 +489,11 @@ func clear_sculpt_snap_guide() -> void:
 
 
 func set_mouse_captured(captured: bool) -> void:
-	if captured and Input.is_action_pressed("sculpt_raise"):
-		_primary_lockout = true
-	if not captured:
+	if captured:
+		_primary_lockout = Input.is_action_pressed(get_sculpt_action())
+		if kinetic_cannon_enabled:
+			_weapon_fire_lockout = is_weapon_fire_pressed()
+	else:
 		_end_magnetic_lift()
 		cancel_sculpting()
 	DisplayServer.mouse_set_mode(DisplayServer.MOUSE_MODE_CAPTURED if captured else DisplayServer.MOUSE_MODE_VISIBLE)
@@ -870,16 +876,18 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		return
 	var primary_pressed: bool = _vector_press_pending
 	_vector_press_pending = false
-	var primary: bool = Input.is_action_pressed("sculpt_raise")
-	var secondary: bool = Input.is_action_pressed("sculpt_demagnetize")
+	var primary: bool = Input.is_action_pressed(get_sculpt_action())
+	var secondary_action := get_weapon_fire_action() if kinetic_cannon_enabled else &"sculpt_demagnetize"
+	var secondary := Input.is_action_pressed(secondary_action)
 	if not primary:
 		_primary_lockout = false
 	if not secondary:
 		_vacuum_lockout = false
-		_cannon_rmb_lockout = false
+		_weapon_fire_lockout = false
 
 	if _controls_paused or (require_mouse_capture_for_tools and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED):
 		_equipment_controller.detach(_sound_manager)
+		_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 		_clear_weapon_aim()
 		_end_magnetic_lift()
 		_clear_highlight()
@@ -896,13 +904,12 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	var hit_pos: Vector3 = hit.get("position", Vector3.ZERO)
 	var on_sand: bool = collider == _sand_terrain
 
-	if _sculpt_dragging and (secondary or Input.is_action_just_pressed("sculpt_demagnetize")):
+	if _sculpt_dragging and (secondary or Input.is_action_just_pressed(secondary_action)):
 		_cancel_vector_drag()
 		_primary_lockout = primary
 		_vacuum_lockout = true
 		if kinetic_cannon_enabled:
-			_reset_cannon()
-			_cannon_rmb_lockout = true
+			_weapon_fire_lockout = true
 		return
 
 	if _sculpt_dragging:
@@ -918,21 +925,22 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		if weapon_id != &"kinetic_cannon" and _push_pull != null:
 			_push_pull.advance_cooldown(delta)
 		var equipment_hit: Dictionary = {}
-		if weapon_id != &"kinetic_cannon" and not is_mag_tethering():
+		if weapon_id != &"kinetic_cannon" and not is_mag_field_active():
 			equipment_hit = _equipment_controller.aim(self, _sand_terrain, weapon_id)
 		_update_weapon_aim(weapon_id, hit_pos if on_sand else Vector3.INF, primary, equipment_hit)
-		if not _cannon_rmb_lockout:
-			var pressed := Input.is_action_just_pressed("sculpt_demagnetize")
+		if not _weapon_fire_lockout:
+			var pressed := Input.is_action_just_pressed(get_weapon_fire_action())
 			var shot: Dictionary
 			if weapon_id == &"kinetic_cannon":
 				if _push_pull == null:
 					_push_pull = ArenaPushPull.new()
 				shot = _push_pull.step(self, _sand_terrain, _sound_manager, delta, secondary, pressed)
 			else:
-				shot = _equipment_controller.step(self, _sand_terrain, _sound_manager, weapon_id, secondary, pressed, equipment_hit)
+				shot = _equipment_controller.step(self, _sand_terrain, _sound_manager, weapon_id, secondary, pressed, equipment_hit, delta)
 			if shot.consuming_tool:
 				_end_magnetic_lift()
-				_stop_brush_effects()
+				if not _equipment_controller.sand_spraying:
+					_stop_brush_effects()
 				_clear_highlight()
 				_set_prompt(shot.prompt)
 				return
@@ -988,6 +996,10 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			if not primary:
 				_commit_vector_drag()
 			return
+
+	if kinetic_cannon_enabled and get_active_weapon_id() == &"sand_sculptor_gun":
+		_stop_brush_effects()
+		return
 
 	_sand_terrain.update_brush_indicator(true, hit_pos, indicator_radius, brush_mode)
 	if _sound_manager != null:
@@ -1220,8 +1232,10 @@ func cancel_sculpting() -> void:
 	_vector_press_pending = false
 	_cancel_vector_drag()
 	_stop_brush_effects()
-	_primary_lockout = Input.is_action_pressed("sculpt_raise")
-	_vacuum_lockout = Input.is_action_pressed("sculpt_demagnetize")
+	_primary_lockout = Input.is_action_pressed(get_sculpt_action())
+	_vacuum_lockout = Input.is_action_pressed(&"sculpt_demagnetize")
+	if kinetic_cannon_enabled:
+		_weapon_fire_lockout = is_weapon_fire_pressed()
 
 
 func _cancel_vector_drag() -> void:
@@ -1492,6 +1506,7 @@ func _emit_kinetic_state() -> void:
 
 func _reset_cannon() -> void:
 	_equipment_controller.detach(_sound_manager)
+	_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 	_clear_weapon_aim()
 	if not kinetic_cannon_enabled and _push_pull == null:
 		return
@@ -1502,17 +1517,31 @@ func _reset_cannon() -> void:
 	_is_charging_cannon = false
 	_wave_ready = false
 	_cannon_cooldown_ratio = 0.0
-	_cannon_rmb_lockout = false
+	_weapon_fire_lockout = false
 	_cam_kick_pitch = 0.0
 	_cam_kick_roll = 0.0
 	_cam_kick_fov = 0.0
 	if _weapon_rig != null:
 		_weapon_rig.update_tether(false, Vector3.ZERO, 0.0)
+		_weapon_rig.hide_storm()
+		_weapon_rig.sand_spraying = false
 	_emit_kinetic_state()
 
 
 func get_equipment_loadout() -> EquipmentLoadout:
 	return equipment_loadout
+
+
+func get_weapon_fire_action() -> StringName:
+	return &"sculpt_raise"
+
+
+func get_sculpt_action() -> StringName:
+	return &"sculpt_demagnetize" if kinetic_cannon_enabled else &"sculpt_raise"
+
+
+func is_weapon_fire_pressed() -> bool:
+	return Input.is_action_pressed(get_weapon_fire_action())
 
 
 func get_active_weapon_id() -> StringName:
@@ -1541,7 +1570,9 @@ func get_mag_field_center() -> Vector3:
 
 func get_weapon_aim_hint() -> Dictionary:
 	if is_mag_tethering():
-		return {"text": "磁力牵引 · 松开右键或跳跃脱离", "crosshair": "◇", "color": EquipmentController.CYAN}
+		return {"text": "磁力牵引 · 松开左键脱离", "crosshair": "◇", "color": EquipmentController.CYAN}
+	if is_mag_field_active():
+		return {"text": "移动磁心 · 松开左键脱离", "crosshair": "◈", "color": EquipmentController.CYAN}
 	return _aim_hint
 
 
@@ -1569,13 +1600,16 @@ func _sync_equipment_brushes() -> void:
 
 func _on_active_weapon_changed(id: StringName) -> void:
 	_equipment_controller.detach(_sound_manager)
+	_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 	if _push_pull != null:
 		_push_pull.cancel_charge(_sound_manager)
-	_cannon_rmb_lockout = Input.is_action_pressed("sculpt_demagnetize")
+	_weapon_fire_lockout = is_weapon_fire_pressed()
 	_clear_weapon_aim()
 	if _weapon_rig != null:
 		_weapon_rig.set_weapon(id)
 		_weapon_rig.update_tether(false, Vector3.ZERO, 0.0)
+		_weapon_rig.hide_storm()
+		_weapon_rig.sand_spraying = false
 
 
 func _effective_boost_radius() -> float:
@@ -1611,10 +1645,13 @@ func _update_weapon_aim(id: StringName, sand_hit: Vector3, primary: bool, hit: D
 					_aim_hint = {"text": "爆破推进", "crosshair": "◎", "color": EquipmentController.GOLD}
 		&"hardening_gun":
 			var hard := not hit.is_empty() and _sand_terrain.is_hardened_at_world_pos(hit.raised)
-			var prompt := "" if hit.is_empty() else ("右键 · 解除钢化" if hard else "右键 · 钢化磁体")
+			var prompt := "" if hit.is_empty() else ("左键 · 解除钢化" if hard else "左键 · 钢化磁体")
 			_aim_hint = {"text": prompt, "crosshair": "□" if hit.is_empty() else "▣", "color": EquipmentController.GOLD}
 		&"magnetic_gun":
 			if hit.get("kind") == &"enemy":
-				_aim_hint = {"text": "右键 · 移动磁场", "crosshair": "◈", "color": EquipmentController.CYAN}
+				_aim_hint = {"text": "左键 · 激活移动磁心", "crosshair": "◈", "color": EquipmentController.CYAN}
 				return
-			_aim_hint = {"text": "" if hit.is_empty() else "右键 · 磁力牵引", "crosshair": "◌" if hit.is_empty() else "◎", "color": EquipmentController.CYAN}
+			_aim_hint = {"text": "" if hit.is_empty() else "左键 · 磁力牵引", "crosshair": "◌" if hit.is_empty() else "◎", "color": EquipmentController.CYAN}
+		&"sand_sculptor_gun":
+			_aim_hint = {"text": "" if hit.is_empty() else "左键 · 喷射磁砂",
+				"crosshair": "+" if hit.is_empty() else "⊙", "color": EquipmentController.GOLD}

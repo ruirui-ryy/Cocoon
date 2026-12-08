@@ -4,8 +4,8 @@ signal loadout_changed()
 signal active_weapon_changed(weapon_id: StringName)
 
 const Registry = preload("res://scripts/equipment/EquipmentRegistry.gd")
-const DEFAULT_WEAPONS: Array[StringName] = [&"kinetic_cannon", &"hardening_gun", &"magnetic_gun"]
-const DEFAULT_BRUSHES: Array[StringName] = [&"brush_wall", &"brush_ramp", &"brush_fine"]
+const DEFAULT_WEAPONS: Array[StringName] = [&"kinetic_cannon", &"hardening_gun", &"magnetic_gun", &"sand_sculptor_gun"]
+const DEFAULT_BRUSHES: Array[StringName] = [&"brush_wall", &"brush_ramp"]
 const MAX_MODIFIERS := 2
 
 var equipped_weapons: Array[StringName] = DEFAULT_WEAPONS.duplicate()
@@ -38,7 +38,7 @@ func cycle_weapon(step: int = 1) -> StringName:
 
 func set_weapon_equipped(id: StringName, equipped: bool) -> bool:
 	var previous := get_active_weapon_id()
-	if not _set_equipped(equipped_weapons, Registry.Category.WEAPON, id, equipped, 1, 3):
+	if not _set_equipped(equipped_weapons, Registry.Category.WEAPON, id, equipped, 1, 4):
 		return false
 	var previous_slot := equipped_weapons.find(previous)
 	active_weapon_index = previous_slot if previous_slot >= 0 else mini(active_weapon_index, equipped_weapons.size() - 1)

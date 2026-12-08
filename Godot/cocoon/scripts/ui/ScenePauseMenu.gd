@@ -20,8 +20,8 @@ const DANGER_BG := Color(0.28, 0.11, 0.13, 0.92)
 const DANGER_HOVER := Color(0.40, 0.15, 0.18, 0.96)
 
 const SCENES := [
-	["沙海驰行 · Endless Drift", "res://scenes/endless/EndlessDrift.tscn"],
 	["开放竞技场 · Open Arena (3图)", "res://scenes/arena/OpenArena.tscn"],
+	["沙海驰行 · Endless Drift", "res://scenes/endless/EndlessDrift.tscn"],
 	["新手教学 · Endless Tutorial", "res://scenes/endless/EndlessTutorial.tscn"],
 	["运动实验场 · Movement Playground", "res://scenes/playground/MovementPlayground.tscn"],
 ]

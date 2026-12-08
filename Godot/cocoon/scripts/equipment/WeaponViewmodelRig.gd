@@ -3,6 +3,18 @@ extends Node3D
 const KINETIC := &"kinetic_cannon"
 const HARDENING := &"hardening_gun"
 const MAGNETIC := &"magnetic_gun"
+const SAND_SCULPTOR := &"sand_sculptor_gun"
+
+var sand_spraying := false
+var _sand_emitter: StandardMaterial3D
+var _sand_nozzle_rings: Array[Node3D] = []
+var _sand_nozzle_angle := 0.0
+var _storm_orb: Node3D
+var _storm_core: MeshInstance3D
+var _storm_core_material: StandardMaterial3D
+var _storm_rings: Array[MeshInstance3D] = []
+var _storm_lines := ImmediateMesh.new()
+var _storm_line_material: StandardMaterial3D
 
 var _requested_weapon := KINETIC
 var _shown_weapon := KINETIC
@@ -260,6 +272,8 @@ func _ready() -> void:
 	_models[KINETIC] = _shoulder_rig
 	_build_hardening_gun()
 	_build_magnetic_gun()
+	_build_sand_sculptor()
+	_build_storm()
 	_beam_outer = _material(Color(0.08, 0.54, 1.0, 0.50), 0.0, 1.0, 1.9)
 	_beam_outer.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_beam_inner = _material(Color(0.51, 0.96, 1.0), 0.0, 1.0, 3.5)
@@ -277,7 +291,7 @@ func _ready() -> void:
 
 
 func set_weapon(weapon_id: StringName) -> void:
-	if weapon_id in [KINETIC, HARDENING, MAGNETIC]:
+	if weapon_id in [KINETIC, HARDENING, MAGNETIC, SAND_SCULPTOR]:
 		_requested_weapon = weapon_id
 		if _deployment <= 0.0 and not _models.is_empty():
 			_show_weapon(weapon_id)
@@ -336,7 +350,7 @@ func _update_special_pose(delta: float, sliding: bool, pulling: bool, tension: f
 			_jaws[i].position.y = side * (0.102 - 0.034 * _shoulder_recoil)
 			_jaws[i].position.z = -0.035 * _shoulder_recoil
 		_forge_core.emission_energy_multiplier = 2.4 + 4.8 * _shoulder_recoil
-	else:
+	elif _shown_weapon == MAGNETIC:
 		_coil_speed = lerpf(_coil_speed, 17.0 if pulling else 1.0, 1.0 - exp(-8.0 * delta))
 		_coil_angle = fmod(_coil_angle + _coil_speed * delta, TAU)
 		for i in range(_mag_coils.size()):
@@ -347,6 +361,17 @@ func _update_special_pose(delta: float, sliding: bool, pulling: bool, tension: f
 			ring.rotation = Vector3(PI * 0.5 + sin(phase) * 0.12, 0.0, _coil_angle * (-1.0 if i == 1 else 1.0) + i)
 		_field.scale = Vector3(1.0 + 0.28 * _pose_action, 1.0, 3.1 + 0.65 * _pose_action)
 		_mag_core.emission_energy_multiplier = 2.0 + _pose_action * (2.8 + tension)
+
+	elif _shown_weapon == SAND_SCULPTOR:
+		var spraying := sand_spraying and _requested_weapon == SAND_SCULPTOR
+		_sand_nozzle_angle = fposmod(_sand_nozzle_angle + delta * (7.5 if spraying else 0.65), TAU)
+		for i in range(_sand_nozzle_rings.size()):
+			var ring := _sand_nozzle_rings[i]
+			ring.rotation.z = _sand_nozzle_angle * (1.0 if i == 0 else -1.0)
+			ring.scale = Vector3.ONE * (1.0 + 0.045 * sin(_time * 21.0 + i) if spraying else 1.0)
+		_sand_emitter.emission_energy_multiplier = 2.8 + sin(_time * 29.0) * 0.55 if spraying else 0.65
+		if spraying:
+			model.position.z += 0.007 * sin(_time * 44.0)
 
 
 func _build_hardening_gun() -> void:
@@ -423,6 +448,153 @@ func _build_magnetic_gun() -> void:
 	_field = _shoulder_part(field_mesh, _mag_core, Vector3(0, 0, -0.37), Vector3.ZERO, model)
 	_field.scale.z = 3.1
 	_make_muzzle(model, MAGNETIC, -0.80)
+
+
+func _build_sand_sculptor() -> void:
+	var model := Node3D.new()
+	model.name = "SandSculptorGun"
+	model.scale = Vector3.ONE * 0.57
+	add_child(model)
+	_models[SAND_SCULPTOR] = model
+	var steel := _material(Color(0.10, 0.12, 0.14), 0.85, 0.38)
+	var bronze := _material(Color(0.54, 0.25, 0.14), 0.66, 0.34)
+	var window := _material(Color(0.98, 0.57, 0.15), 0.25, 0.32, 1.25)
+	_sand_emitter = _material(Color(1.0, 0.63, 0.20), 0.10, 0.26, 0.65)
+	_box(model, Vector3(0, 0, 0.02), Vector3(0.30, 0.21, 0.47), steel)
+	_box(model, Vector3(0, -0.14, 0.12), Vector3(0.13, 0.24, 0.16), steel, Vector3(-19, 0, 0))
+	for side in [-1.0, 1.0]:
+		_box(model, Vector3(side * 0.151, 0.01, 0), Vector3(0.035, 0.14, 0.35), bronze)
+		_box(model, Vector3(side * 0.114, 0.206, 0.035), Vector3(0.035, 0.082, 0.23), window)
+	var hopper := CylinderMesh.new()
+	hopper.top_radius = 0.126
+	hopper.bottom_radius = 0.126
+	hopper.height = 0.37
+	_shoulder_part(hopper, steel, Vector3(0, 0.205, 0.035), Vector3(90, 0, 0), model)
+	var cap := CylinderMesh.new()
+	cap.top_radius = 0.142
+	cap.bottom_radius = 0.142
+	cap.height = 0.052
+	for z in [-0.15, 0.22]:
+		_shoulder_part(cap, bronze, Vector3(0, 0.205, z), Vector3(90, 0, 0), model)
+	var barrel := CylinderMesh.new()
+	barrel.top_radius = 0.078
+	barrel.bottom_radius = 0.106
+	barrel.height = 0.32
+	_shoulder_part(barrel, steel, Vector3(0, 0, -0.33), Vector3(90, 0, 0), model)
+	for i in range(2):
+		var pivot := Node3D.new()
+		pivot.position.z = -0.39 - 0.115 * i
+		model.add_child(pivot)
+		_sand_nozzle_rings.append(pivot)
+		var ring := TorusMesh.new()
+		ring.inner_radius = 0.106 + 0.033 * i
+		ring.outer_radius = ring.inner_radius + 0.036
+		ring.rings = 24
+		ring.ring_segments = 10
+		_shoulder_part(ring, bronze, Vector3.ZERO, Vector3(90, 0, 0), pivot)
+		for lug in range(3):
+			var angle := lug * TAU / 3.0
+			var spot := Vector3(cos(angle), sin(angle), 0.0) * (ring.outer_radius - 0.012)
+			_box(pivot, spot, Vector3(0.04, 0.045, 0.042), _sand_emitter, Vector3(0, 0, rad_to_deg(angle)))
+	var emitter := SphereMesh.new()
+	emitter.radius = 0.053
+	emitter.height = 0.106
+	_shoulder_part(emitter, _sand_emitter, Vector3(0, 0, -0.49), Vector3.ZERO, model)
+	_make_muzzle(model, SAND_SCULPTOR, -0.56)
+
+
+func _build_storm() -> void:
+	_storm_orb = Node3D.new()
+	_storm_orb.name = "MagneticStormOrb"
+	add_child(_storm_orb)
+	_storm_orb.top_level = true
+	_storm_orb.global_transform = Transform3D.IDENTITY
+	_storm_orb.hide()
+
+	_storm_core_material = _material(Color(0.23, 0.86, 1.0), 0.0, 0.3, 2.8)
+	var core := SphereMesh.new()
+	core.radius = 0.36
+	core.height = 0.72
+	_storm_core = _shoulder_part(core, _storm_core_material, Vector3.ZERO, Vector3.ZERO, _storm_orb)
+	var ring_material := _material(Color(0.40, 0.90, 1.0), 0.0, 0.3, 1.8)
+	for i in range(2):
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.49 + i * 0.13
+		torus.outer_radius = torus.inner_radius + 0.024
+		torus.rings = 40
+		torus.ring_segments = 8
+		_storm_rings.append(_shoulder_part(torus, ring_material, Vector3.ZERO, Vector3.ZERO, _storm_orb))
+
+	_storm_line_material = StandardMaterial3D.new()
+	_storm_line_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_storm_line_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_storm_line_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_storm_line_material.vertex_color_use_as_albedo = true
+	_shoulder_part(_storm_lines, _storm_line_material, Vector3.ZERO, Vector3.ZERO, _storm_orb)
+
+
+func hide_storm() -> void:
+	if is_instance_valid(_storm_orb):
+		_storm_orb.hide()
+
+
+func update_storm(active: bool, center: Vector3, radius: float, pulled_enemies: PackedVector3Array, delta: float) -> void:
+	if not active:
+		hide_storm()
+		return
+	if _storm_orb.visible:
+		_storm_orb.global_position = _storm_orb.global_position.lerp(center, 1.0 - exp(-24.0 * delta))
+	else:
+		_storm_orb.global_position = center
+		_storm_orb.show()
+
+	_storm_core.scale = Vector3.ONE * (1.0 + 0.12 * sin(_time * 20.0))
+	_storm_core_material.emission_energy_multiplier = 2.8 + 0.75 * sin(_time * 25.0)
+	_storm_rings[0].rotation = Vector3(0.8, _time * 8.0, _time * 4.4)
+	_storm_rings[1].rotation = Vector3(-0.7, -_time * 6.4, _time * 3.7)
+
+	_storm_lines.clear_surfaces()
+	_storm_lines.surface_begin(Mesh.PRIMITIVE_LINES, _storm_line_material)
+	for i in range(96):
+		var a := i * TAU / 96.0
+		var b := (i + 1) * TAU / 96.0
+		_storm_line(Vector3(cos(a) * radius, 0.03, sin(a) * radius),
+			Vector3(cos(b) * radius, 0.03, sin(b) * radius), Color(0.22, 0.80, 1.0, 0.19))
+	for i in range(9):
+		var angle := i * 2.4 + _time * 0.2
+		var radial := Vector3(cos(angle), 0.0, sin(angle))
+		var phase := 1.0 - fposmod(_time * 0.85 + i * 0.381, 1.0)
+		var tip := radial * lerpf(0.7, radius, phase) + Vector3.UP * sin(angle * 3.0) * phase
+		var tail := tip + radial * minf(radius * (1.0 - phase), 0.56)
+		_storm_line(tail, tip, Color(0.35, 0.88, 1.0, sin(phase * PI) * 0.15))
+	var flicker := floorf(_time * 26.0)
+	for i in range(5):
+		var angle := i * TAU / 5.0 + flicker * 0.41
+		var direction := Vector3(cos(angle), sin(angle * 2.3) * 0.75, sin(angle)).normalized()
+		_storm_arc(direction * 0.32, direction * (0.65 + 0.22 * sin(flicker + i)), flicker + i,
+			0.15, Color(0.72, 0.96, 1.0, 0.88))
+	for i in range(pulled_enemies.size()):
+		var target := _storm_orb.to_local(pulled_enemies[i])
+		var opacity := 0.12 + 0.065 * sin(flicker + i * 1.8)
+		_storm_arc(target.normalized() * 0.55, target, flicker + i, 0.23, Color(0.37, 0.87, 1.0, opacity))
+	_storm_lines.surface_end()
+
+
+func _storm_line(start: Vector3, end: Vector3, tint: Color) -> void:
+	_storm_lines.surface_set_color(tint)
+	_storm_lines.surface_add_vertex(start)
+	_storm_lines.surface_set_color(tint)
+	_storm_lines.surface_add_vertex(end)
+
+
+func _storm_arc(start: Vector3, end: Vector3, phase: float, jitter: float, tint: Color) -> void:
+	var previous := start
+	for i in range(1, 7):
+		var t := i / 6.0
+		var offset := Vector3(sin(phase * 1.7 + i * 5.1), cos(phase + i * 3.8), sin(phase * 0.8 + i * 8.3))
+		var point := start.lerp(end, t) + offset * jitter * sin(t * PI)
+		_storm_line(previous, point, tint)
+		previous = point
 
 
 func _make_muzzle(model: Node3D, id: StringName, z: float) -> void:

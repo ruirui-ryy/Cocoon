@@ -20,7 +20,7 @@ const CHAIN_RADIUS := 3.4
 const GOLD := Color(1.0, 0.74, 0.20)
 const CYAN := Color(0.47, 0.92, 1.0)
 const AMBER := Color(1.0, 0.28, 0.08)
-const BRUSH_NAMES := ["磁弧墙", "磁坡", "细笔刷"]
+const BRUSH_NAMES := ["磁弧墙", "磁坡"]
 
 class Gate:
 	var root: Node3D
@@ -770,7 +770,7 @@ func _build_hud() -> void:
 	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
 	_boost_aim_hint.offset_top = 18.0
 	_boost_aim_hint.hide()
-	var hint := _label(root, "左键塑形 · 右键使用武器 · F1-F3 切图 · R 重置 · Q 慢放 · ESC 菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键武器 · 右键塑形(1/2切笔刷) · 3-6/F切枪 · B装备 · F1-F3切图 · R重置 · Q慢放 · ESC菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	_interact_prompt = _label(root, "", 18, CYAN)
@@ -812,7 +812,7 @@ func _build_hud() -> void:
 	var slots := HBoxContainer.new()
 	slots.add_theme_constant_override("separation", 12)
 	weapon_bar.add_child(slots)
-	for i in range(3):
+	for i in range(EquipmentRegistry.get_ids(EquipmentRegistry.Category.WEAPON).size()):
 		_weapon_labels.append(_label(slots, "", 16, Color.WHITE))
 	_equipment_shortcuts = _label(weapon_bar, "", 13, Color(0.74, 0.84, 0.86))
 
@@ -1071,7 +1071,9 @@ func _update_hud() -> void:
 	elif bool(data.get("is_sliding", false)):
 		state = "滑行"
 	var slowmo := " · 慢放" if Engine.time_scale < 0.95 else ""
-	_speed.text = "%.1f m/s  %s  ·  %s%s" % [_player.velocity.length(), state, BRUSH_NAMES[_player.sculpt_shape], slowmo]
+	var shape := _player.sculpt_shape
+	var brush_name: String = BRUSH_NAMES[shape] if shape >= 0 and shape < BRUSH_NAMES.size() else "—"
+	_speed.text = "%.1f m/s  %s  ·  %s%s" % [_player.velocity.length(), state, brush_name, slowmo]
 	if not _magnet_pads.is_empty():
 		var active_pads := 0
 		for pad in _magnet_pads:
@@ -1099,7 +1101,7 @@ func _refresh_weapon_bar() -> void:
 		if label.visible:
 			var item := EquipmentRegistry.get_item(loadout.equipped_weapons[slot])
 			var active: bool = slot == loadout.active_weapon_index
-			label.text = "[%d] %s" % [slot + 4, item.name]
+			label.text = "[%d] %s" % [slot + 3, item.name]
 			label.add_theme_color_override("font_color", item.color if active else Color(0.63, 0.70, 0.74))
 	_equipment_shortcuts.text = "配件 %d/2  ·  [%s] 切枪  ·  [%s] 装备" % [
 		loadout.equipped_modifiers.size(), UserSettings.get_action_binding_text(&"weapon_cycle"),
