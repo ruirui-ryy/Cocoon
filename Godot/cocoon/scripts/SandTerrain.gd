@@ -33,6 +33,7 @@ var hardened: PackedFloat32Array = PackedFloat32Array()
 var unstable: PackedFloat32Array = PackedFloat32Array()
 var _baseline_heights: PackedFloat32Array = PackedFloat32Array()
 var _baseline_magnetized: PackedFloat32Array = PackedFloat32Array()
+var _editable_cells := PackedByteArray()
 var powered: PackedByteArray = PackedByteArray()
 
 var is_dirty: bool = false
@@ -602,7 +603,7 @@ func apply_brush_demagnetize(world_pos: Vector3, radius: float) -> int:
 			var dx: float = vx - local_pos.x
 			if dx * dx + dz * dz <= r_sq:
 				var idx: int = z * grid_size + x
-				if magnetized[idx] > 0.0 and hardened[idx] < 0.5:
+				if _can_edit_cell(idx) and magnetized[idx] > 0.0 and hardened[idx] < 0.5:
 					magnetized[idx] = 0.0
 					demagnetized_count += 1
 
@@ -2375,6 +2376,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 	var gs: int = grid_size
 	var safe_delta: float = maxf(delta, 0.001)
 	var max_step_transfer: float = AVALANCHE_MAX_SPEED * safe_delta
+	var use_edit_mask := not _editable_cells.is_empty()
 
 	var total_volume_moved: float = 0.0
 	var weighted_pos: Vector3 = Vector3.ZERO
@@ -2398,7 +2400,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 			var has_u: bool = z < gs - 1
 			for x: int in range(min_x, max_x + 1):
 				var idx: int = row + x
-				if magnetized[idx] >= 0.5:
+				if magnetized[idx] >= 0.5 or (use_edit_mask and _editable_cells[idx] == 0):
 					continue
 
 				var h: float = heights[idx]
@@ -2419,7 +2421,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_r:
 					var n0: int = idx + 1
-					if magnetized[n0] < 0.5:
+					if magnetized[n0] < 0.5 and (not use_edit_mask or _editable_cells[n0] != 0):
 						var diff0: float = h - heights[n0]
 						if diff0 > talus_o:
 							e0 = diff0 - talus_o
@@ -2428,7 +2430,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_l:
 					var n1: int = idx - 1
-					if magnetized[n1] < 0.5:
+					if magnetized[n1] < 0.5 and (not use_edit_mask or _editable_cells[n1] != 0):
 						var diff1: float = h - heights[n1]
 						if diff1 > talus_o:
 							e1 = diff1 - talus_o
@@ -2437,7 +2439,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_u:
 					var n2: int = idx + gs
-					if magnetized[n2] < 0.5:
+					if magnetized[n2] < 0.5 and (not use_edit_mask or _editable_cells[n2] != 0):
 						var diff2: float = h - heights[n2]
 						if diff2 > talus_o:
 							e2 = diff2 - talus_o
@@ -2446,7 +2448,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_d:
 					var n3: int = idx - gs
-					if magnetized[n3] < 0.5:
+					if magnetized[n3] < 0.5 and (not use_edit_mask or _editable_cells[n3] != 0):
 						var diff3: float = h - heights[n3]
 						if diff3 > talus_o:
 							e3 = diff3 - talus_o
@@ -2455,7 +2457,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_r and has_u:
 					var n4: int = idx + gs + 1
-					if magnetized[n4] < 0.5:
+					if magnetized[n4] < 0.5 and (not use_edit_mask or _editable_cells[n4] != 0):
 						var diff4: float = h - heights[n4]
 						if diff4 > talus_d:
 							e4 = diff4 - talus_d
@@ -2464,7 +2466,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_l and has_u:
 					var n5: int = idx + gs - 1
-					if magnetized[n5] < 0.5:
+					if magnetized[n5] < 0.5 and (not use_edit_mask or _editable_cells[n5] != 0):
 						var diff5: float = h - heights[n5]
 						if diff5 > talus_d:
 							e5 = diff5 - talus_d
@@ -2473,7 +2475,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_r and has_d:
 					var n6: int = idx - gs + 1
-					if magnetized[n6] < 0.5:
+					if magnetized[n6] < 0.5 and (not use_edit_mask or _editable_cells[n6] != 0):
 						var diff6: float = h - heights[n6]
 						if diff6 > talus_d:
 							e6 = diff6 - talus_d
@@ -2482,7 +2484,7 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 
 				if has_l and has_d:
 					var n7: int = idx - gs - 1
-					if magnetized[n7] < 0.5:
+					if magnetized[n7] < 0.5 and (not use_edit_mask or _editable_cells[n7] != 0):
 						var diff7: float = h - heights[n7]
 						if diff7 > talus_d:
 							e7 = diff7 - talus_d
@@ -2557,6 +2559,10 @@ func _simulate_sand_collapse(delta: float = 1.0 / 60.0) -> float:
 	active_collapse_intensity = lerpf(active_collapse_intensity, target_intensity, clampf(12.0 * safe_delta, 0.0, 1.0))
 
 	return max_moved
+
+
+func _can_edit_cell(index: int) -> bool:
+	return _editable_cells.is_empty() or _editable_cells[index] != 0
 
 
 func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immediate_collision: bool, visual_only: bool = false) -> void:
@@ -3071,7 +3077,7 @@ func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
 	for z: int in range(_erupt_min_z, _erupt_max_z + 1):
 		for x: int in range(_erupt_min_x, _erupt_max_x + 1):
 			var idx: int = z * grid_size + x
-			if _preview_add[idx] <= 0.02:
+			if _preview_add[idx] <= 0.02 or not _can_edit_cell(idx):
 				continue
 			var add: float = _preview_target_h[idx] - heights[idx]
 			if add <= 0.02:

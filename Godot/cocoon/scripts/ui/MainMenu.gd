@@ -115,8 +115,8 @@ func _build_ui() -> void:
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	panel.offset_left = 64.0
 	panel.offset_right = 344.0
-	panel.offset_top = -209.0
-	panel.offset_bottom = 209.0
+	panel.offset_top = -237.0
+	panel.offset_bottom = 237.0
 	var p_style := _style(BG_PANEL, 26, 12)
 	p_style.border_color = Color(ACCENT.r, ACCENT.g, ACCENT.b, 0.28)
 	p_style.set_border_width_all(1)
@@ -137,6 +137,7 @@ func _build_ui() -> void:
 	vbox.add_child(spacer)
 
 	_add_mode_button(vbox, "开放竞技场", "res://scenes/arena/OpenArena.tscn", true)
+	_add_mode_button(vbox, "联机竞技", "res://scenes/pvp/PvPLobby.tscn", false)
 	_add_mode_button(vbox, "开始驰行", "res://scenes/endless/EndlessDrift.tscn", false)
 	_add_mode_button(vbox, "新手教学", "res://scenes/endless/EndlessTutorial.tscn", false)
 	_add_mode_button(vbox, "运动实验场", "res://scenes/playground/MovementPlayground.tscn", false)

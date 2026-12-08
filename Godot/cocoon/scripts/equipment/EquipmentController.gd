@@ -115,16 +115,16 @@ func tick(delta: float) -> void:
 	_hardening_cooldown = maxf(_hardening_cooldown - delta, 0.0)
 
 
-func pull(player, sand: SandTerrain, sound: SoundManager, delta: float, move_dir: Vector3) -> bool:
+func pull(player, sand: SandTerrain, sound: SoundManager, delta: float, move_dir: Vector3, held: bool) -> bool:
 	if not tethering:
 		return false
 	var loadout = player.get_equipment_loadout()
 	var offset: Vector3 = anchor_pos - (player.global_position + Vector3.UP * 0.9)
 	var distance := offset.length()
 	var reach := get_range(&"magnetic_gun", loadout)
-	if (not Input.is_action_pressed(&"arena_magnetic")
+	if (not held
 			or distance <= Config.mag_gun_detach_distance or distance > reach * 1.35
-			or not _has_magnetic_anchor(sand, anchor_pos)):
+			or not (_has_magnetic_anchor(sand, anchor_pos) or player.has_preset_magnetic_anchor(anchor_pos))):
 		_detach_tether(sound)
 		return false
 	var direction := offset / distance

@@ -39,6 +39,30 @@ Cocoon/
 | `R` | 重置地形 |
 | `Enter` | 继续教程 |
 
+### 联机竞技
+
+从主菜单进入 **联机竞技**。房主创建断磁环（1v1、BO7）或双极熔炉（2v2、BO9），其他玩家填入房主地址和同一个 UDP 端口（默认 `24707`）。同机测试用 `127.0.0.1`，局域网用房主的局域网地址。跨网段直连需要房主端口可达。房间满员后自动开局。
+
+| 默认操作 | 功能 |
+| :--- | :--- |
+| `Shift` / `Ctrl` | 滑铲 |
+| `1` / `2` / `3`，鼠标左键 | 选择并塑形沙墙、磁坡或垂直磁墙 |
+| 鼠标右键 | 按住蓄力，松开发射动能炮。高速放出磁墙后，快速发射可击碎磁墙并反向跳 |
+| `E` / `Q` / `F` | 按住磁力牵引 / 切换钢化 / 消磁或拆除未钢化磁墙 |
+| `Esc` | 释放鼠标，显示退出房间按钮 |
+
+回合末 20 秒激活核心，单队连续控制 5 秒取胜。时间到按全队剩余生命判定，同血量为平局且不加分。比赛开始后，客户端可在原游戏进程里对同一地址和端口选择 **加入 / 重连**，凭本次连接的凭据恢复席位。服务器检测到掉线后保留 20 秒宽限，存活角色在这段时间仍可受击。
+
+从 `Godot/cocoon` 运行独立服务器和测试。Windows 可将下列 `godot` 替换为本地 Godot 的控制台可执行文件路径。
+
+```sh
+godot --headless res://scenes/pvp/PvPLobby.tscn -- --pvp-host=2v2:24707
+godot --headless res://tests/movement_layer1_smoke.tscn
+godot --headless --fixed-fps 60 res://tests/pvp_smoke.tscn
+python tests/run_pvp_network.py --godot /path/to/godot --mode 1v1
+python tests/run_pvp_network.py --godot /path/to/godot --mode 2v2 --delay-ms 45 --loss 0.025
+```
+
 ---
 
 ## 文档索引

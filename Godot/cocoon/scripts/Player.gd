@@ -526,12 +526,29 @@ func _adjust_brush_radius(delta_r: float) -> void:
 		brush_radius_changed.emit(brush_radius)
 
 
+func _movement_direction_input() -> Vector2:
+	return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+
+
+func _movement_jump_pressed() -> bool:
+	return Input.is_action_just_pressed("jump")
+
+
+func _movement_slide_held() -> bool:
+	return Input.is_action_pressed("slide_hold") if not legacy_controls else Input.is_key_pressed(KEY_CTRL)
+
+
+func _movement_floor_normal() -> Vector3:
+	return get_floor_normal() if is_on_floor() else Vector3.ZERO
+
+
 func _handle_movement(delta: float) -> void:
 	var cfg = movement_config
 	floor_max_angle = deg_to_rad(cfg.floor_max_angle_deg)
 	_launch_grace_remaining = maxf(_launch_grace_remaining - delta, 0.0)
-	var on_floor_now: bool = _was_on_floor and is_on_floor() and _launch_grace_remaining <= 0.0
-	var jump_pressed: bool = not _controls_paused and allow_jump_input and Input.is_action_just_pressed("jump")
+	var previous_floor_normal := _movement_floor_normal()
+	var on_floor_now: bool = _was_on_floor and not previous_floor_normal.is_zero_approx() and _launch_grace_remaining <= 0.0
+	var jump_pressed: bool = not _controls_paused and allow_jump_input and _movement_jump_pressed()
 	if not allow_jump_input:
 		_jump_buffer_remaining = 0.0
 	else:
@@ -539,14 +556,14 @@ func _handle_movement(delta: float) -> void:
 	_slide_kick_cooldown = maxf(_slide_kick_cooldown - delta, 0.0)
 	_just_jumped = false
 
-	var input_dir: Vector2 = Vector2.ZERO if (_controls_paused or not allow_steer_input) else Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir: Vector2 = Vector2.ZERO if (_controls_paused or not allow_steer_input) else _movement_direction_input()
 	if not allow_brake_input:
 		input_dir.y = minf(input_dir.y, 0.0)
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 	_last_move_dir = move_dir
 	_boost_control_remaining = maxf(_boost_control_remaining - delta, 0.0)
 	var shift_held: bool = not _controls_paused and Input.is_key_pressed(KEY_SHIFT)
-	var slide_key_held: bool = Input.is_action_pressed("slide_hold") if not legacy_controls else Input.is_key_pressed(KEY_CTRL)
+	var slide_key_held := _movement_slide_held()
 	var slide_held: bool = not _controls_paused and allow_slide_input and (auto_slide or _slide_toggled or slide_key_held)
 	var run_speed_override: float = -1.0
 	if legacy_controls:
@@ -558,12 +575,12 @@ func _handle_movement(delta: float) -> void:
 	)):
 		_on_mag_curve = false
 	var on_surface_now: bool = on_floor_now or (_on_mag_curve and _launch_grace_remaining <= 0.0)
-	var contact_normal: Vector3 = get_floor_normal() if on_floor_now else _surface_contact_normal
+	var contact_normal: Vector3 = previous_floor_normal if on_floor_now else _surface_contact_normal
 	var sand_floor: bool = on_surface_now and (_surface_kind == "magnetized" or _surface_kind == "loose")
 	var on_magnetized: bool = sand_floor and _sand_terrain.is_magnetized_at_world_pos(surface_probe_pos)
 	if on_surface_now:
 		var sampled: Vector3 = _sample_ground_normal(contact_normal, sand_floor, surface_probe_pos)
-		_smoothed_normal = _smoothed_normal.slerp(sampled, 1.0 - exp(-cfg.normal_smooth_rate * delta)).normalized()
+		_smoothed_normal = _blend_surface_normals(_smoothed_normal, sampled, 1.0 - exp(-cfg.normal_smooth_rate * delta))
 
 	var n: Vector3 = _smoothed_normal
 	var solver_basis: Quaternion = Quaternion.IDENTITY
@@ -864,7 +881,15 @@ func _sample_ground_normal(floor_normal: Vector3, sand_floor: bool, sample_pos: 
 	var radius: float = maxf(_sand_terrain.cell_size * 1.1, 0.55) if _on_mag_curve else 0.55
 	var blend: float = 0.78 if _on_mag_curve else 0.55
 	var terrain_normal: Vector3 = _sand_terrain.get_smooth_normal_at_world_pos(probe_pos, radius)
-	return floor_normal.slerp(terrain_normal, blend).normalized()
+	return _blend_surface_normals(floor_normal, terrain_normal, blend)
+
+
+func _blend_surface_normals(from: Vector3, to: Vector3, weight: float) -> Vector3:
+	# Slerp's rotation axis is ill-conditioned for almost parallel normals.
+	if absf(from.dot(to)) > 0.9995:
+		var normal := from.lerp(to, weight)
+		return from if normal.length_squared() < 0.0001 else normal.normalized()
+	return from.slerp(to, weight).normalized()
 
 
 func _handle_sand_safety_and_surface_momentum(delta: float) -> bool:
@@ -1758,11 +1783,19 @@ func _apply_magnetic_pull(delta: float, move_dir: Vector3) -> void:
 	if not kinetic_cannon_enabled or _controls_paused:
 		_equipment_controller.detach(_sound_manager)
 		return
-	if _equipment_controller.pull(self, _sand_terrain, _sound_manager, delta, move_dir):
+	if _equipment_controller.pull(self, _sand_terrain, _sound_manager, delta, move_dir, _magnetic_pull_held()):
 		_was_on_floor = false
 		_on_mag_curve = false
 		floor_snap_length = 0.0
 		_launch_grace_remaining = maxf(_launch_grace_remaining, 0.08)
+
+
+func _magnetic_pull_held() -> bool:
+	return Input.is_action_pressed(&"arena_magnetic")
+
+
+func has_preset_magnetic_anchor(_point: Vector3) -> bool:
+	return false
 
 
 func _clear_weapon_aim() -> void:
