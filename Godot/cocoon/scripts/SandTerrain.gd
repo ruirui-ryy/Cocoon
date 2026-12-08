@@ -1019,7 +1019,7 @@ func spawn_magnet_pillar(world_pos: Vector3, radius: float = 3.8, height: float 
 	return {"ok": true, "center": world_pos}
 
 
-func spawn_hardened_spire(world_pos: Vector3, radius: float = 6.0, height: float = 14.5) -> Dictionary:
+func spawn_hardened_spire(world_pos: Vector3, radius: float = 10.5, height: float = 28.0) -> Dictionary:
 	var local_pos := to_local(world_pos)
 	if absf(local_pos.x) > _half_span or absf(local_pos.z) > _half_span or radius <= 0.0 or height <= 0.0:
 		return {"ok": false}
@@ -1027,46 +1027,75 @@ func spawn_hardened_spire(world_pos: Vector3, radius: float = 6.0, height: float
 	var changed := PackedInt32Array()
 	for idx in _cells_in_radius(center, radius):
 		var t := center.distance_to(Vector2(_vertices[idx].x, _vertices[idx].z)) / radius
-		var profile := pow(1.0 - smoothstep(0.08, 1.0, t), 1.35)
-		if profile <= 0.02:
+		var profile := pow(1.0 - smoothstep(0.05, 1.0, t), 1.45)
+		if profile <= 0.015:
 			continue
 		_raise_hardened_cell(idx, height * profile)
 		changed.append(idx)
 
 	if changed.is_empty():
 		return {"ok": false}
+	_smooth_hardened_cells(changed, 2)
 	_power_dirty = true
 	_rebuild_magnet_cells(changed, true)
 	return {"ok": true, "center": world_pos}
 
 
-func spawn_hardened_arc_wall(center_pos: Vector3, bearing_rad: float, arc_radius: float = 25.0,
-		arc_span_rad: float = 1.05, height: float = 10.5, wall_thickness: float = 4.2) -> Dictionary:
+func spawn_hardened_arc_wall(center_pos: Vector3, bearing_rad: float, arc_radius: float = 48.0,
+		arc_span_rad: float = 1.32, height: float = 20.0, wall_thickness: float = 8.5) -> Dictionary:
 	if arc_radius <= 0.0 or arc_span_rad <= 0.0 or height <= 0.0 or wall_thickness <= 0.0:
 		return {"ok": false}
 	var local_pos := to_local(center_pos)
 	var center := Vector2(local_pos.x, local_pos.z)
 	var half_span := minf(arc_span_rad * 0.5, PI)
 	var changed := PackedInt32Array()
-	for idx in _cells_in_radius(center, arc_radius + wall_thickness):
+	for idx in _cells_in_radius(center, arc_radius + wall_thickness + cell_size):
 		var offset := Vector2(_vertices[idx].x, _vertices[idx].z) - center
 		var radial_t := absf(offset.length() - arc_radius) / wall_thickness
 		var angle := absf(wrapf(offset.angle() - bearing_rad, -PI, PI))
 		if radial_t >= 1.0 or angle >= half_span:
 			continue
-		var end_taper := 1.0 - smoothstep(half_span * 0.65, half_span, angle)
-		var radial_profile := 1.0 - smoothstep(0.08, 1.0, radial_t)
+		var end_taper := 1.0 - smoothstep(half_span * 0.62, half_span, angle)
+		# Smooth raised-cosine ridge cross-section reduces grid-diagonal stair-stepping.
+		var radial_profile := pow(0.5 + 0.5 * cos(radial_t * PI), 1.15)
 		var profile := end_taper * radial_profile
-		if profile <= 0.02:
+		if profile <= 0.015:
 			continue
 		_raise_hardened_cell(idx, height * profile)
 		changed.append(idx)
 
 	if changed.is_empty():
 		return {"ok": false}
+	_smooth_hardened_cells(changed, 3)
 	_power_dirty = true
 	_rebuild_magnet_cells(changed, true)
 	return {"ok": true, "center": center_pos}
+
+
+func _smooth_hardened_cells(cells: PackedInt32Array, passes: int = 2) -> void:
+	if cells.is_empty() or passes <= 0:
+		return
+	var gs: int = grid_size
+	var temp := PackedFloat32Array()
+	temp.resize(cells.size())
+	for _pass in range(passes):
+		for i: int in range(cells.size()):
+			var idx: int = cells[i]
+			var x: int = idx % gs
+			var z: int = idx / gs
+			var h_c: float = heights[idx]
+			var h_l: float = heights[z * gs + maxi(x - 1, 0)]
+			var h_r: float = heights[z * gs + mini(x + 1, gs - 1)]
+			var h_d: float = heights[maxi(z - 1, 0) * gs + x]
+			var h_u: float = heights[mini(z + 1, gs - 1) * gs + x]
+			var h_dl: float = heights[maxi(z - 1, 0) * gs + maxi(x - 1, 0)]
+			var h_dr: float = heights[maxi(z - 1, 0) * gs + mini(x + 1, gs - 1)]
+			var h_ul: float = heights[mini(z + 1, gs - 1) * gs + maxi(x - 1, 0)]
+			var h_ur: float = heights[mini(z + 1, gs - 1) * gs + mini(x + 1, gs - 1)]
+			var avg: float = (h_c * 4.0 + (h_l + h_r + h_d + h_u) * 2.0 + (h_dl + h_dr + h_ul + h_ur)) / 16.0
+			temp[i] = maxf(avg, _baseline_heights[idx])
+		for i: int in range(cells.size()):
+			heights[cells[i]] = clampf(temp[i], minimum_height, maximum_height)
 
 
 func _raise_hardened_cell(idx: int, rise: float) -> void:

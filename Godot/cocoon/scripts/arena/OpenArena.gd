@@ -411,25 +411,20 @@ func _rebuild_props() -> void:
 	_bug_spawn_timer = 0.0
 	_magnet_pads.clear()
 	var is_crater := _preset.id == Presets.MapId.CRATER_BOWL
+	if is_crater:
+		_sand_terrain.maximum_height = maxf(_sand_terrain.maximum_height, 75.0)
 	for spawn_point: Vector2 in _preset.magnet_spawns:
-		var point := spawn_point
-		if is_crater:
-			# Keep the entry corridor clear and the south pad separate from the arc.
-			if point == Vector2(0, 38):
-				point.x = 9.0
-			elif point == Vector2(0, -24):
-				point.y = -35.0
-		_magnet_pads.append({"pos_xz": point, "active": true, "timer": 0.0})
-		_sand_terrain.spawn_magnet_pillar(_surface(point.x, point.y), MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
+		_magnet_pads.append({"pos_xz": spawn_point, "active": true, "timer": 0.0})
+		_sand_terrain.spawn_magnet_pillar(_surface(spawn_point.x, spawn_point.y), MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
 	if is_crater:
 		var crater_center := _surface(0.0, 0.0)
-		_sand_terrain.spawn_hardened_spire(crater_center, 6.2, 14.5)
+		_sand_terrain.spawn_hardened_spire(crater_center, 10.5, 28.0)
 		for bearing: float in [30.0, 150.0, 270.0]:
-			_sand_terrain.spawn_hardened_arc_wall(crater_center, deg_to_rad(bearing), 26.0, 0.96, 10.5, 4.2)
+			_sand_terrain.spawn_hardened_arc_wall(crater_center, deg_to_rad(bearing), 48.0, 1.32, 20.0, 8.5)
 	if not _preset.magnet_spawns.is_empty():
 		var console_root := Node3D.new()
 		console_root.name = "BattlefieldConsole"
-		console_root.position = _surface(0.0, 17.5 if is_crater else 0.0, 0.0)
+		console_root.position = _surface(0.0, 22.0 if is_crater else 0.0, 0.0)
 		console_root.rotation.y = 0.0
 		_props.add_child(console_root)
 		_console_parts = ArenaModels.build_arena_console(console_root)
