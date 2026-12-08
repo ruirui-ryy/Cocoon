@@ -94,6 +94,7 @@ var _preview_max_z: int = -1
 var _preview_mesh: ArrayMesh = ArrayMesh.new()
 var _preview_mat: ShaderMaterial
 var _preview_mesh_inst: MeshInstance3D
+var _vertical_walls: Array[VerticalMagneticWall] = []
 
 var _erupt_active: bool = false
 var _erupt_elapsed: float = 0.0
@@ -869,6 +870,8 @@ func set_terrain_preset(elevation: Callable, magnetize_fn: Callable = Callable()
 
 
 func _finish_terrain_preset(recompute_power: bool) -> void:
+	for wall: VerticalMagneticWall in _vertical_walls.duplicate():
+		_remove_vertical_wall(wall)
 	hardened.fill(0.0)
 	unstable.fill(0.0)
 	_uv2s.fill(Vector2.ZERO)
@@ -1136,6 +1139,9 @@ func _raise_hardened_cell(idx: int, rise: float) -> void:
 
 
 func find_raised_magnet_pos(hit_pos: Vector3, search_radius: float = 2.6) -> Vector3:
+	var wall := _vertical_wall_at(hit_pos)
+	if wall != null:
+		return wall.closest_point(hit_pos)
 	var local_pos := to_local(hit_pos)
 	var center := Vector2(local_pos.x, local_pos.z)
 	var best := Vector3.INF
@@ -1152,6 +1158,10 @@ func find_raised_magnet_pos(hit_pos: Vector3, search_radius: float = 2.6) -> Vec
 
 
 func is_magnet_within_boost_radius(hit_pos: Vector3, ref_world_pos: Vector3, radius: float) -> bool:
+	var wall := _vertical_wall_at(hit_pos)
+	if wall != null:
+		var chest := ref_world_pos + Vector3.UP * 0.8
+		return wall.closest_point(chest).distance_squared_to(chest) <= radius * radius
 	var wall_pos := find_raised_magnet_pos(hit_pos)
 	if not wall_pos.is_finite():
 		return false
@@ -1176,6 +1186,9 @@ func is_magnet_within_boost_radius(hit_pos: Vector3, ref_world_pos: Vector3, rad
 
 
 func is_unstable_at_world_pos(world_pos: Vector3, search_radius: float = 2.4) -> bool:
+	var wall := _vertical_wall_at(world_pos)
+	if wall != null:
+		return wall.unstable
 	var local_pos := to_local(world_pos)
 	for idx in _cells_in_radius(Vector2(local_pos.x, local_pos.z), search_radius):
 		if unstable[idx] >= 0.5 and magnetized[idx] >= 0.4:
@@ -1223,6 +1236,9 @@ func _collect_raised_magnet_cluster(world_pos: Vector3, max_radius: float = 14.0
 
 
 func is_hardened_at_world_pos(world_pos: Vector3, search_radius: float = 2.4) -> bool:
+	var wall := _vertical_wall_at(world_pos)
+	if wall != null:
+		return wall.hardened
 	var local := to_local(world_pos)
 	for idx in _cells_in_radius(Vector2(local.x, local.z), search_radius):
 		if hardened[idx] >= 0.5 and magnetized[idx] >= 0.4:
@@ -1231,6 +1247,9 @@ func is_hardened_at_world_pos(world_pos: Vector3, search_radius: float = 2.4) ->
 
 
 func is_hardened_magnet_cluster(world_pos: Vector3, max_radius: float = 14.0) -> bool:
+	var wall := _vertical_wall_at(world_pos)
+	if wall != null:
+		return wall.hardened
 	return _is_hardened_cluster(_collect_raised_magnet_cluster(world_pos, max_radius))
 
 
@@ -1247,6 +1266,13 @@ func _is_hardened_cluster(cluster: PackedInt32Array) -> bool:
 
 
 func set_magnetized_cluster_hardened(world_pos: Vector3, state: bool, max_radius: float = 14.0) -> Dictionary:
+	var wall := _vertical_wall_at(world_pos)
+	if wall != null:
+		wall.hardened = state
+		if state:
+			wall.unstable = false
+		wall.update_magnetic_finish()
+		return {"ok": true, "hardened": state, "cell_count": 1, "origin": wall.global_position, "radius": 3.0}
 	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if cluster.is_empty():
 		return {"ok": false, "hardened": false, "cell_count": 0, "origin": world_pos, "radius": 0.0}
@@ -1264,6 +1290,13 @@ func set_magnetized_cluster_hardened(world_pos: Vector3, state: bool, max_radius
 
 
 func mark_magnetized_cluster_unstable(world_pos: Vector3, max_radius: float = 14.0) -> int:
+	var wall := _vertical_wall_at(world_pos)
+	if wall != null:
+		if wall.hardened:
+			return 0
+		wall.unstable = true
+		wall.update_magnetic_finish()
+		return 1
 	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if cluster.is_empty():
 		var local_pos := to_local(world_pos)
@@ -1285,6 +1318,9 @@ func mark_magnetized_cluster_unstable(world_pos: Vector3, max_radius: float = 14
 
 
 func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float = 14.0, ref_world_pos: Vector3 = Vector3.INF) -> Dictionary:
+	var wall := _vertical_wall_at(world_pos)
+	if wall != null:
+		return shatter_vertical_magnetic_wall(wall, ref_world_pos)
 	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if cluster.is_empty():
 		return {"shattered": false}
@@ -2729,6 +2765,58 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 
 	_rebuild_sculpt_preview_mesh()
 	return {"ok": touched > 0, "peak_add": peak_add, "is_pillar": is_pillar, "cell_count": touched}
+
+
+func place_vertical_magnetic_wall(center: Vector3, direction: Vector3) -> VerticalMagneticWall:
+	if not is_within_bounds(center) or direction.length_squared() < 0.001:
+		return null
+	var wall := VerticalMagneticWall.new()
+	var axis := to_local(center + direction) - to_local(center)
+	wall.rotation.y = -atan2(axis.z, axis.x)
+	wall.position = to_local(center + Vector3.UP * (VerticalMagneticWall.SIZE.y * 0.5 - 0.10))
+	add_child(wall)
+	_vertical_walls.append(wall)
+	wall.build_visual(terrain_mesh.material_override)
+	return wall
+
+
+func get_vertical_magnetic_wall(shape_index: int) -> VerticalMagneticWall:
+	return shape_owner_get_owner(shape_find_owner(shape_index)) as VerticalMagneticWall
+
+
+func _vertical_wall_at(world_pos: Vector3) -> VerticalMagneticWall:
+	var nearest: VerticalMagneticWall
+	var best_distance := 0.30 * 0.30
+	for wall: VerticalMagneticWall in _vertical_walls:
+		var distance := wall.closest_point(world_pos).distance_squared_to(world_pos)
+		if distance < best_distance:
+			best_distance = distance
+			nearest = wall
+	return nearest
+
+
+func shatter_vertical_magnetic_wall(wall: VerticalMagneticWall, ref_world_pos: Vector3) -> Dictionary:
+	if not is_instance_valid(wall) or not _vertical_walls.has(wall):
+		return {"shattered": false}
+	if wall.hardened:
+		return {"shattered": false, "blocked_by_hardened": true}
+	var size := VerticalMagneticWall.SIZE
+	var result := {"shattered": true, "origin": wall.global_position,
+		"volume": size.x * size.y * size.z, "radius": size.x * 0.5, "cell_count": 1}
+	if ref_world_pos.is_finite():
+		var chest := ref_world_pos + Vector3.UP * 0.8
+		var contact := wall.closest_point(chest)
+		result.merge({"surface_normal": wall.normal_toward(chest), "closest_surface_pos": contact,
+			"closest_surface_dist": contact.distance_to(chest)})
+	_remove_vertical_wall(wall)
+	return result
+
+
+func _remove_vertical_wall(wall: VerticalMagneticWall) -> void:
+	_vertical_walls.erase(wall)
+	wall.hide()
+	remove_child(wall)
+	wall.queue_free()
 
 
 func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world: float, half_width: float = 2.2) -> Dictionary:

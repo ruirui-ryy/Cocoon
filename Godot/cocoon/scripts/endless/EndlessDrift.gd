@@ -131,7 +131,7 @@ func _input(event: InputEvent) -> void:
 			_start_new_run()
 			get_viewport().set_input_as_handled()
 			return
-		if not _pause_open and not _game_over and key == KEY_Q:
+		if not _pause_open and not _game_over and event.is_action_pressed(&"sculpt_slowmo"):
 			_on_slowmo_sculpt_toggled(not _slowmo_sculpt_enabled)
 			get_viewport().set_input_as_handled()
 			return

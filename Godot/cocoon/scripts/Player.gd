@@ -5,13 +5,21 @@ const MovementConfigScript = preload("res://scripts/movement/MovementConfig.gd")
 const MovementSolverScript = preload("res://scripts/movement/MovementSolver.gd")
 const UserSettings = preload("res://scripts/ui/UserSettings.gd")
 
+# A 14 m run gives roughly 0.6 s on the ramp at 23 m/s.
+const SCULPT_RAMP_LENGTH: float = 14.0
+const MAX_VERTICAL_WALL_CHARGES: int = 2
+const VERTICAL_WALL_RECHARGE_TIME: float = 10.0
+const WALL_REVERSAL_MIN_SPEED: float = 6.0
+const WALL_REVERSAL_WINDOW: float = 0.42
+const WALL_REVERSAL_CLICK_BUFFER: float = 0.12
+const WALL_REVERSAL_LIFT: float = 7.5
 const RAMP_HEIGHT_MIN: float = 1.6
 const RAMP_HEIGHT_MAX: float = 8.5
 const RAMP_HEIGHT_DEFAULT: float = 3.2
 
 const LIFT_PROMPT := "[按住 E 上下拖动] 磁力拔高 / 压塌摊宽（质量守恒）"
 
-enum SculptShape { WALL, RAMP, FINE_BRUSH }
+enum SculptShape { WALL, RAMP, FINE_BRUSH, VERTICAL_WALL }
 
 signal brush_radius_changed(new_radius: float)
 signal mouse_capture_changed(is_captured: bool)
@@ -115,10 +123,14 @@ var _vacuum_lockout: bool = false
 var _sculpt_dragging: bool = false
 var _sculpt_points: PackedVector3Array = PackedVector3Array()
 var _sculpt_tip: Vector3
-var _sculpt_ledge_y: float = -INF
+var _vertical_wall_charges: int = MAX_VERTICAL_WALL_CHARGES
+var _vertical_wall_recharge_remaining: float = 0.0
+var _reversal_wall: VerticalMagneticWall
+var _reversal_incoming_velocity: Vector3 = Vector3.ZERO
+var _reversal_remaining: float = 0.0
+var _reversal_fire_buffer: float = 0.0
 var _sculpt_anchor: Vector3 = Vector3.ZERO
 var _sculpt_forward: Vector3 = Vector3.FORWARD
-var _sculpt_right: Vector3 = Vector3.RIGHT
 var _sculpt_wall_curve: float = 0.0
 var _sculpt_ramp_height: float = RAMP_HEIGHT_DEFAULT
 var _preview_dirty: bool = false
@@ -144,6 +156,8 @@ const EquipmentController = preload("res://scripts/equipment/EquipmentController
 
 var equipment_loadout := EquipmentLoadout.new()
 var _weapon_rig: WeaponViewmodelRig
+var _hardening_display_time: float = 0.0
+var _hardening_feedback: String = ""
 var _equipment_controller := EquipmentController.new()
 var _aim_hint := {"text": "", "crosshair": "+", "color": Color(0.9, 0.98, 1.0, 0.85)}
 var _cam_kick_pitch: float = 0.0
@@ -197,18 +211,6 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _controls_paused:
 		return
 
-	if kinetic_cannon_enabled and not event.is_echo():
-		if event.is_action_pressed("weapon_cycle"):
-			equipment_loadout.cycle_weapon()
-			get_viewport().set_input_as_handled()
-			return
-		if event is InputEventKey and event.pressed:
-			var weapon_key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
-			if weapon_key >= KEY_3 and weapon_key <= KEY_6:
-				select_weapon_slot(weapon_key - KEY_3)
-				get_viewport().set_input_as_handled()
-				return
-
 	if event.is_action_pressed("ui_cancel"):
 		_toggle_mouse_capture()
 		return
@@ -220,12 +222,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
-		if _sculpt_dragging and heading_aligned_sculpt and sculpt_shape != SculptShape.FINE_BRUSH:
-			if sculpt_shape == SculptShape.WALL:
-				_sculpt_wall_curve = clampf(_sculpt_wall_curve + motion.relative.x * 0.0052, -1.0, 1.0)
-			else:
-				_sculpt_ramp_height = clampf(_sculpt_ramp_height - motion.relative.y * 0.018, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
-			_preview_dirty = true
+		if _handle_sculpt_mouse_motion(motion.relative):
 			return
 		var sens: float = UserSettings.mouse_sensitivity
 		var y_sign: float = -1.0 if UserSettings.invert_y else 1.0
@@ -259,7 +256,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var next_idx: int = 0 if idx < 0 else posmod(idx - step, allowed_sculpt_shapes.size())
 			set_sculpt_shape(allowed_sculpt_shapes[next_idx])
 		else:
-			set_sculpt_shape(posmod(sculpt_shape - step, SculptShape.size()))
+			set_sculpt_shape(posmod(sculpt_shape - step, SculptShape.VERTICAL_WALL))
 	elif event is InputEventKey and event.pressed and not event.echo and not legacy_controls:
 		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		match key:
@@ -270,11 +267,29 @@ func _unhandled_input(event: InputEvent) -> void:
 				if is_sculpt_shape_allowed(SculptShape.RAMP):
 					set_sculpt_shape(SculptShape.RAMP)
 			KEY_3:
-				if not kinetic_cannon_enabled and is_sculpt_shape_allowed(SculptShape.FINE_BRUSH):
-					set_sculpt_shape(SculptShape.FINE_BRUSH)
+				var third_shape := SculptShape.VERTICAL_WALL if kinetic_cannon_enabled else SculptShape.FINE_BRUSH
+				if is_sculpt_shape_allowed(third_shape):
+					set_sculpt_shape(third_shape)
+			KEY_4:
+				if kinetic_cannon_enabled:
+					select_weapon_by_id(&"kinetic_cannon")
+			KEY_6:
+				if kinetic_cannon_enabled:
+					select_weapon_by_id(&"sand_sculptor_gun")
 
+
+func _handle_sculpt_mouse_motion(relative: Vector2) -> bool:
+	if not _sculpt_dragging or (sculpt_shape != SculptShape.RAMP and not heading_aligned_sculpt):
+		return false
+	if sculpt_shape == SculptShape.WALL:
+		_sculpt_wall_curve = clampf(_sculpt_wall_curve + relative.x * 0.0052, -1.0, 1.0)
+	else:
+		_sculpt_ramp_height = clampf(_sculpt_ramp_height - relative.y * 0.018, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+	_preview_dirty = true
+	return true
 
 func _physics_process(delta: float) -> void:
+	_tick_vertical_wall_recharge(delta)
 	_equipment_controller.tick(delta)
 	if _demag_sfx_cooldown > 0.0:
 		_demag_sfx_cooldown = maxf(_demag_sfx_cooldown - delta, 0.0)
@@ -331,8 +346,6 @@ func apply_world_origin_shift(offset: Vector3) -> void:
 		_sculpt_tip += offset
 		for i: int in range(_sculpt_points.size()):
 			_sculpt_points[i] = _sculpt_points[i] + offset
-		if is_finite(_sculpt_ledge_y):
-			_sculpt_ledge_y += offset.y
 		_preview_dirty = true
 	if _is_magnetic_lifting:
 		_lift_anchor_world += offset
@@ -398,6 +411,8 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 
 
 func is_sculpt_shape_allowed(shape: int) -> bool:
+	if shape == SculptShape.VERTICAL_WALL and not kinetic_cannon_enabled:
+		return false
 	return allowed_sculpt_shapes.is_empty() or shape in allowed_sculpt_shapes
 
 
@@ -451,7 +466,7 @@ func set_sculpt_shape(shape: int) -> void:
 		return
 	sculpt_shape = shape
 	if _sculpt_dragging:
-		if shape == SculptShape.FINE_BRUSH:
+		if shape == SculptShape.FINE_BRUSH or shape == SculptShape.VERTICAL_WALL:
 			_cancel_vector_drag()
 		else:
 			_preview_dirty = true
@@ -903,6 +918,18 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	var collider: Object = hit.get("collider")
 	var hit_pos: Vector3 = hit.get("position", Vector3.ZERO)
 	var on_sand: bool = collider == _sand_terrain
+	var fire_pressed := Input.is_action_just_pressed(secondary_action)
+	if kinetic_cannon_enabled:
+		_handle_quick_weapons(delta, secondary)
+		_reversal_remaining = maxf(_reversal_remaining - delta, 0.0)
+		_reversal_fire_buffer = maxf(_reversal_fire_buffer - delta, 0.0)
+		if fire_pressed and not _weapon_fire_lockout and sculpt_shape == SculptShape.VERTICAL_WALL:
+			_reversal_fire_buffer = WALL_REVERSAL_CLICK_BUFFER
+		if primary_pressed and brush_enabled and sculpt_shape == SculptShape.VERTICAL_WALL and is_sculpt_shape_allowed(sculpt_shape):
+			_place_vertical_wall(hit_pos if on_sand else Vector3.INF)
+		if _reversal_fire_buffer > 0.0 and _can_reverse_off_wall():
+			_fire_wall_reversal(secondary)
+			return
 
 	if _sculpt_dragging and (secondary or Input.is_action_just_pressed(secondary_action)):
 		_cancel_vector_drag()
@@ -913,7 +940,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		return
 
 	if _sculpt_dragging:
-		if not heading_aligned_sculpt and (on_sand or (sculpt_shape == SculptShape.RAMP and _is_sculpt_ledge(collider))):
+		if not heading_aligned_sculpt and sculpt_shape == SculptShape.WALL and on_sand:
 			_update_sculpt_tip(hit_pos)
 		_update_vector_preview()
 		if not primary:
@@ -925,18 +952,17 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		if weapon_id != &"kinetic_cannon" and _push_pull != null:
 			_push_pull.advance_cooldown(delta)
 		var equipment_hit: Dictionary = {}
-		if weapon_id != &"kinetic_cannon" and not is_mag_field_active():
+		if weapon_id == &"sand_sculptor_gun":
 			equipment_hit = _equipment_controller.aim(self, _sand_terrain, weapon_id)
 		_update_weapon_aim(weapon_id, hit_pos if on_sand else Vector3.INF, primary, equipment_hit)
 		if not _weapon_fire_lockout:
-			var pressed := Input.is_action_just_pressed(get_weapon_fire_action())
 			var shot: Dictionary
 			if weapon_id == &"kinetic_cannon":
 				if _push_pull == null:
 					_push_pull = ArenaPushPull.new()
-				shot = _push_pull.step(self, _sand_terrain, _sound_manager, delta, secondary, pressed)
+				shot = _push_pull.step(self, _sand_terrain, _sound_manager, delta, secondary, fire_pressed)
 			else:
-				shot = _equipment_controller.step(self, _sand_terrain, _sound_manager, weapon_id, secondary, pressed, equipment_hit, delta)
+				shot = _equipment_controller.step_sand_spray(self, _sand_terrain, _sound_manager, secondary, fire_pressed, equipment_hit, delta)
 			if shot.consuming_tool:
 				_end_magnetic_lift()
 				if not _equipment_controller.sand_spraying:
@@ -991,7 +1017,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		elif not kinetic_cannon_enabled and legacy_controls and allow_vacuum_input and secondary:
 			brush_mode = 2
 			_emit_demagnetized(hit_pos, _sand_terrain.apply_brush_demagnetize(hit_pos, brush_radius))
-		elif primary_pressed and shape_allowed and sculpt_shape != SculptShape.FINE_BRUSH and not secondary:
+		elif primary_pressed and shape_allowed and sculpt_shape in [SculptShape.WALL, SculptShape.RAMP] and not secondary:
 			_begin_vector_drag(hit_pos)
 			if not primary:
 				_commit_vector_drag()
@@ -1001,6 +1027,8 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_stop_brush_effects()
 		return
 
+	if sculpt_shape == SculptShape.VERTICAL_WALL:
+		indicator_radius = VerticalMagneticWall.SIZE.x * 0.5
 	_sand_terrain.update_brush_indicator(true, hit_pos, indicator_radius, brush_mode)
 	if _sound_manager != null:
 		var height_factor: float = clampf(_sand_terrain.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
@@ -1041,21 +1069,105 @@ func _handle_magnetic_lift(on_sand: bool, hit_pos: Vector3, delta: float) -> boo
 	return true
 
 
+func get_vertical_wall_charges() -> int:
+	return _vertical_wall_charges
+
+
+func get_vertical_wall_recharge_remaining() -> float:
+	return _vertical_wall_recharge_remaining
+
+
+func reset_vertical_wall_charges() -> void:
+	_vertical_wall_charges = MAX_VERTICAL_WALL_CHARGES
+	_vertical_wall_recharge_remaining = 0.0
+
+
+func _tick_vertical_wall_recharge(delta: float) -> void:
+	if _controls_paused or _vertical_wall_charges >= MAX_VERTICAL_WALL_CHARGES:
+		return
+	_vertical_wall_recharge_remaining -= delta
+	while _vertical_wall_recharge_remaining <= 0.0 and _vertical_wall_charges < MAX_VERTICAL_WALL_CHARGES:
+		_vertical_wall_charges += 1
+		_vertical_wall_recharge_remaining += VERTICAL_WALL_RECHARGE_TIME
+	if _vertical_wall_charges == MAX_VERTICAL_WALL_CHARGES:
+		_vertical_wall_recharge_remaining = 0.0
+
+
+func _place_vertical_wall(aimed_ground: Vector3) -> void:
+	if _vertical_wall_charges == 0:
+		_set_prompt("磁墙充能中")
+		return
+	var incoming := Vector3(velocity.x, 0.0, velocity.z)
+	var moving_fast := incoming.length_squared() >= WALL_REVERSAL_MIN_SPEED * WALL_REVERSAL_MIN_SPEED
+	var forward := _sculpt_view_forward()
+	var center := aimed_ground
+	if moving_fast:
+		forward = incoming.normalized()
+		var lead := clampf(incoming.length() * 0.20, 3.8, 7.2)
+		center = _sand_terrain.clamp_world_pos_to_bounds(global_position + forward * lead, 3.2)
+		center.y = _sand_terrain.get_height_at_world_pos(center)
+	if not center.is_finite():
+		return
+	var offset := Vector2(center.x - global_position.x, center.z - global_position.z)
+	if offset.length_squared() < 1.5 * 1.5 or (moving_fast and Vector3(offset.x, 0.0, offset.y).dot(forward) < 1.5):
+		return
+	var wall := _sand_terrain.place_vertical_magnetic_wall(center, forward.cross(Vector3.UP))
+	if wall == null:
+		return
+	if _vertical_wall_charges == MAX_VERTICAL_WALL_CHARGES:
+		_vertical_wall_recharge_remaining = VERTICAL_WALL_RECHARGE_TIME
+	_vertical_wall_charges -= 1
+	if moving_fast:
+		_reversal_wall = wall
+		_reversal_incoming_velocity = incoming
+		_reversal_remaining = WALL_REVERSAL_WINDOW
+	sand_raised.emit(center)
+	sculpt_committed.emit(SculptShape.VERTICAL_WALL, false)
+	if _sound_manager != null:
+		_sound_manager.play_deploy()
+
+
+func _can_reverse_off_wall() -> bool:
+	if not ArenaPhysicsConfig.explosion_boost_enabled or _reversal_remaining <= 0.0 \
+			or not is_instance_valid(_reversal_wall) or _reversal_wall.is_queued_for_deletion() or _reversal_wall.hardened:
+		return false
+	var chest := global_position + Vector3.UP * 0.8
+	var reach := _effective_boost_radius()
+	return _reversal_wall.closest_point(chest).distance_squared_to(chest) <= reach * reach
+
+
+func _fire_wall_reversal(trigger_held: bool) -> void:
+	if _push_pull == null:
+		_push_pull = ArenaPushPull.new()
+	_push_pull.cancel_charge(_sound_manager)
+	var shot := _push_pull.fire_blast(self, _sand_terrain, _sound_manager,
+		ArenaPhysicsConfig.shatter_charge_threshold, _reversal_wall, _reversal_incoming_velocity)
+	_reversal_wall = null
+	_reversal_remaining = 0.0
+	_reversal_fire_buffer = 0.0
+	_weapon_fire_lockout = trigger_held
+	_stop_brush_effects()
+	_clear_highlight()
+	_set_prompt(shot.prompt)
+
+
+func _sculpt_view_forward() -> Vector3:
+	var cam_fwd := Vector3(-camera.global_basis.z.x, 0.0, -camera.global_basis.z.z)
+	return cam_fwd.normalized() if cam_fwd.length_squared() > 0.001 else -global_basis.z
+
+
 func _begin_vector_drag(hit_pos: Vector3) -> void:
 	_stop_brush_effects()
 	_sculpt_dragging = true
 	_sculpt_anchor = _sand_terrain.clamp_world_pos_to_bounds(hit_pos)
 	_sculpt_tip = _sculpt_anchor
 	_sculpt_points = PackedVector3Array([_sculpt_tip])
-	_sculpt_ledge_y = -INF
 
 	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
 	if horiz_vel.length_squared() >= 16.0:
 		_sculpt_forward = horiz_vel.normalized()
 	else:
-		var cam_fwd := Vector3(-camera.global_basis.z.x, 0.0, -camera.global_basis.z.z)
-		_sculpt_forward = cam_fwd.normalized() if cam_fwd.length_squared() > 0.001 else Vector3.FORWARD
-	_sculpt_right = _sculpt_forward.cross(Vector3.UP).normalized()
+		_sculpt_forward = _sculpt_view_forward()
 
 	# Reset curve factor cleanly so turn direction alone drives outer-side placement.
 	_sculpt_wall_curve = 0.0
@@ -1069,7 +1181,6 @@ func _begin_vector_drag(hit_pos: Vector3) -> void:
 		if Vector2(_sculpt_anchor.x - g_anchor.x, _sculpt_anchor.z - g_anchor.z).length() <= snap_r:
 			_sculpt_anchor = _sand_terrain.clamp_world_pos_to_bounds(g_anchor)
 			_sculpt_forward = (_sculpt_snap_guide.get("forward", _sculpt_forward) as Vector3).normalized()
-			_sculpt_right = _sculpt_forward.cross(Vector3.UP).normalized()
 
 	_preview_dirty = true
 	_sand_terrain.begin_sculpt_preview()
@@ -1082,32 +1193,19 @@ func _update_sculpt_tip(target: Vector3) -> void:
 	if _sculpt_tip.distance_squared_to(next) <= 0.0064 and not _preview_dirty:
 		return
 	_sculpt_tip = next
-	_sculpt_ledge_y = -INF
-	if sculpt_shape == SculptShape.RAMP:
-		var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
-			next + Vector3.UP * 4.0, next + Vector3.DOWN * 0.15,
-			collision_mask, [get_rid(), _sand_terrain.get_rid()]
-		)
-		var ledge: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
-		if not ledge.is_empty() and _is_sculpt_ledge(ledge.collider) and ledge.normal.y >= 0.65:
-			_sculpt_ledge_y = ledge.position.y
-	else:
-		var last: Vector3 = _sculpt_points[-1]
-		var step: Vector2 = Vector2(next.x - last.x, next.z - last.z)
-		if step.length_squared() >= 0.81 and _sculpt_points.size() < 48:
-			_sculpt_points.append(next)
+
+	var last: Vector3 = _sculpt_points[-1]
+	var step := Vector2(next.x - last.x, next.z - last.z)
+	if step.length_squared() >= 0.81 and _sculpt_points.size() < 48:
+		_sculpt_points.append(next)
 	_preview_dirty = true
-
-
-func _is_sculpt_ledge(collider: Object) -> bool:
-	return collider != _sand_terrain and (collider is StaticBody3D or collider is CSGShape3D)
 
 
 func _update_vector_preview() -> void:
 	if not _preview_dirty:
 		return
 	_preview_dirty = false
-	if heading_aligned_sculpt:
+	if heading_aligned_sculpt or sculpt_shape == SculptShape.RAMP:
 		var now_snapped: bool = false
 		var use_curve: float = _sculpt_wall_curve
 		var use_height: float = _sculpt_ramp_height
@@ -1141,30 +1239,22 @@ func _update_vector_preview() -> void:
 			_sand_terrain.preview_sculpt_wall(pts, sculpt_wall_height, 1.05)
 		else:
 			use_height = clampf(use_height, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
-			var span: float = compute_heading_ramp_span(use_height)
-			var tip: Vector3 = _sand_terrain.clamp_world_pos_to_bounds(_sculpt_anchor + _sculpt_forward * span)
+			var margin := sculpt_ramp_half_width + 1.1
+			var start := _sand_terrain.clamp_world_pos_to_bounds(_sculpt_anchor, margin)
+			var run := _sculpt_forward * SCULPT_RAMP_LENGTH
+			var tip := _sand_terrain.clamp_world_pos_to_bounds(start + run, margin)
+			# Shift the whole ramp at the boundary to keep its run and heading.
+			start = tip - run
 			tip.y = _sand_terrain.get_height_at_world_pos(tip)
 			_sculpt_tip = tip
-			var base_y: float = _sand_terrain.get_height_at_world_pos(_sculpt_anchor)
-			_sand_terrain.preview_sculpt_ramp(_sculpt_anchor, tip, base_y + use_height, sculpt_ramp_half_width)
+			var base_y := _sand_terrain.get_height_at_world_pos(start)
+			_sand_terrain.preview_sculpt_ramp(start, tip, base_y + use_height, sculpt_ramp_half_width)
 		return
 
-	if sculpt_shape == SculptShape.WALL:
-		var points: PackedVector3Array = _sculpt_points.duplicate()
-		if not points[-1].is_equal_approx(_sculpt_tip):
-			points.append(_sculpt_tip)
-		_sand_terrain.preview_sculpt_wall(points, sculpt_wall_height, 1.0)
-	else:
-		var anchor: Vector3 = _sculpt_points[0]
-		var span: float = Vector2(_sculpt_tip.x - anchor.x, _sculpt_tip.z - anchor.z).length()
-		var top: float = _sculpt_ledge_y
-		if not is_finite(top):
-			top = maxf(_sculpt_tip.y + 0.85, anchor.y + clampf(span * 0.62, 2.0, 8.0))
-		_sand_terrain.preview_sculpt_ramp(anchor, _sculpt_tip, top, sculpt_ramp_half_width)
-
-
-static func compute_heading_ramp_span(rise: float) -> float:
-	return lerpf(11.5, 18.0, clampf((rise - RAMP_HEIGHT_MIN) / (RAMP_HEIGHT_MAX - RAMP_HEIGHT_MIN), 0.0, 1.0))
+	var points: PackedVector3Array = _sculpt_points.duplicate()
+	if not points[-1].is_equal_approx(_sculpt_tip):
+		points.append(_sculpt_tip)
+	_sand_terrain.preview_sculpt_wall(points, sculpt_wall_height, 1.0)
 
 
 static func compute_heading_wall_lateral_offset(curve: float, wall_height: float, half_thickness: float = 1.05, player_radius: float = 0.38) -> float:
@@ -1228,6 +1318,11 @@ func _commit_vector_drag() -> void:
 
 
 func cancel_sculpting() -> void:
+	_hardening_display_time = 0.0
+	_hardening_feedback = ""
+	_reversal_wall = null
+	_reversal_remaining = 0.0
+	_reversal_fire_buffer = 0.0
 	_reset_cannon()
 	_vector_press_pending = false
 	_cancel_vector_drag()
@@ -1427,24 +1522,8 @@ func apply_explosion_boost(surface_normal: Vector3, distance: float, _closest_su
 	v_new = v_new.limit_length(movement_config.slide_max_speed_safety)
 	velocity = v_new
 
-	if ArenaPhysicsConfig.explosion_boost_control_enabled:
-		_boost_control_remaining = maxf(_boost_control_remaining, maxf(ArenaPhysicsConfig.explosion_boost_control_duration * equipment_loadout.get_stat_mult("control_duration_mult"), 0.0))
-
-	var was_on_mag := _on_mag_curve
-	var leaving_surface := was_on_mag or v_new.y > 2.2 or (_was_on_floor and v_new.dot(_smoothed_normal) > 2.2)
-	_on_mag_curve = false
-	if leaving_surface:
-		_was_on_floor = false
-		_is_sliding = false
-		_was_sliding = false
-		_coyote_remaining = 0.0
-		_launch_grace_remaining = maxf(_launch_grace_remaining, movement_config.launch_grace_time)
-		floor_snap_length = 0.0
-		_air_origin_kind = "launch"
-		_air_start_pos = global_position
-		_air_elapsed = 0.0
-		_surface_kind = "air"
-	_cam_kick_fov = maxf(_cam_kick_fov, 5.5)
+	var leaving_surface := _on_mag_curve or v_new.y > 2.2 or (_was_on_floor and v_new.dot(_smoothed_normal) > 2.2)
+	_finish_explosion_boost(leaving_surface)
 
 	return {
 		"applied": true,
@@ -1458,6 +1537,35 @@ func apply_explosion_boost(surface_normal: Vector3, distance: float, _closest_su
 		"leaving_surface": leaving_surface,
 		"control_window": _boost_control_remaining,
 	}
+
+
+func apply_wall_reversal(incoming: Vector3) -> Dictionary:
+	var turn_speed := incoming.length() + clampf(ArenaPhysicsConfig.explosion_boost_strength * 0.25, 0.0, 5.0)
+	var jump_speed := maxf(velocity.y, WALL_REVERSAL_LIFT)
+	var reverse := -incoming.normalized() * turn_speed
+	var old_velocity := velocity
+	velocity = (reverse + Vector3.UP * jump_speed).limit_length(movement_config.slide_max_speed_safety)
+	_jump_buffer_remaining = 0.0
+	_finish_explosion_boost(true)
+	return {"applied": true, "v_old": old_velocity, "v_new": velocity, "leaving_surface": true}
+
+
+func _finish_explosion_boost(leaving_surface: bool) -> void:
+	if ArenaPhysicsConfig.explosion_boost_control_enabled:
+		_boost_control_remaining = maxf(_boost_control_remaining, maxf(ArenaPhysicsConfig.explosion_boost_control_duration * equipment_loadout.get_stat_mult("control_duration_mult"), 0.0))
+	_on_mag_curve = false
+	if leaving_surface:
+		_was_on_floor = false
+		_is_sliding = false
+		_was_sliding = false
+		_coyote_remaining = 0.0
+		_launch_grace_remaining = maxf(_launch_grace_remaining, movement_config.launch_grace_time)
+		floor_snap_length = 0.0
+		_air_origin_kind = "launch"
+		_air_start_pos = global_position
+		_air_elapsed = 0.0
+		_surface_kind = "air"
+	_cam_kick_fov = maxf(_cam_kick_fov, 5.5)
 
 
 func trigger_shoulder_recoil(power: float, camera_kick: bool = true) -> void:
@@ -1548,10 +1656,6 @@ func get_active_weapon_id() -> StringName:
 	return equipment_loadout.get_active_weapon_id()
 
 
-func select_weapon_slot(idx: int) -> bool:
-	return equipment_loadout.select_weapon_slot(idx)
-
-
 func select_weapon_by_id(id: StringName) -> bool:
 	return equipment_loadout.select_weapon_by_id(id)
 
@@ -1569,10 +1673,14 @@ func get_mag_field_center() -> Vector3:
 
 
 func get_weapon_aim_hint() -> Dictionary:
+	if _can_reverse_off_wall():
+		return {"text": "左键 · 反向跳", "crosshair": "◎", "color": EquipmentController.GOLD}
 	if is_mag_tethering():
-		return {"text": "磁力牵引 · 松开左键脱离", "crosshair": "◇", "color": EquipmentController.CYAN}
+		return {"text": "磁力牵引 · 松开 E 脱离", "crosshair": "◇", "color": EquipmentController.CYAN}
 	if is_mag_field_active():
-		return {"text": "移动磁心 · 松开左键脱离", "crosshair": "◈", "color": EquipmentController.CYAN}
+		return {"text": "移动磁心 · 松开 E 脱离", "crosshair": "◈", "color": EquipmentController.CYAN}
+	if _hardening_display_time > 0.0 and not _hardening_feedback.is_empty():
+		return {"text": _hardening_feedback, "crosshair": "▣", "color": EquipmentController.GOLD}
 	return _aim_hint
 
 
@@ -1612,6 +1720,36 @@ func _on_active_weapon_changed(id: StringName) -> void:
 		_weapon_rig.sand_spraying = false
 
 
+func _handle_quick_weapons(delta: float, firing_primary: bool) -> void:
+	_hardening_display_time = maxf(_hardening_display_time - delta, 0.0)
+	var has_magnetic := &"magnetic_gun" in equipment_loadout.equipped_weapons
+	var hold_magnetic := has_magnetic and Input.is_action_pressed(&"arena_magnetic")
+	if not hold_magnetic:
+		_equipment_controller.detach(_sound_manager)
+	elif Input.is_action_just_pressed(&"arena_magnetic"):
+		var target := _equipment_controller.aim(self, _sand_terrain, &"magnetic_gun")
+		_equipment_controller.engage_magnetic(self, _sound_manager, target)
+
+	if &"hardening_gun" in equipment_loadout.equipped_weapons and Input.is_action_just_pressed(&"arena_hardening"):
+		if _weapon_rig != null:
+			_weapon_rig.set_weapon(&"hardening_gun")
+		var target := _equipment_controller.aim(self, _sand_terrain, &"hardening_gun")
+		var feedback := _equipment_controller.fire_hardening(self, _sand_terrain, _sound_manager, target)
+		if not feedback.is_empty():
+			_hardening_feedback = feedback
+			_hardening_display_time = 0.38
+			_set_prompt(feedback)
+
+	if _weapon_rig != null:
+		var shown_weapon := get_active_weapon_id()
+		if not firing_primary and not _is_charging_cannon:
+			if _hardening_display_time > 0.0:
+				shown_weapon = &"hardening_gun"
+			elif is_mag_field_active():
+				shown_weapon = &"magnetic_gun"
+		_weapon_rig.set_weapon(shown_weapon)
+
+
 func _effective_boost_radius() -> float:
 	return ArenaPhysicsConfig.explosion_boost_radius * equipment_loadout.get_stat_mult("boost_radius_mult")
 
@@ -1643,15 +1781,6 @@ func _update_weapon_aim(id: StringName, sand_hit: Vector3, primary: bool, hit: D
 				_boost_ready_aim = _sand_terrain.is_magnet_within_boost_radius(sand_hit, global_position, _effective_boost_radius())
 				if _boost_ready_aim:
 					_aim_hint = {"text": "爆破推进", "crosshair": "◎", "color": EquipmentController.GOLD}
-		&"hardening_gun":
-			var hard := not hit.is_empty() and _sand_terrain.is_hardened_at_world_pos(hit.raised)
-			var prompt := "" if hit.is_empty() else ("左键 · 解除钢化" if hard else "左键 · 钢化磁体")
-			_aim_hint = {"text": prompt, "crosshair": "□" if hit.is_empty() else "▣", "color": EquipmentController.GOLD}
-		&"magnetic_gun":
-			if hit.get("kind") == &"enemy":
-				_aim_hint = {"text": "左键 · 激活移动磁心", "crosshair": "◈", "color": EquipmentController.CYAN}
-				return
-			_aim_hint = {"text": "" if hit.is_empty() else "左键 · 磁力牵引", "crosshair": "◌" if hit.is_empty() else "◎", "color": EquipmentController.CYAN}
 		&"sand_sculptor_gun":
 			_aim_hint = {"text": "" if hit.is_empty() else "左键 · 喷射磁砂",
 				"crosshair": "+" if hit.is_empty() else "⊙", "color": EquipmentController.GOLD}

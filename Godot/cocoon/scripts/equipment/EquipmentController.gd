@@ -12,6 +12,7 @@ var field_active := false
 var field_center := Vector3.ZERO
 var field_enemy: Node3D
 var _field_tracks_enemy := false
+var _magnetic_wall: WeakRef
 var effective_field_radius := 0.0
 var pulled_enemy_positions := PackedVector3Array()
 var sand_spraying := false
@@ -41,7 +42,8 @@ func aim(player, sand: SandTerrain, weapon_id: StringName) -> Dictionary:
 			return {"position": hit.position}
 		var raised := sand.find_raised_magnet_pos(hit.position)
 		if raised.is_finite():
-			return {"kind": &"magnet", "position": hit.position, "normal": hit.normal, "raised": raised}
+			return {"kind": &"magnet", "position": hit.position, "normal": hit.normal, "raised": raised,
+				"wall": sand.get_vertical_magnetic_wall(hit.shape)}
 	elif weapon_id == &"magnetic_gun" and _is_magnetic_enemy(collider):
 		return {"kind": &"enemy", "position": hit.position, "normal": hit.normal, "enemy": collider}
 	return {}
@@ -54,48 +56,49 @@ func _is_magnetic_enemy(candidate) -> bool:
 		and float(candidate.call("get_magnetic_response")) > 0.05)
 
 
-func step(player, sand: SandTerrain, sound: SoundManager, weapon_id: StringName, held: bool, pressed: bool, hit: Dictionary, delta: float) -> Dictionary:
-	var prompt := ""
-	match weapon_id:
-		&"hardening_gun":
-			if pressed and _hardening_cooldown <= 0.0:
-				_hardening_cooldown = Config.hardening_cooldown
-				player.trigger_shoulder_recoil(0.7, false)
-				prompt = _forge(player, sand, sound, hit)
-		&"magnetic_gun":
-			if pressed and held and not hit.is_empty():
-				field_active = true
-				field_center = hit.position
-				_field_tracks_enemy = hit.kind == &"enemy"
-				field_enemy = hit.get("enemy")
-				tethering = hit.kind == &"magnet"
-				if tethering:
-					anchor_pos = hit.position
-					tension = 0.5
-				var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
-				Effects.spawn_shockwave_ring(host, field_center, 2.4, Color(0.66, 0.30, 1.0, 0.58), 0.28, hit.normal)
-				if is_instance_valid(sound):
-					sound.play_mag_latch()
-					if tethering:
-						sound.set_mag_tether_loop(true, tension)
-			if tethering:
-				prompt = "磁力牵引 · 松开左键脱离"
-			elif field_active:
-				prompt = "移动磁心 · 松开左键脱离"
-		&"sand_sculptor_gun":
-			if held and not hit.is_empty():
-				var hit_pos: Vector3 = hit.position
-				var radius: float = player.fine_brush_radius
-				sand_spraying = true
-				sand.apply_brush_raise(hit_pos, radius, delta, 5.2)
-				sand.update_brush_indicator(true, hit_pos, radius, 1)
-				player.sand_raised.emit(hit_pos)
-				if is_instance_valid(sound):
-					var height_factor := clampf(sand.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
-					sound.set_magnetize_loop(true, 0.85, height_factor)
-			else:
-				stop_sand_spray(sand, sound)
-	return {"consuming_tool": held or pressed, "prompt": prompt}
+func fire_hardening(player: Player, sand: SandTerrain, sound: SoundManager, hit: Dictionary) -> String:
+	if _hardening_cooldown > 0.0:
+		return ""
+	_hardening_cooldown = Config.hardening_cooldown
+	player.trigger_shoulder_recoil(0.7, false)
+	return _forge(player, sand, sound, hit)
+
+
+func engage_magnetic(player: Player, sound: SoundManager, hit: Dictionary) -> void:
+	if hit.is_empty():
+		return
+	field_active = true
+	field_center = hit.position
+	_field_tracks_enemy = hit.kind == &"enemy"
+	field_enemy = hit.get("enemy")
+	var wall: CollisionShape3D = hit.get("wall")
+	_magnetic_wall = weakref(wall) if wall != null else null
+	tethering = hit.kind == &"magnet"
+	if tethering:
+		anchor_pos = hit.position
+		tension = 0.5
+	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+	Effects.spawn_shockwave_ring(host, field_center, 2.4, Color(0.66, 0.30, 1.0, 0.58), 0.28, hit.normal)
+	if is_instance_valid(sound):
+		sound.play_mag_latch()
+		if tethering:
+			sound.set_mag_tether_loop(true, tension)
+
+
+func step_sand_spray(player: Player, sand: SandTerrain, sound: SoundManager, held: bool, pressed: bool, hit: Dictionary, delta: float) -> Dictionary:
+	if held and not hit.is_empty():
+		var hit_pos: Vector3 = hit.position
+		var radius: float = player.fine_brush_radius
+		sand_spraying = true
+		sand.apply_brush_raise(hit_pos, radius, delta, 5.2)
+		sand.update_brush_indicator(true, hit_pos, radius, 1)
+		player.sand_raised.emit(hit_pos)
+		if is_instance_valid(sound):
+			var height_factor := clampf(sand.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
+			sound.set_magnetize_loop(true, 0.85, height_factor)
+	else:
+		stop_sand_spray(sand, sound)
+	return {"consuming_tool": held or pressed, "prompt": ""}
 
 
 func stop_sand_spray(sand: SandTerrain, sound: SoundManager) -> void:
@@ -119,10 +122,9 @@ func pull(player, sand: SandTerrain, sound: SoundManager, delta: float, move_dir
 	var offset: Vector3 = anchor_pos - (player.global_position + Vector3.UP * 0.9)
 	var distance := offset.length()
 	var reach := get_range(&"magnetic_gun", loadout)
-	if (not player.is_weapon_fire_pressed()
+	if (not Input.is_action_pressed(&"arena_magnetic")
 			or distance <= Config.mag_gun_detach_distance or distance > reach * 1.35
-			or sand == null or not sand.find_raised_magnet_pos(anchor_pos, sand.cell_size * 2.5).is_finite()
-			or absf(sand.get_height_at_world_pos(anchor_pos) - anchor_pos.y) > maxf(sand.cell_size * 3.0, 1.6)):
+			or not _has_magnetic_anchor(sand, anchor_pos)):
 		_detach_tether(sound)
 		return false
 	var direction := offset / distance
@@ -152,7 +154,7 @@ func get_mag_field_center() -> Vector3:
 func step_magnetic_field(player: Player, sand: SandTerrain, sound: SoundManager, delta: float) -> void:
 	if not field_active:
 		return
-	if not player.is_weapon_fire_pressed():
+	if not Input.is_action_pressed(&"arena_magnetic"):
 		detach(sound)
 		return
 	if _field_tracks_enemy:
@@ -163,9 +165,7 @@ func step_magnetic_field(player: Player, sand: SandTerrain, sound: SoundManager,
 			detach(sound)
 			return
 		field_center = field_enemy.global_position + Vector3.UP * 0.5
-	elif not tethering and (not is_instance_valid(sand)
-			or not sand.find_raised_magnet_pos(field_center, sand.cell_size * 2.5).is_finite()
-			or absf(sand.get_height_at_world_pos(field_center) - field_center.y) > maxf(sand.cell_size * 3.0, 1.6)):
+	elif not tethering and not _has_magnetic_anchor(sand, field_center):
 		detach(sound)
 		return
 
@@ -191,11 +191,19 @@ func step_magnetic_field(player: Player, sand: SandTerrain, sound: SoundManager,
 		enemy.call("apply_magnetic_force", direction * force, delta, &"pull")
 
 
+func _has_magnetic_anchor(sand: SandTerrain, position: Vector3) -> bool:
+	if _magnetic_wall != null:
+		var wall := _magnetic_wall.get_ref() as CollisionShape3D
+		return is_instance_valid(wall) and not wall.is_queued_for_deletion()
+	return is_instance_valid(sand) and sand.find_raised_magnet_pos(position, sand.cell_size * 2.5).is_finite() \
+		and absf(sand.get_height_at_world_pos(position) - position.y) <= maxf(sand.cell_size * 3.0, 1.6)
+
 
 func detach(sound: SoundManager) -> void:
 	field_active = false
 	pulled_enemy_positions.clear()
 	field_enemy = null
+	_magnetic_wall = null
 	_field_tracks_enemy = false
 	_detach_tether(sound)
 

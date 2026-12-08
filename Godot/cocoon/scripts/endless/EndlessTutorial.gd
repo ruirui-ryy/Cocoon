@@ -557,7 +557,7 @@ func _build_ghost_visuals() -> void:
 
 
 func _show_ramp_ghost(anchor: Vector3, forward: Vector3, rise: float) -> void:
-	var span: float = Player.compute_heading_ramp_span(rise)
+	var span: float = Player.SCULPT_RAMP_LENGTH
 	var hw: float = _player.sculpt_ramp_half_width
 	var right: Vector3 = forward.cross(Vector3.UP).normalized()
 	var mesh := ImmediateMesh.new()

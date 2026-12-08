@@ -3,7 +3,7 @@ extends RefCounted
 const CONFIG_PATH := "user://settings.cfg"
 const DEFAULT_MOUSE_SENSITIVITY := 0.0022
 const REBINDABLE_ACTIONS := [
-	{"action": &"weapon_cycle", "label": "切换武器"},
+	{"action": &"arena_console", "label": "战场控制台"},
 	{"action": &"equipment_menu", "label": "装备配置"},
 	{"action": &"move_forward", "label": "前进"},
 	{"action": &"move_back", "label": "后退"},
@@ -14,7 +14,7 @@ const REBINDABLE_ACTIONS := [
 	{"action": &"slide_toggle", "label": "切换滑铲"},
 	{"action": &"sculpt_raise", "label": "武器开火 / 驰行塑形"},
 	{"action": &"sculpt_demagnetize", "label": "笔刷塑形 / 消磁"},
-	{"action": &"interact", "label": "交互 / 控制台"},
+	{"action": &"interact", "label": "交互"},
 	{"action": &"reset_terrain", "label": "重新开始 / 重置"},
 ]
 
@@ -28,7 +28,10 @@ static var _default_events: Dictionary = {}
 static func ensure_loaded() -> void:
 	_ensure_key_action(&"slide_hold", [KEY_SHIFT, KEY_CTRL])
 	_ensure_key_action(&"slide_toggle", [KEY_C])
-	_ensure_key_action(&"weapon_cycle", [KEY_F])
+	_ensure_key_action(&"arena_console", [KEY_F])
+	_ensure_key_action(&"arena_hardening", [KEY_Q])
+	_ensure_key_action(&"arena_magnetic", [KEY_E])
+	_ensure_key_action(&"sculpt_slowmo", [KEY_P])
 	_ensure_key_action(&"equipment_menu", [KEY_B])
 	if not _defaults_captured:
 		for entry: Dictionary in REBINDABLE_ACTIONS:

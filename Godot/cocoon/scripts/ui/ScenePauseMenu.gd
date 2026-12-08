@@ -134,7 +134,7 @@ func _build_ui() -> void:
 	settings_btn.custom_minimum_size.y = 40.0
 
 	_slowmo_toggle = CheckButton.new()
-	_slowmo_toggle.text = "塑形战术慢放 · Bullet-Time (Q)"
+	_slowmo_toggle.text = "塑形战术慢放 · Bullet-Time (P)"
 	_slowmo_toggle.add_theme_font_size_override("font_size", 15)
 	_slowmo_toggle.add_theme_color_override("font_color", TEXT)
 	_slowmo_toggle.visible = false

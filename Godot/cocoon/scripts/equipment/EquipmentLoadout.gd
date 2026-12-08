@@ -5,7 +5,7 @@ signal active_weapon_changed(weapon_id: StringName)
 
 const Registry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const DEFAULT_WEAPONS: Array[StringName] = [&"kinetic_cannon", &"hardening_gun", &"magnetic_gun"]
-const DEFAULT_BRUSHES: Array[StringName] = [&"brush_wall", &"brush_ramp"]
+const DEFAULT_BRUSHES: Array[StringName] = [&"brush_wall", &"brush_ramp", &"brush_vertical_wall"]
 const MAX_MODIFIERS := 2
 
 var equipped_weapons: Array[StringName] = DEFAULT_WEAPONS.duplicate()
@@ -19,7 +19,7 @@ func get_active_weapon_id() -> StringName:
 
 
 func select_weapon_slot(slot_idx: int) -> bool:
-	if slot_idx < 0 or slot_idx >= equipped_weapons.size():
+	if slot_idx < 0 or slot_idx >= equipped_weapons.size() or not is_primary_weapon(equipped_weapons[slot_idx]):
 		return false
 	if slot_idx != active_weapon_index:
 		active_weapon_index = slot_idx
@@ -31,17 +31,32 @@ func select_weapon_by_id(id: StringName) -> bool:
 	return select_weapon_slot(equipped_weapons.find(id))
 
 
-func cycle_weapon(step: int = 1) -> StringName:
-	select_weapon_slot(posmod(active_weapon_index + step, equipped_weapons.size()))
-	return get_active_weapon_id()
+static func is_primary_weapon(id: StringName) -> bool:
+	var entry := Registry.get_item(id)
+	return entry.get("category", -1) == Registry.Category.WEAPON and not entry.has("shortcut")
+
+
+func can_unequip_weapon(id: StringName) -> bool:
+	if not is_primary_weapon(id):
+		return true
+	for other: StringName in equipped_weapons:
+		if other != id and is_primary_weapon(other):
+			return true
+	return false
 
 
 func set_weapon_equipped(id: StringName, equipped: bool) -> bool:
+	if not equipped and not can_unequip_weapon(id):
+		return false
 	var previous := get_active_weapon_id()
 	if not _set_equipped(equipped_weapons, Registry.Category.WEAPON, id, equipped, 1, 4):
 		return false
-	var previous_slot := equipped_weapons.find(previous)
-	active_weapon_index = previous_slot if previous_slot >= 0 else mini(active_weapon_index, equipped_weapons.size() - 1)
+	active_weapon_index = equipped_weapons.find(previous)
+	if active_weapon_index == -1:
+		for slot: int in equipped_weapons.size():
+			if is_primary_weapon(equipped_weapons[slot]):
+				active_weapon_index = slot
+				break
 	_notify_loadout_changed(previous)
 	return true
 

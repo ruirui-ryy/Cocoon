@@ -12,7 +12,7 @@ const AMBER := Color(0.96, 0.68, 0.24)
 const DANGER := Color(1.0, 0.28, 0.24)
 const COMBO_COLOR := Color(1.0, 0.84, 0.36)
 const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
-const CONTROLS_HINT := "LMB 航向塑形(左右调弧/上下调高) · Q 慢放(默认开) · 1-3/滚轮 · RMB 吸砂 · Shift/Ctrl按住 或 C切换滑铲 · Space 跳 · R 重开 · ESC 菜单"
+const CONTROLS_HINT := "LMB 航向塑形(左右调弧/上下调高) · P 慢放(默认开) · 1-3/滚轮 · RMB 吸砂 · Shift/Ctrl按住 或 C切换滑铲 · Space 跳 · R 重开 · ESC 菜单"
 const TRICK_DURATION := 1.6
 const MAX_TRICKS := 3
 

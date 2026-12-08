@@ -20,7 +20,7 @@ const CHAIN_RADIUS := 3.4
 const GOLD := Color(1.0, 0.74, 0.20)
 const CYAN := Color(0.47, 0.92, 1.0)
 const AMBER := Color(1.0, 0.28, 0.08)
-const BRUSH_NAMES := ["磁弧墙", "磁坡"]
+const BRUSH_NAMES := ["磁弧墙", "磁坡", "", "垂直磁墙"]
 
 class Gate:
 	var root: Node3D
@@ -57,6 +57,7 @@ var _chain_glow: StandardMaterial3D
 var _console_parts: Dictionary = {}
 var _console_pos := Vector3.ZERO
 var _has_console := false
+const EquipmentLoadout = preload("res://scripts/equipment/EquipmentLoadout.gd")
 const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const MAG_TUNING := {
 	"mag_field_radius": ["磁场半径", 4.0, 36.0, 0.5, "m"],
@@ -156,7 +157,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	var equipment_pressed := event.is_action_pressed("equipment_menu")
-	var interact_pressed := event.is_action_pressed("interact")
+	var interact_pressed := event.is_action_pressed("arena_console")
 	if _console_open:
 		if equipment_pressed or key == KEY_ESCAPE or interact_pressed:
 			_set_console_open(false)
@@ -178,6 +179,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if _paused and key not in [KEY_ESCAPE, KEY_R]:
 		return
+	if event.is_action_pressed(&"sculpt_slowmo"):
+		_set_slowmo(not _slowmo_enabled)
+		get_viewport().set_input_as_handled()
+		return
 	match key:
 		KEY_ESCAPE:
 			_set_pause_open(not _paused)
@@ -185,8 +190,6 @@ func _input(event: InputEvent) -> void:
 			if not _paused:
 				return
 			_restart()
-		KEY_Q:
-			_set_slowmo(not _slowmo_enabled)
 		KEY_F1:
 			_switch_map(Presets.MapId.CRATER_BOWL)
 		KEY_F2:
@@ -265,6 +268,7 @@ func _restart() -> void:
 
 func _load_map(id: Presets.MapId) -> void:
 	_player.kinetic_cannon_enabled = true
+	_player.reset_vertical_wall_charges()
 	_player.allow_vacuum_input = false
 	Engine.time_scale = 1.0
 	_set_console_open(false)
@@ -341,7 +345,7 @@ func _set_pause_open(open: bool) -> void:
 
 
 func _refresh_console_shortcuts() -> void:
-	var binding := UserSettings.get_action_binding_text(&"interact")
+	var binding := UserSettings.get_action_binding_text(&"arena_console")
 	_interact_prompt.text = "[%s] 打开战场控制台" % binding
 	var equipment_binding := UserSettings.get_action_binding_text(&"equipment_menu")
 	_console_hint.text = "按 [%s]、[%s] 或 [ESC] 关闭" % [binding, equipment_binding]
@@ -777,7 +781,7 @@ func _build_hud() -> void:
 	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
 	_boost_aim_hint.offset_top = 18.0
 	_boost_aim_hint.hide()
-	var hint := _label(root, "左键武器 · 右键塑形(1/2切笔刷) · 3-6/F切枪 · B装备 · F1-F3切图 · R重置 · Q慢放 · ESC菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键主武器 · Q 钢化 · 按住 E 磁牵引 · 右键塑形 · 1–3 / 滚轮选笔刷 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	_interact_prompt = _label(root, "", 18, CYAN)
@@ -1087,9 +1091,9 @@ func _label(parent: Control, caption: String, font_size: int, color: Color) -> L
 
 func _on_weapon_prompt(message: String) -> void:
 	match message:
-		"钢化完成 · 持久磁体", "钢化磁体 · 无法摧毁":
+		"钢化完成 · 持久磁体", "钢化磁体 · 无法摧毁", "磁墙充能中":
 			_show_feedback(message, GOLD)
-		"解除钢化 · 恢复普通磁体":
+		"解除钢化 · 恢复普通磁体", "反向爆跳":
 			_show_feedback(message, CYAN)
 
 
@@ -1117,6 +1121,13 @@ func _update_hud() -> void:
 	var slowmo := " · 慢放" if Engine.time_scale < 0.95 else ""
 	var shape := _player.sculpt_shape
 	var brush_name: String = BRUSH_NAMES[shape] if shape >= 0 and shape < BRUSH_NAMES.size() else "—"
+	if shape == Player.SculptShape.VERTICAL_WALL:
+		brush_name += " %d/%d" % [_player.get_vertical_wall_charges(), Player.MAX_VERTICAL_WALL_CHARGES]
+		var wall_recharge := _player.get_vertical_wall_recharge_remaining()
+		if wall_recharge > 0.0:
+			brush_name += " · %.1f 秒后恢复 1 次" % wall_recharge
+	elif shape == Player.SculptShape.RAMP:
+		brush_name += " %.0f m · 按住右键上下调坡度" % Player.SCULPT_RAMP_LENGTH
 	_speed.text = "%.1f m/s  %s  ·  %s%s" % [_player.velocity.length(), state, brush_name, slowmo]
 	if not _magnet_pads.is_empty():
 		var active_pads := 0
@@ -1145,11 +1156,12 @@ func _refresh_weapon_bar() -> void:
 		if label.visible:
 			var item := EquipmentRegistry.get_item(loadout.equipped_weapons[slot])
 			var active: bool = slot == loadout.active_weapon_index
-			label.text = "[%d] %s" % [slot + 3, item.name]
-			label.add_theme_color_override("font_color", item.color if active else Color(0.63, 0.70, 0.74))
-	_equipment_shortcuts.text = "配件 %d/2  ·  [%s] 切枪  ·  [%s] 装备" % [
-		loadout.equipped_modifiers.size(), UserSettings.get_action_binding_text(&"weapon_cycle"),
-		UserSettings.get_action_binding_text(&"equipment_menu"),
+			var quick_slot: bool = item.has("shortcut")
+			var binding: String = item.get("shortcut", "4" if loadout.equipped_weapons[slot] == &"kinetic_cannon" else "6")
+			label.text = "[%s] %s" % [binding + " / 左键" if active else binding, item.name]
+			label.add_theme_color_override("font_color", item.color if active or quick_slot else Color(0.63, 0.70, 0.74))
+	_equipment_shortcuts.text = "配件 %d/2  ·  [%s] 装备" % [
+		loadout.equipped_modifiers.size(), UserSettings.get_action_binding_text(&"equipment_menu"),
 	]
 
 
@@ -1170,7 +1182,7 @@ func _build_equipment_controls(items: VBoxContainer) -> void:
 			var description := _label(line, entry.short_desc, 12, Color(0.74, 0.84, 0.86))
 			description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			if category == EquipmentRegistry.Category.WEAPON:
+			if EquipmentLoadout.is_primary_weapon(id):
 				var pick := Button.new()
 				pick.pressed.connect(_select_equipment_weapon.bind(id))
 				line.add_child(pick)
@@ -1202,10 +1214,11 @@ func _refresh_equipment_controls() -> void:
 				var equipped: bool = id in loadout.equipped_weapons
 				var active := id == _player.get_active_weapon_id()
 				check.set_pressed_no_signal(equipped)
-				check.disabled = equipped and loadout.equipped_weapons.size() == 1
-				var select: Button = _equipment_selectors[id]
-				select.disabled = not equipped or active
-				select.text = "使用中" if active else "切换"
+				check.disabled = equipped and not loadout.can_unequip_weapon(id)
+				var select: Button = _equipment_selectors.get(id)
+				if select != null:
+					select.disabled = not equipped or active
+					select.text = "使用中" if active else "设为左键"
 			EquipmentRegistry.Category.BRUSH:
 				var equipped: bool = id in loadout.equipped_brushes
 				check.set_pressed_no_signal(equipped)

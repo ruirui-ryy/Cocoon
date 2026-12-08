@@ -90,27 +90,42 @@ func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, 
 	}
 
 
-func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: float) -> Dictionary:
+func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: float,
+		reversal_wall: VerticalMagneticWall = null, reversal_velocity: Vector3 = Vector3.ZERO) -> Dictionary:
 	charge = clampf(charge, 0.0, 1.0)
 	_blast_cd = ArenaPhysicsConfig.cannon_cooldown
 	_vm_flash_timer = 0.22
 	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
 	var origin := player.camera.global_position
 	var forward := -player.camera.global_transform.basis.z.normalized()
+	var hit: Dictionary
+	var wall_pos := Vector3.INF
+	if reversal_wall != null:
+		var contact := reversal_wall.closest_point(player.global_position + Vector3.UP * 0.8)
+		forward = (contact - origin).normalized()
+		if forward.is_zero_approx():
+			forward = reversal_velocity.normalized()
+		hit = {"position": contact, "normal": reversal_wall.normal_toward(origin)}
+		wall_pos = contact
+	else:
+		hit = _ray_terrain(player, origin, forward, ArenaPhysicsConfig.blast_range)
+		if sand != null and hit.get("collider") == sand:
+			wall_pos = _find_raised_magnet_pos(sand, hit.position)
 	var affected := _push_enemies(player, origin, forward, charge)
-	var hit := _ray_terrain(player, origin, forward, ArenaPhysicsConfig.blast_range)
-	var wall_pos := _find_raised_magnet_pos(sand, hit.position) if (sand != null and hit.get("collider") == sand) else Vector3.INF
 	var wall_action := "none"
 	var prompt := "动能霰弹炮"
 	var boost_res: Dictionary = {}
 	if wall_pos.is_finite():
 		var high_charge := charge >= ArenaPhysicsConfig.shatter_charge_threshold
-		if high_charge or _is_unstable(sand, wall_pos):
-			var shatter := _shatter_magnet_cluster(sand, wall_pos, player.global_position)
+		if reversal_wall != null or high_charge or _is_unstable(sand, wall_pos):
+			var shatter := sand.shatter_vertical_magnetic_wall(reversal_wall, player.global_position) if reversal_wall != null \
+				else _shatter_magnet_cluster(sand, wall_pos, player.global_position)
 			if bool(shatter.get("blocked_by_hardened", false)):
 				wall_action = "hardened_blocked"
 			elif bool(shatter.get("shattered", false)):
-				if shatter.has("surface_normal") and player.has_method("apply_explosion_boost"):
+				if reversal_wall != null:
+					boost_res = player.apply_wall_reversal(reversal_velocity)
+				elif shatter.has("surface_normal"):
 					boost_res = player.apply_explosion_boost(
 						Vector3(shatter["surface_normal"]),
 						float(shatter.get("closest_surface_dist", INF)),
@@ -131,7 +146,7 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 				else:
 					player.sand_demagnetized.emit(shatter_origin)
 				wall_action = "shattered"
-				prompt = "磁墙轰碎 · 霰弹风暴"
+				prompt = "反向爆跳" if reversal_wall != null else "磁墙轰碎 · 霰弹风暴"
 		elif sand.is_hardened_magnet_cluster(wall_pos):
 			wall_action = "hardened_blocked"
 		elif _mark_unstable(sand, wall_pos) > 0:
