@@ -24,8 +24,10 @@ func _run() -> void:
 	sand.grid_size = 32
 	sand.cell_size = 0.8
 	sand.power_network_enabled = false
+	sand.mesh_tile_size = 16
 	add_child(sand)
 	await _test_sculpting(sand)
+	_test_mesh_tile_seams(sand)
 	sand.free()
 
 	var playground: MovementPlaygroundScript = PLAYGROUND.instantiate()
@@ -44,7 +46,7 @@ func _run() -> void:
 func _test_sound_manager() -> void:
 	var sound := SoundManager.new()
 	add_child(sound)
-	_check(SoundManager.MAX_ONESHOTS <= 2 and sound._sfx_players.size() == 2, "sound manager should have two oneshot voices")
+	_check(sound._sfx_players.size() == 2, "sound manager should start with two oneshot voices")
 	sound.set_slide_loop(1.0, 1.0)
 	sound.set_air_wind_loop(1.0, 1.0)
 	sound.set_avalanche_loop(1.0)
@@ -67,6 +69,16 @@ func _test_sound_manager() -> void:
 	_check(is_equal_approx(sound._loop_player.volume_db, -31.0), "oneshots should duck the slide loop by 9 dB")
 	sound.reset_mix()
 	_check(not sound._loop_player.playing and not sound._sfx_players[0].playing, "reset_mix should stop playback")
+	for clip: AudioStreamWAV in [sound._clip_jump, sound._clip_land, sound._clip_demagnetize,
+			sound._clip_launch, sound._clip_pulverize]:
+		sound._play_oneshot(clip, -12.0, 1.0)
+	_check(sound._sfx_players.size() == SoundManager.MAX_ONESHOTS, "busy mix should grow up to its four-voice limit")
+	var next := SoundManager.new()
+	add_child(next)
+	_check(next._clip_jump == sound._clip_jump and next._sfx_players.size() == 2,
+		"new scene should reuse synthesized clips with its own idle voices")
+	next.free()
+	sound.reset_mix()
 	sound.free()
 
 
@@ -229,9 +241,13 @@ func _test_sculpting(sand: SandTerrain) -> void:
 	var wall_point := Vector3(-4.0, 0.0, 0.0)
 	sand.begin_sculpt_preview()
 	var wall: Dictionary = sand.preview_sculpt_wall(PackedVector3Array([wall_point, wall_point + Vector3.BACK * 4.0]), 2.8)
-	_check(wall.ok and sand.get_preview_add_at_world_pos(wall_point) > 1.0, "wall preview should show a raised profile")
-	_check(is_zero_approx(sand.get_height_at_world_pos(wall_point)), "preview must leave terrain unchanged")
-	_check(sand.commit_sculpt_preview(true).ok and sand.get_height_at_world_pos(wall_point) > 1.0 and sand.is_magnetized_at_world_pos(wall_point), "wall commit should raise and magnetize cells")
+	var wall_center := wall_point + Vector3.BACK * 2.0
+	var preview_height := sand.get_preview_add_at_world_pos(wall_center)
+	_check(wall.ok and preview_height > 1.0, "wall preview should raise the center")
+	_check(preview_height > sand.get_preview_add_at_world_pos(wall_point), "wall tip should taper below the center")
+	_check(is_zero_approx(sand.get_height_at_world_pos(wall_center)), "preview must leave terrain unchanged")
+	_check(sand.commit_sculpt_preview(true).ok and is_equal_approx(sand.get_height_at_world_pos(wall_center), preview_height)
+		and sand.is_magnetized_at_world_pos(wall_center), "wall commit should match the preview and magnetize cells")
 
 	var ramp_start := Vector3(2.0, 0.0, -4.0)
 	var ramp_end := Vector3(2.0, 0.0, 3.0)
@@ -272,6 +288,29 @@ func _test_sculpting(sand: SandTerrain) -> void:
 	sand.commit_sculpt_preview(false)
 	sand.set_terrain_preset(func(_x: float, _z: float) -> float: return 0.0)
 	_check(is_zero_approx(sand.get_preview_add_at_world_pos(brush)) and is_zero_approx(sand.get_height_at_world_pos(brush)), "preset should discard a queued eruption and clear preview")
+
+
+func _test_mesh_tile_seams(sand: SandTerrain) -> void:
+	var world := sand.to_global(sand._vertices[8 * sand.grid_size + 16])
+	sand.apply_brush_raise(world, 1.75, 0.6)
+	sand.step_simulation()
+	var left := sand.terrain_mesh.get_child(0) as MeshInstance3D
+	var right := sand.terrain_mesh.get_child(1) as MeshInstance3D
+	var left_arrays := (left.mesh as ArrayMesh).surface_get_arrays(0)
+	var right_arrays := (right.mesh as ArrayMesh).surface_get_arrays(0)
+	var seam_left := 8 * 17 + 16
+	var seam_right := 8 * 16
+	var left_vertex: Vector3 = left_arrays[Mesh.ARRAY_VERTEX][seam_left]
+	var right_vertex: Vector3 = right_arrays[Mesh.ARRAY_VERTEX][seam_right]
+	_check(left_vertex.is_equal_approx(right_vertex)
+		and is_equal_approx(left_vertex.y, sand.get_height_at_world_pos(world)),
+		"sculpting across render tiles should update both copies of the seam vertex")
+	_check(left_arrays[Mesh.ARRAY_NORMAL][seam_left].is_equal_approx(right_arrays[Mesh.ARRAY_NORMAL][seam_right]),
+		"render tiles should share normals at the seam")
+	var empty := sand._baseline_heights.duplicate()
+	sand.restore_terrain_preset()
+	_check(sand.heights == empty and is_zero_approx(sand.get_height_at_world_pos(world)),
+		"cached preset should reset sculpting")
 
 
 func _test_playground(playground: MovementPlaygroundScript) -> void:
@@ -345,7 +384,7 @@ func _test_magnetic_bowl(playground: MovementPlaygroundScript, player: Player) -
 	playground.teleport_to_zone(2)
 	await _physics_frames(25)
 	Input.action_press("move_forward")
-	_key_event(KEY_C, true)
+	Input.action_press("slide_hold")
 	var far_wall_frames: int = 0
 	var steepest: float = 0.0
 	for _frame: int in range(300):
@@ -360,7 +399,7 @@ func _test_magnetic_bowl(playground: MovementPlaygroundScript, player: Player) -
 		if far_wall_frames >= 5 and steepest >= 55.0:
 			break
 	Input.action_release("move_forward")
-	_key_event(KEY_C, false)
+	Input.action_release("slide_hold")
 	print("[movement_l1_smoke] Zone 3 far wall: %d consecutive magnetic frames, peak %.1f degrees" % [far_wall_frames, steepest])
 	_check(far_wall_frames >= 5 and steepest >= 55.0, "Zone 3 drop-in should ride the far magnetic wall (got %d frames, %.1f degrees)" % [far_wall_frames, steepest])
 	await _physics_frames(2)
@@ -465,13 +504,13 @@ func _test_flat_bunny_hop(player: Player) -> void:
 	await _physics_frames(24)
 	var peak_horiz: float = 0.0
 	for _cycle: int in range(4):
-		_key_event(KEY_C, true)
+		Input.action_press("slide_hold")
 		await _physics_frames(6)
 		peak_horiz = maxf(peak_horiz, player.get_movement_telemetry().horiz_speed)
 		_key_event(KEY_SPACE, true)
 		await _physics_frames(3)
 		_key_event(KEY_SPACE, false)
-		_key_event(KEY_C, false)
+		Input.action_release("slide_hold")
 		for _f: int in range(70):
 			await get_tree().physics_frame
 			var telemetry: Dictionary = player.get_movement_telemetry()

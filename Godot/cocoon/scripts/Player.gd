@@ -535,7 +535,9 @@ func _movement_jump_pressed() -> bool:
 
 
 func _movement_slide_held() -> bool:
-	return Input.is_action_pressed("slide_hold") if not legacy_controls else Input.is_key_pressed(KEY_CTRL)
+	if legacy_controls:
+		return Input.is_key_pressed(KEY_CTRL) or Input.is_action_pressed("slide_toggle")
+	return Input.is_action_pressed("slide_hold")
 
 
 func _movement_floor_normal() -> Vector3:

@@ -29,6 +29,7 @@ func _ready() -> void:
 
 	_sand_terrain.reset_world_origin_offset()
 	_sand_terrain.set_terrain_preset(_backdrop_height, _backdrop_mag)
+	_sand_terrain.set_physics_process(false)
 	_spawn_backdrop_props()
 	_build_ui()
 

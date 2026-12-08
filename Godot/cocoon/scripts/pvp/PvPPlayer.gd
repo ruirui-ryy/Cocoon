@@ -42,6 +42,8 @@ func _ready() -> void:
 	floor_snap_length = 0.25
 	floor_stop_on_slope = false
 	floor_constant_speed = false
+	if DisplayServer.get_name() == "headless":
+		return
 	var mesh := CapsuleMesh.new()
 	mesh.radius = 0.38
 	mesh.height = 1.8
@@ -59,7 +61,7 @@ func _ready() -> void:
 
 func set_local_view(is_local: bool) -> void:
 	local_view = is_local
-	if is_local:
+	if is_local and _body_mesh != null:
 		_ensure_weapon_rig()
 	update_visibility()
 
@@ -90,6 +92,8 @@ func reset_round(point: Vector3, yaw: float) -> void:
 
 func update_visibility() -> void:
 	collision_layer = 4 if health > 0 else 0
+	if _body_mesh == null:
+		return
 	_body_mesh.visible = health > 0 and not local_view
 	if local_view and health > 0:
 		camera.make_current()

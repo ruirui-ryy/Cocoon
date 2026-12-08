@@ -9,6 +9,7 @@ const NetInput = preload("res://scripts/pvp/PvPInput.gd")
 var game: Match
 var _test_port: int
 var _mode: int
+var _opening_tolerance := 2.0
 var _reports := {}
 var _failures := 0
 var _fingerprints := {}
@@ -20,12 +21,15 @@ func _ready() -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 3:
-		printerr("Use -- server|listen|client <port> 0|1")
+	if args.size() != 4:
+		printerr("Use -- server|listen|client <port> 0|1 <one-way-delay-ms>")
 		get_tree().quit(2)
 		return
 	_test_port = int(args[1])
 	_mode = int(args[2])
+	# Positions are sampled at a common wall-clock time. The separate geometry test
+	# checks symmetry at identical simulation ticks, without network timing skew.
+	_opening_tolerance += 2.0 * float(args[3]) / 1000.0 * 26.0
 	game = MatchScene.instantiate() as Match
 	add_child(game)
 	get_tree().create_timer(60.0).timeout.connect(_timeout)
@@ -59,7 +63,8 @@ func _server_scenario() -> void:
 		var spawn := game.rules.preset.spawn(fighter.slot)
 		_check(absf(fighter.position.x - spawn.x) > 4.0, "slot %d authoritative movement (spawn %s now %s ack %d)" %
 			[fighter.slot, spawn, fighter.position, game._slots[fighter.slot].ack])
-	_check(absf(first.position.x + enemy.position.x) < 2.0, "mirrored network opening")
+	_check(absf(first.position.x + enemy.position.x) < _opening_tolerance, "mirrored network opening (%.2f and %.2f m)" %
+		[first.position.x, enemy.position.x])
 	await _wait(0.3)
 	_place_fixture(0, -13.5, 30.0)
 	_place_fixture(team_size, 13.5, 30.0)
@@ -160,7 +165,7 @@ func _stage(stage: String, point: Vector3, slot: int) -> void:
 		return
 	if stage == "drop":
 		game._return_to_lobby("test network interruption")
-		await _wait(8.3)
+		await _wait(10.7)
 		game._join_room("127.0.0.1", _test_port)
 		return
 

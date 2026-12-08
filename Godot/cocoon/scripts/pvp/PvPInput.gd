@@ -10,6 +10,29 @@ const DEMAG := 64
 const HELD := SLIDE | FIRE | TETHER
 const ALL := JUMP | HELD | SCULPT | HARDEN | DEMAG
 const HISTORY := 6
+const COMMAND_BYTES := 22
+
+
+static func encode(batch: Array) -> PackedByteArray:
+	var data := PackedByteArray()
+	data.resize(batch.size() * COMMAND_BYTES)
+	for i in batch.size():
+		var row: Array = batch[i]
+		var at := i * COMMAND_BYTES
+		var direction: Vector2 = row[1]
+		data.encode_u32(at, row[0])
+		data.encode_float(at + 4, direction.x)
+		data.encode_float(at + 8, direction.y)
+		data.encode_float(at + 12, row[2])
+		data.encode_float(at + 16, row[3])
+		data[at + 20] = row[4]
+		data[at + 21] = row[5]
+	return data
+
+
+static func decode_command(data: PackedByteArray, at: int) -> Array:
+	return validate([data.decode_u32(at), Vector2(data.decode_float(at + 4), data.decode_float(at + 8)),
+		data.decode_float(at + 12), data.decode_float(at + 16), data[at + 20], data[at + 21]])
 
 
 static func validate(row: Variant) -> Array:

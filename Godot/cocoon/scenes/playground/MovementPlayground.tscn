@@ -65,6 +65,7 @@ shadow_enabled = true
 collision_layer = 2
 script = ExtResource("2_sand")
 grid_size = 180
+mesh_tile_size = 32
 cell_size = 0.8
 minimum_height = -10.0
 maximum_height = 28.0

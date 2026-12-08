@@ -56,6 +56,7 @@ process_mode = 1
 collision_layer = 2
 script = ExtResource("2_sand")
 grid_size = 160
+mesh_tile_size = 32
 cell_size = 1.65
 minimum_height = -12.0
 maximum_height = 68.0

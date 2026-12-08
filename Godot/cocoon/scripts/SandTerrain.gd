@@ -1,9 +1,13 @@
 class_name SandTerrain
 extends StaticBody3D
 
+const MeshTile = preload("res://scripts/SandMeshTile.gd")
+
 signal power_circuit_changed(is_powered: bool)
 
 @export var cell_size: float = 0.5
+@export_range(0, 128) var mesh_tile_size := 0
+var render_terrain := true
 
 const TALUS_ANGLE_DEG: float = 32.0
 const EROSION_ITERATIONS: int = 1
@@ -68,6 +72,7 @@ var _indices: PackedInt32Array = PackedInt32Array()
 var _mesh_arrays: Array = []
 
 var _array_mesh: ArrayMesh = ArrayMesh.new()
+var _mesh_tiles: Array[MeshTile] = []
 var _heightmap_shape: HeightMapShape3D
 var _brush_mesh: ImmediateMesh = ImmediateMesh.new()
 var _brush_material: StandardMaterial3D = StandardMaterial3D.new()
@@ -171,6 +176,8 @@ func _ready() -> void:
 
 	_allocate_buffers()
 	_setup_visuals_and_collision()
+	if render_terrain and mesh_tile_size >= 2:
+		_setup_mesh_tiles()
 	_setup_particles()
 	_rebuild_mesh_region(0, grid_size - 1, 0, grid_size - 1, true)
 	is_dirty = false
@@ -281,7 +288,9 @@ func _allocate_buffers() -> void:
 	_vertices.resize(_vertex_count)
 	_normals.resize(_vertex_count)
 	_colors.resize(_vertex_count)
-	_uvs.resize(_vertex_count)
+	var monolithic_mesh := render_terrain and mesh_tile_size < 2
+	if monolithic_mesh:
+		_uvs.resize(_vertex_count)
 
 	for z: int in range(grid_size):
 		var vz: float = float(z) * cell_size - _half_span
@@ -291,9 +300,13 @@ func _allocate_buffers() -> void:
 			var u: float = float(x) / float(grid_size - 1)
 			var idx: int = z * grid_size + x
 			_vertices[idx] = Vector3(vx, 0.0, vz)
-			_uvs[idx] = Vector2(u, v)
+			if monolithic_mesh:
+				_uvs[idx] = Vector2(u, v)
 			_normals[idx] = Vector3.UP
 			_colors[idx] = Color(0.0, 0.0, 1.0, 0.0)
+
+	if not monolithic_mesh:
+		return
 
 	var quad_count: int = (grid_size - 1) * (grid_size - 1)
 	_indices.resize(quad_count * 6)
@@ -347,20 +360,22 @@ func _setup_visuals_and_collision() -> void:
 		"mag_albedo_tex": "res://assets/textures/iron/Metal055A_2K-JPG_Color.jpg",
 	}
 	var loaded_textures: Dictionary = {}
-	for parameter: String in terrain_textures:
-		var path: String = terrain_textures[parameter]
-		if ResourceLoader.exists(path):
-			var texture := load(path) as Texture2D
-			if texture != null:
-				sand_mat.set_shader_parameter(parameter, texture)
-				loaded_textures[parameter] = true
+	if render_terrain:
+		for parameter: String in terrain_textures:
+			var path: String = terrain_textures[parameter]
+			if ResourceLoader.exists(path):
+				var texture := load(path) as Texture2D
+				if texture != null:
+					sand_mat.set_shader_parameter(parameter, texture)
+					loaded_textures[parameter] = true
 	if loaded_textures.has_all(["loose_normal_tex", "mag_normal_tex"]):
 		sand_mat.set_shader_parameter("custom_normal_blend", 0.82)
 	if loaded_textures.has_all(["loose_albedo_tex", "loose_roughness_tex", "mag_albedo_tex", "mag_roughness_tex"]):
 		sand_mat.set_shader_parameter("custom_detail_blend", 0.68)
 	sand_mat.set_shader_parameter("custom_tex_scale", 0.13)
 	sand_mat.set_shader_parameter("flip_dx_normal_y", false)
-	terrain_mesh.mesh = _array_mesh
+	if render_terrain and mesh_tile_size < 2:
+		terrain_mesh.mesh = _array_mesh
 	terrain_mesh.material_override = sand_mat
 
 	_heightmap_shape = HeightMapShape3D.new()
@@ -803,12 +818,7 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 	elif shift_x < 0:
 		_recompute_normals_and_colors_region(maxi(gs + shift_x - 2, 0), gs - 1, 0, gs - 1)
 
-	_mesh_arrays[Mesh.ARRAY_VERTEX] = _vertices
-	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals
-	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
-	_mesh_arrays[Mesh.ARRAY_TEX_UV2] = _uv2s
-	_array_mesh.clear_surfaces()
-	_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mesh_arrays)
+	_refresh_render_mesh(Rect2i(0, 0, gs, gs))
 	_mesh_version += 1
 	_heightmap_shape.map_data = _collision_heights
 	_collision_dirty = false
@@ -837,6 +847,8 @@ func _recompute_normals_and_colors_region(min_x: int, max_x: int, min_z: int, ma
 			var h_u: float = heights[row_p + rx]
 			var normal: Vector3 = Vector3(h_l - h_r, two_cell, h_d - h_u).normalized()
 			_normals[idx] = normal
+			if not render_terrain:
+				continue
 			var mag: float = magnetized[idx]
 			var mag_edge: float = 0.0
 			if mag >= 0.5:
@@ -870,14 +882,21 @@ func set_terrain_preset(elevation: Callable, magnetize_fn: Callable = Callable()
 	_finish_terrain_preset(power_network_enabled)
 
 
-func _finish_terrain_preset(recompute_power: bool) -> void:
+func restore_terrain_preset() -> void:
+	heights = _baseline_heights.duplicate()
+	magnetized = _baseline_magnetized.duplicate()
+	_finish_terrain_preset(power_network_enabled, false)
+
+
+func _finish_terrain_preset(recompute_power: bool, replace_baseline: bool = true) -> void:
 	for wall: VerticalMagneticWall in _vertical_walls.duplicate():
 		_remove_vertical_wall(wall)
 	hardened.fill(0.0)
 	unstable.fill(0.0)
 	_uv2s.fill(Vector2.ZERO)
-	_baseline_heights = heights.duplicate()
-	_baseline_magnetized = magnetized.duplicate()
+	if replace_baseline:
+		_baseline_heights = heights.duplicate()
+		_baseline_magnetized = magnetized.duplicate()
 	clear_sculpt_preview()
 	_clear_sculpt_eruption()
 	end_magnetic_lift()
@@ -2577,14 +2596,9 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 				_vertices[idx].y = h
 				_collision_heights[idx] = h / cell_size
 
-	_recompute_normals_and_colors_region(min_x - 1, max_x + 1, min_z - 1, max_z + 1)
-	_mesh_arrays[Mesh.ARRAY_VERTEX] = _vertices
-	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals
-	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
-
-	_mesh_arrays[Mesh.ARRAY_TEX_UV2] = _uv2s
-	_array_mesh.clear_surfaces()
-	_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mesh_arrays)
+	var dirty := Rect2i(min_x, min_z, max_x - min_x + 1, max_z - min_z + 1).grow(1)
+	_recompute_normals_and_colors_region(dirty.position.x, dirty.end.x - 1, dirty.position.y, dirty.end.y - 1)
+	_refresh_render_mesh(dirty)
 	_mesh_version += 1
 
 	if visual_only:
@@ -2594,6 +2608,31 @@ func _rebuild_mesh_region(min_x: int, max_x: int, min_z: int, max_z: int, immedi
 		_collision_dirty = false
 	else:
 		_collision_dirty = true
+
+
+func _setup_mesh_tiles() -> void:
+	for z in range(0, grid_size - 1, mesh_tile_size):
+		for x in range(0, grid_size - 1, mesh_tile_size):
+			# Adjacent tiles share edge vertices and use the same global normals.
+			var width := mini(mesh_tile_size + 1, grid_size - x)
+			var depth := mini(mesh_tile_size + 1, grid_size - z)
+			_mesh_tiles.append(MeshTile.new(terrain_mesh, Rect2i(x, z, width, depth), grid_size))
+
+
+func _refresh_render_mesh(dirty: Rect2i) -> void:
+	if not render_terrain:
+		return
+	if not _mesh_tiles.is_empty():
+		for tile in _mesh_tiles:
+			if tile.bounds.intersects(dirty):
+				tile.update(grid_size, _vertices, _normals, _colors, _uv2s)
+		return
+	_mesh_arrays[Mesh.ARRAY_VERTEX] = _vertices
+	_mesh_arrays[Mesh.ARRAY_NORMAL] = _normals
+	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
+	_mesh_arrays[Mesh.ARRAY_TEX_UV2] = _uv2s
+	_array_mesh.clear_surfaces()
+	_array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mesh_arrays)
 
 
 func begin_sculpt_preview() -> void:
@@ -2704,6 +2743,8 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		var slope_run: float = maxf(clamped_rise * 0.58, half_thickness * 2.1)
 		var outer_hw: float = crest_hw + slope_run
 		var bounds: Rect2i = _vector_grid_bounds(pts_xz, outer_hw + cell_size)
+		var samples := _sample_wall_stroke(pts_xz, pt_bases, outer_hw, bounds)
+		var sample_width := bounds.size.x + 1
 		var blur_x0: int = maxi(bounds.position.x - 2, 0)
 		var blur_x1: int = mini(bounds.end.x + 2, gs - 1)
 		var blur_z0: int = maxi(bounds.position.y - 2, 0)
@@ -2713,12 +2754,13 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		_preview_min_z = mini(_preview_min_z, blur_z0)
 		_preview_max_z = maxi(_preview_max_z, blur_z1)
 		for z: int in range(bounds.position.y, bounds.end.y + 1):
-			var vz: float = float(z) * cell_size - _half_span
 			var row: int = z * gs
+			var sample_row := (z - bounds.position.y) * sample_width - bounds.position.x
 			for x: int in range(bounds.position.x, bounds.end.x + 1):
-				var vx: float = float(x) * cell_size - _half_span
 				var idx: int = row + x
-				var db: Vector3 = _nearest_polyline_sample(Vector2(vx, vz), pts_xz, pt_bases)
+				var db := samples[sample_row + x]
+				if not is_finite(db.x):
+					continue
 				# Taper start/end tips so players enter and exit smoothly, while keeping mid-wall tall to prevent fly-over.
 				var end_env: float = smoothstep(0.0, 0.20, db.z) * (1.0 - smoothstep(0.80, 1.0, db.z))
 				var local_outer_hw: float = outer_hw * lerpf(0.62, 1.0, end_env)
@@ -2782,7 +2824,8 @@ func place_vertical_magnetic_wall(center: Vector3, direction: Vector3) -> Vertic
 	wall.position = to_local(center + Vector3.UP * (VerticalMagneticWall.SIZE.y * 0.5 - 0.10))
 	add_child(wall)
 	_vertical_walls.append(wall)
-	wall.build_visual(terrain_mesh.material_override)
+	if render_terrain:
+		wall.build_visual(terrain_mesh.material_override)
 	return wall
 
 
@@ -2889,6 +2932,8 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 
 
 func _rebuild_sculpt_preview_mesh() -> void:
+	if not render_terrain:
+		return
 	if _preview_mesh_inst == null or _preview_max_x < _preview_min_x or _preview_max_z < _preview_min_z:
 		if _preview_mesh != null:
 			_preview_mesh.clear_surfaces()
@@ -3037,27 +3082,36 @@ func _vector_grid_bounds(pts_xz: PackedVector2Array, padding: float) -> Rect2i:
 	return Rect2i(min_x, min_z, max_x - min_x, max_z - min_z)
 
 
-func _nearest_polyline_sample(p: Vector2, pts_xz: PackedVector2Array, pt_bases: PackedFloat32Array) -> Vector3:
-	if pts_xz.is_empty():
-		return Vector3(INF, 0.0, 0.5)
-	if pts_xz.size() == 1:
-		return Vector3(p.distance_to(pts_xz[0]), pt_bases[0], 0.5)
-
-	var nearest_squared: float = INF
-	var base_y: float = pt_bases[0]
-	var along_t: float = 0.0
-	var seg_count: float = float(pts_xz.size() - 1)
-	for i: int in range(pts_xz.size() - 1):
-		var segment: Vector2 = pts_xz[i + 1] - pts_xz[i]
-		var length_squared: float = segment.length_squared()
-		var offset: Vector2 = p - pts_xz[i]
-		var t: float = clampf(offset.dot(segment) / length_squared, 0.0, 1.0) if length_squared > 0.0 else 0.0
-		var dist_squared: float = (offset - segment * t).length_squared()
-		if dist_squared < nearest_squared:
-			nearest_squared = dist_squared
-			base_y = lerpf(pt_bases[i], pt_bases[i + 1], t)
-			along_t = (float(i) + t) / seg_count
-	return Vector3(sqrt(nearest_squared), base_y, clampf(along_t, 0.0, 1.0))
+func _sample_wall_stroke(points: PackedVector2Array, bases: PackedFloat32Array,
+		radius: float, bounds: Rect2i) -> PackedVector3Array:
+	var width := bounds.size.x + 1
+	var count := width * (bounds.size.y + 1)
+	var nearest := PackedFloat64Array()
+	var samples := PackedVector3Array()
+	nearest.resize(count)
+	samples.resize(count)
+	nearest.fill(radius * radius)
+	samples.fill(Vector3.INF)
+	var segments := points.size() - 1
+	# A segment can contribute only inside its padded bounding box.
+	for i in segments:
+		var start := points[i]
+		var finish := points[i + 1]
+		var segment := finish - start
+		var length_squared := segment.length_squared()
+		var area := _vector_grid_bounds(PackedVector2Array([start, finish]), radius)
+		for z in range(area.position.y, area.end.y + 1):
+			var offset_z := float(z) * cell_size - _half_span
+			var row := (z - bounds.position.y) * width - bounds.position.x
+			for x in range(area.position.x, area.end.x + 1):
+				var offset := Vector2(float(x) * cell_size - _half_span, offset_z) - start
+				var t := clampf(offset.dot(segment) / length_squared, 0.0, 1.0) if length_squared > 0.0 else 0.0
+				var distance := (offset - segment * t).length_squared()
+				var index := row + x
+				if distance < nearest[index]:
+					nearest[index] = distance
+					samples[index] = Vector3(sqrt(distance), lerpf(bases[i], bases[i + 1], t), (float(i) + t) / segments)
+	return samples
 
 
 func commit_sculpt_preview(immediate: bool = false) -> Dictionary:

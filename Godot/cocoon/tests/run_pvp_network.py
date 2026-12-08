@@ -82,7 +82,7 @@ def run(godot, mode, delay_ms, loss, listen):
         for role, port in [(host_role, server_port), *(("client", p) for p in ports)]:
             args = [
                 godot, "--headless", "--max-fps", "90", "--path", str(PROJECT),
-                "res://tests/pvp_network.tscn", "--", role, str(port), str(mode),
+                "res://tests/pvp_network.tscn", "--", role, str(port), str(mode), str(delay_ms),
             ]
             workers.append(subprocess.Popen(
                 args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -13,13 +13,16 @@ const PhysicsConfig = preload("res://scripts/arena/ArenaPhysicsConfig.gd")
 const MAPS := [preload("res://scenes/pvp/SeveredRing.tscn"), preload("res://scenes/pvp/BipolarFoundry.tscn")]
 const FIGHTER := preload("res://scenes/pvp/PvPPlayer.tscn")
 const DEFAULT_PORT := 24707
-const PROTOCOL := 1
+const PROTOCOL := 2
 const RECONNECT_SECONDS := 20.0
 const TIMEOUT_MS := 10000
+const PEER_MIN_TIMEOUT_MS := 4000
+const PEER_MAX_TIMEOUT_MS := 10000
 const SNAPSHOT_INTERVAL := 3
 const TERRAIN_INTERVAL := 6
 const MAX_PENDING := 36
 const MAX_REPLAY := 24
+const INPUT_BUFFER_TICKS := 3
 const INPUT_HOLD_TICKS := 9
 const ROOM_PHYSICS := {
 	"hardening_range": 52.0,
@@ -76,6 +79,7 @@ var _terrain_cells := PackedFloat32Array()
 var _terrain_queue: Array = []
 var _awaiting_initial_motion := false
 var _sound: SoundManager
+var _show_game_ui := true
 var _previous_physics := {}
 
 
@@ -97,9 +101,12 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_connected_to_server)
 	multiplayer.connection_failed.connect(_connection_failed)
 	multiplayer.server_disconnected.connect(_server_disconnected)
-	if DisplayServer.get_name() != "headless":
+	_show_game_ui = DisplayServer.get_name() != "headless"
+	if _show_game_ui:
 		_sound = SoundManager.new()
 		add_child(_sound)
+	else:
+		set_process(false)
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--pvp-host="):
 			# Dedicated server. Format is --pvp-host=1v1:24707 or --pvp-host=2v2:24707.
@@ -159,7 +166,7 @@ func _join_room(address: String, port: int) -> void:
 
 
 func _connected_to_server() -> void:
-	_enet.get_peer(1).set_timeout(8, 2500, 7000)
+	_enet.get_peer(1).set_timeout(16, PEER_MIN_TIMEOUT_MS, PEER_MAX_TIMEOUT_MS)
 	_register.rpc_id(1, PROTOCOL, _resume_token)
 
 
@@ -254,7 +261,7 @@ func _assign_capture(captured: bool) -> void:
 
 func _peer_connected(peer: int) -> void:
 	if _hosting:
-		_enet.get_peer(peer).set_timeout(8, 2500, 7000)
+		_enet.get_peer(peer).set_timeout(16, PEER_MIN_TIMEOUT_MS, PEER_MAX_TIMEOUT_MS)
 		_unregistered[peer] = Time.get_ticks_msec() + TIMEOUT_MS
 
 
@@ -305,6 +312,14 @@ func _register(protocol: int, token: String) -> void:
 		_reject.rpc_id(peer, "房间已满或比赛已开始")
 		return
 	_unregistered.erase(peer)
+	var previous_peer: int = _slots[slot].peer
+	if previous_peer != 0:
+		# A reconnect can arrive before ENet notices the old transport is gone.
+		_peer_slots.erase(previous_peer)
+		_enet.disconnect_peer(previous_peer, true)
+		fighters[slot].cannon_held = false
+		fighters[slot].cannon_charge = 0.0
+		fighters[slot].restore_tether(Vector3.INF)
 	_bind_slot(slot, peer, token)
 	_initialize.rpc_id(peer, arena.mode, slot, rules.state())
 	_send_terrain([peer], arena.terrain.initial_state())
@@ -313,7 +328,7 @@ func _register(protocol: int, token: String) -> void:
 
 func _find_slot(token: String) -> int:
 	for index in _slots.size():
-		if _slots[index].token == token and _slots[index].peer == 0:
+		if _slots[index].token == token:
 			return index
 	if rules.phase != Rules.Phase.WAITING:
 		return -1
@@ -363,6 +378,8 @@ func _physics_process(delta: float) -> void:
 		_server_tick(delta)
 	else:
 		_client_tick(delta)
+	if not _show_game_ui:
+		return
 	var local: Fighter = fighters[local_slot] if local_slot >= 0 else null
 	if local != null:
 		if local.health > 0 and not local.camera.current:
@@ -527,14 +544,15 @@ func _consume_input(slot: int) -> Array:
 	var state := _slots[slot]
 	var fighter := fighters[slot]
 	var queue: Dictionary = state.queue
-	if queue.has(state.ack + 1):
-		return _ack_input(state, state.ack + 1)
-	if not queue.is_empty():
-		state.gap += 1
-		if state.gap >= 3:
-			var sequences := queue.keys()
-			sequences.sort()
-			return _ack_input(state, sequences[0])
+	# Build a two-tick cushion on start and resume. Immediate local prediction hides it.
+	var fresh_stream: bool = state.last.is_empty() or _tick - int(state.last_tick) > INPUT_HOLD_TICKS
+	if not fresh_stream or queue.size() >= INPUT_BUFFER_TICKS:
+		if queue.has(state.ack + 1):
+			return _ack_input(state, state.ack + 1)
+		if not queue.is_empty():
+			state.gap += 1
+			if state.gap >= INPUT_BUFFER_TICKS:
+				return _ack_input(state, queue.keys().min())
 	if state.peer != 0 and not state.last.is_empty() and _tick - int(state.last_tick) <= INPUT_HOLD_TICKS:
 		var repeated: Array = state.last.duplicate()
 		repeated[4] = int(repeated[4]) & NetInput.HELD
@@ -556,31 +574,40 @@ func _ack_input(state: Dictionary, seq: int) -> Array:
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 2)
-func _submit_inputs(epoch: int, batch: Array) -> void:
-	if not _hosting or rules.phase != Rules.Phase.LIVE or epoch != rules.epoch or batch.size() > NetInput.HISTORY:
+func _submit_inputs(epoch: int, data: PackedByteArray) -> void:
+	if not _hosting or rules.phase != Rules.Phase.LIVE or epoch != rules.epoch:
+		return
+	var stride := NetInput.COMMAND_BYTES
+	if data.size() > NetInput.HISTORY * stride or data.size() % stride != 0:
 		return
 	var peer := multiplayer.get_remote_sender_id()
 	if not _peer_slots.has(peer):
 		return
 	var state := _slots[_peer_slots[peer]]
 	var queue: Dictionary = state.queue
-	for row in batch:
-		var command := NetInput.validate(row)
-		if command.is_empty() or command[0] <= state.ack or queue.size() >= MAX_PENDING:
+	for at in range(0, data.size(), stride):
+		if queue.size() >= MAX_PENDING:
+			break
+		var sequence := data.decode_u32(at)
+		if sequence <= state.ack or queue.has(sequence):
 			continue
 		# Keep the reorder queue bounded. A later sequence can recover after an outage.
-		if command[0] <= mini(int(state.ack) + 36000, 2000000000):
-			if not queue.has(command[0]):
-				queue[command[0]] = command
+		if sequence <= mini(int(state.ack) + 36000, 2000000000):
+			var command := NetInput.decode_command(data, at)
+			if not command.is_empty():
+				queue[sequence] = command
 
 
 func _send_snapshots() -> void:
+	var peers := _remote_peers()
+	if peers.is_empty():
+		return
 	var rows: Array = []
 	for fighter in fighters:
 		rows.append([fighter.slot, fighter.global_position, fighter.velocity, fighter.rotation.y,
 			fighter.view_pitch(), fighter.health, fighter.connected, fighter.cannon_charge,
 			fighter.wall_charges, fighter.tether_anchor(), fighter.cannon_held])
-	for peer: int in _remote_peers():
+	for peer: int in peers:
 		var slot: int = _peer_slots[peer]
 		var snapshot := [rules.epoch, _tick, arena.terrain.revision, _slots[slot].ack, rules.state(),
 			rows, fighters[slot].movement_state()]
@@ -592,6 +619,9 @@ func _receive_snapshot(snapshot: Array) -> void:
 	if arena == null or snapshot[0] != rules.epoch or snapshot[1] <= _last_snapshot_tick:
 		return
 	_pending_snapshot = snapshot
+	# Input acknowledgement is independent of whether the matching terrain has arrived.
+	while not _input_history.is_empty() and _input_history[0][0] <= snapshot[3]:
+		_input_history.pop_front()
 
 
 func _client_tick(delta: float) -> void:
@@ -611,7 +641,7 @@ func _client_tick(delta: float) -> void:
 	_input_history.append(command)
 	if _input_history.size() > NetInput.HISTORY:
 		_input_history.pop_front()
-	_submit_inputs.rpc_id(1, rules.epoch, _input_history)
+	_submit_inputs.rpc_id(1, rules.epoch, NetInput.encode(_input_history))
 	var local := fighters[local_slot]
 	if local.health > 0:
 		_predict(local, command, delta)
@@ -654,18 +684,22 @@ func _predict(fighter: Fighter, command: Array, delta: float) -> void:
 
 
 func _send_terrain(peers: Array, state: Dictionary) -> void:
+	if peers.is_empty():
+		return
 	var cells: PackedFloat32Array = state.cells
 	var chunk_size := Terrain.CELLS_PER_CHUNK * Terrain.CELL_FIELDS
+	for index in range(0, cells.size(), chunk_size):
+		var chunk := Terrain.encode_chunk(cells, index, mini(index + chunk_size, cells.size()))
+		for peer: int in peers:
+			_receive_terrain_chunk.rpc_id(peer, rules.epoch, chunk)
 	for peer: int in peers:
-		for index in range(0, cells.size(), chunk_size):
-			_receive_terrain_chunk.rpc_id(peer, rules.epoch, cells.slice(index, index + chunk_size))
 		_finish_terrain_update.rpc_id(peer, rules.epoch, arena.terrain.revision, state.walls)
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func _receive_terrain_chunk(epoch: int, cells: PackedFloat32Array) -> void:
+func _receive_terrain_chunk(epoch: int, data: PackedByteArray) -> void:
 	if arena != null and epoch == rules.epoch:
-		_terrain_cells.append_array(cells)
+		Terrain.decode_chunk(data, _terrain_cells)
 
 
 @rpc("authority", "call_remote", "reliable", 0)

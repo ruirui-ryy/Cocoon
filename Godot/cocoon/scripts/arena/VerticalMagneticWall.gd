@@ -23,6 +23,8 @@ func build_visual(material: Material) -> void:
 
 
 func update_magnetic_finish() -> void:
+	if _visual == null:
+		return
 	var box := BoxMesh.new()
 	box.size = SIZE
 	box.subdivide_width = 10

@@ -9,8 +9,19 @@ const SAMPLE_RATE: int = 22050
 
 const SILENT_DB: float = -60.0
 const MAX_ONESHOTS: int = 4
+const INITIAL_ONESHOTS: int = 2
 const CLIP_COOLDOWN_MS: int = 85
 const SILENT_LOOP := Vector2(SILENT_DB, 1.0)
+const CLIP_FIELDS := [
+	&"_clip_magnetize_loop", &"_clip_avalanche_loop", &"_clip_slide_loop", &"_clip_air_wind_loop",
+	&"_clip_demagnetize", &"_clip_pulverize", &"_clip_launch", &"_clip_jump", &"_clip_land",
+	&"_clip_circuit_on", &"_clip_circuit_off", &"_clip_jackal_alert", &"_clip_jackal_stun",
+	&"_clip_collect", &"_clip_ring_boost", &"_clip_cannon_charge_loop", &"_clip_charge_ready",
+	&"_clip_shatter_shotgun", &"_mag_tether_clip", &"_clip_armor_break", &"_clip_throw",
+	&"_clip_hit_tick", &"_clip_kill_confirm", &"_equipment_clips",
+]
+
+static var _shared_clips := {}
 
 var _charge_player: AudioStreamPlayer
 var _charge_active: bool = false
@@ -55,8 +66,14 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
-	_rng.seed = 424242
-	_synthesize_all_clips()
+	if _shared_clips.is_empty():
+		_rng.seed = 424242
+		_synthesize_all_clips()
+		for field: StringName in CLIP_FIELDS:
+			_shared_clips[field] = get(field)
+	else:
+		for field: StringName in CLIP_FIELDS:
+			set(field, _shared_clips[field])
 	_setup_players()
 
 
@@ -152,6 +169,8 @@ func reset_mix() -> void:
 	for voice: AudioStreamPlayer in _sfx_players:
 		if is_instance_valid(voice):
 			voice.stop()
+	if is_instance_valid(_hitmarker_player):
+		_hitmarker_player.stop()
 	_clip_last_played_ms.clear()
 
 
@@ -162,6 +181,9 @@ func _notification(what: int) -> void:
 
 func _exit_tree() -> void:
 	reset_mix()
+	for child in get_children():
+		if child is AudioStreamPlayer:
+			child.stream = null
 
 
 func play_deploy() -> void:
@@ -235,10 +257,15 @@ func _setup_players() -> void:
 	_loop_player.volume_db = SILENT_DB
 	add_child(_loop_player)
 
-	for _i: int in range(MAX_ONESHOTS):
-		var voice := AudioStreamPlayer.new()
-		add_child(voice)
-		_sfx_players.append(voice)
+	for _i: int in range(INITIAL_ONESHOTS):
+		_add_oneshot_voice()
+
+
+func _add_oneshot_voice() -> AudioStreamPlayer:
+	var voice := AudioStreamPlayer.new()
+	add_child(voice)
+	_sfx_players.append(voice)
+	return voice
 
 
 func _play_oneshot(clip: AudioStreamWAV, volume_db: float, pitch: float) -> void:
@@ -248,15 +275,20 @@ func _play_oneshot(clip: AudioStreamWAV, volume_db: float, pitch: float) -> void
 	var now: int = Time.get_ticks_msec()
 	if now - int(_clip_last_played_ms.get(clip_id, -CLIP_COOLDOWN_MS)) < CLIP_COOLDOWN_MS:
 		return
+	var available: AudioStreamPlayer
 	for voice: AudioStreamPlayer in _sfx_players:
-		if voice.playing:
-			continue
-		voice.stream = clip
-		voice.volume_db = volume_db
-		voice.pitch_scale = pitch
-		voice.play()
-		_clip_last_played_ms[clip_id] = now
+		if not voice.playing:
+			available = voice
+			break
+	if available == null and _sfx_players.size() < MAX_ONESHOTS:
+		available = _add_oneshot_voice()
+	if available == null:
 		return
+	available.stream = clip
+	available.volume_db = volume_db
+	available.pitch_scale = pitch
+	available.play()
+	_clip_last_played_ms[clip_id] = now
 
 
 func _synthesize_all_clips() -> void:
@@ -304,8 +336,7 @@ func _build_wav(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 	data.resize(n * 2)
 	for i: int in range(n):
 		var v: int = clampi(int(round(clampf(samples[i], -1.0, 1.0) * 32767.0)), -32767, 32767)
-		data[i * 2] = v & 0xFF
-		data[i * 2 + 1] = (v >> 8) & 0xFF
+		data.encode_s16(i * 2, v)
 
 	var wav: AudioStreamWAV = AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS

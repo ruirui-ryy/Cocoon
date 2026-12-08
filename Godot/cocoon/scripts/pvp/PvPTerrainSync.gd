@@ -2,7 +2,8 @@ extends SandTerrain
 
 const Presets = preload("res://scripts/pvp/PvPMapPresets.gd")
 const CELL_FIELDS := 5
-# ENet fragments reliable messages. Keep terrain messages small to avoid very large bursts.
+const CELL_BYTES := 7
+# 1,120 bytes of terrain plus headers fits within ENet's default MTU.
 const CELLS_PER_CHUNK := 160
 
 var preset: Presets
@@ -18,12 +19,14 @@ var _record_changes := false
 
 func restore_preset(authoritative: bool) -> void:
 	_record_changes = false
-	set_terrain_preset(preset.elevation, preset.magnetized)
 	if _editable_cells.is_empty():
+		set_terrain_preset(preset.elevation, preset.magnetized)
 		_editable_cells.resize(grid_size * grid_size)
 		for index in _editable_cells.size():
 			var point := _vertices[index]
 			_editable_cells[index] = int(not preset.protected_at(point.x, point.z))
+	else:
+		restore_terrain_preset()
 	_dirty_rows.clear()
 	_published_cells.clear()
 	_wall_ids.clear()
@@ -116,15 +119,49 @@ func _record_cell(index: int, cells: PackedFloat32Array) -> void:
 		_published_cells.erase(index)
 	else:
 		_published_cells[index] = current
-	cells.append_array(PackedFloat32Array([index, current.x, current.y, current.z, current.w]))
+	_append_cell(cells, index, current)
 
 
 func initial_state() -> Dictionary:
 	var cells := PackedFloat32Array()
 	for index: int in _published_cells:
 		var cell: Vector4 = _published_cells[index]
-		cells.append_array(PackedFloat32Array([index, cell.x, cell.y, cell.z, cell.w]))
+		_append_cell(cells, index, cell)
 	return {"cells": cells, "walls": _published_walls}
+
+
+func _append_cell(cells: PackedFloat32Array, index: int, cell: Vector4) -> void:
+	cells.append(index)
+	cells.append(cell.x)
+	cells.append(cell.y)
+	cells.append(cell.z)
+	cells.append(cell.w)
+
+
+static func encode_chunk(cells: PackedFloat32Array, first: int, last: int) -> PackedByteArray:
+	var data := PackedByteArray()
+	@warning_ignore("integer_division")
+	data.resize((last - first) / CELL_FIELDS * CELL_BYTES)
+	var at := 0
+	for i in range(first, last, CELL_FIELDS):
+		data.encode_u16(at, int(cells[i]))
+		data.encode_float(at + 2, cells[i + 1])
+		# PvP presets and tools use boolean cell states.
+		data[at + 6] = int(cells[i + 2]) | (int(cells[i + 3]) << 1) | (int(cells[i + 4]) << 2)
+		at += CELL_BYTES
+	return data
+
+
+static func decode_chunk(data: PackedByteArray, cells: PackedFloat32Array) -> void:
+	if data.size() % CELL_BYTES != 0:
+		return
+	for at in range(0, data.size(), CELL_BYTES):
+		var flags := data[at + 6]
+		cells.append(data.decode_u16(at))
+		cells.append(data.decode_float(at + 2))
+		cells.append(flags & 1)
+		cells.append((flags >> 1) & 1)
+		cells.append((flags >> 2) & 1)
 
 
 func apply_state(version: int, cells: PackedFloat32Array, walls: Array) -> void:
@@ -133,6 +170,7 @@ func apply_state(version: int, cells: PackedFloat32Array, walls: Array) -> void:
 		var min_z := grid_size
 		var max_x := 0
 		var max_z := 0
+		var height_changed := false
 		for i in range(0, cells.size(), CELL_FIELDS):
 			var index := int(cells[i])
 			var x := index % grid_size
@@ -142,12 +180,15 @@ func apply_state(version: int, cells: PackedFloat32Array, walls: Array) -> void:
 			min_z = mini(min_z, z)
 			max_x = maxi(max_x, x)
 			max_z = maxi(max_z, z)
-			heights[index] = cells[i + 1]
+			var height := cells[i + 1]
+			if heights[index] != height:
+				height_changed = true
+				heights[index] = height
 			magnetized[index] = cells[i + 2]
 			hardened[index] = cells[i + 3]
 			unstable[index] = cells[i + 4]
 			_uv2s[index] = Vector2(hardened[index], unstable[index])
-		_rebuild_mesh_region(min_x, max_x, min_z, max_z, true)
+		_rebuild_mesh_region(min_x, max_x, min_z, max_z, height_changed, not height_changed)
 
 	var alive := {}
 	for row: Array in walls:

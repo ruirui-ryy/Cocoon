@@ -2,7 +2,7 @@ extends Node3D
 
 const Presets = preload("res://scripts/pvp/PvPMapPresets.gd")
 const NetworkTerrain = preload("res://scripts/pvp/PvPTerrainSync.gd")
-const SUNSET = preload("res://assets/hdri/qwantani_sunset_puresky_2k.hdr")
+const SUNSET_PATH := "res://assets/hdri/qwantani_sunset_puresky_2k.hdr"
 
 @export_enum("Severed Ring", "Bipolar Foundry") var mode: int = 0
 
@@ -11,6 +11,7 @@ var terrain: NetworkTerrain
 var overlook: Camera3D
 var core_material: StandardMaterial3D
 var authoritative := false
+var _render_world := true
 
 var basalt := _material(Color(0.095, 0.075, 0.08), 0.1)
 var steel := _material(Color(0.29, 0.20, 0.13), 0.64)
@@ -19,11 +20,15 @@ var cyan := _material(Color(0.12, 0.69, 0.83), 0.4, 1.15)
 
 func _ready() -> void:
 	preset = Presets.new(mode)
-	_setup_environment()
+	_render_world = DisplayServer.get_name() != "headless"
+	if _render_world:
+		_setup_environment()
 	terrain = NetworkTerrain.new()
 	terrain.name = "SandTerrain"
 	terrain.preset = preset
 	terrain.grid_size = int(preset.half_size.x * 2.0) + 1
+	terrain.mesh_tile_size = 32
+	terrain.render_terrain = _render_world
 	terrain.cell_size = 1.0
 	terrain.minimum_height = -10.0
 	terrain.maximum_height = 19.0
@@ -38,14 +43,15 @@ func _ready() -> void:
 		_build_ring()
 	else:
 		_build_foundry()
-	_make_core()
+	if _render_world:
+		_make_core()
 
 
 func _setup_environment() -> void:
 	var environment := WorldEnvironment.new()
 	var settings := Environment.new()
 	var panorama := PanoramaSkyMaterial.new()
-	panorama.panorama = SUNSET
+	panorama.panorama = load(SUNSET_PATH) as Texture2D
 	panorama.energy_multiplier = 0.46
 	var sky := Sky.new()
 	sky.sky_material = panorama
@@ -157,11 +163,7 @@ func _material(color: Color, metallic: float, glow: float = 0.0) -> StandardMate
 
 func _box(center: Vector3, size: Vector3, material: Material, solid: bool = true,
 		angles: Vector3 = Vector3.ZERO) -> void:
-	var mesh_node := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mesh_node.mesh = mesh
-	mesh_node.material_override = material
+	var parent: Node3D = self
 	if solid:
 		var body := StaticBody3D.new()
 		body.position = center
@@ -171,9 +173,16 @@ func _box(center: Vector3, size: Vector3, material: Material, solid: bool = true
 		box.size = size
 		collision.shape = box
 		body.add_child(collision)
-		body.add_child(mesh_node)
 		add_child(body)
-	else:
+		parent = body
+	if not _render_world:
+		return
+	var mesh_node := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mesh_node.mesh = mesh
+	mesh_node.material_override = material
+	if not solid:
 		mesh_node.position = center
 		mesh_node.rotation = angles
-		add_child(mesh_node)
+	parent.add_child(mesh_node)
