@@ -15,6 +15,11 @@ static var sand_wave_charge_threshold: float = 0.75
 static var cannon_cooldown: float = 0.70
 static var cannon_full_charge_impulse_scale: float = 1.55
 
+static var explosion_boost_enabled: bool = true
+static var explosion_boost_strength: float = 12.0
+static var explosion_boost_radius: float = 16.0
+static var explosion_boost_falloff: float = 1.35
+
 static var shrapnel_muzzle_ignore_dist: float = 1.35
 static var shrapnel_origin_min_clearance: float = 0.55
 static var shrapnel_homing_enabled: bool = true
@@ -57,6 +62,11 @@ static func reset_defaults() -> void:
 	sand_wave_charge_threshold = 0.75
 	cannon_cooldown = 0.70
 	cannon_full_charge_impulse_scale = 1.55
+
+	explosion_boost_enabled = true
+	explosion_boost_strength = 12.0
+	explosion_boost_radius = 16.0
+	explosion_boost_falloff = 1.35
 
 	shrapnel_muzzle_ignore_dist = 1.35
 	shrapnel_origin_min_clearance = 0.55

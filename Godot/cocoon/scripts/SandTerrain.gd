@@ -1090,7 +1090,7 @@ func mark_magnetized_cluster_unstable(world_pos: Vector3, max_radius: float = 14
 	return cluster.size()
 
 
-func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float = 14.0) -> Dictionary:
+func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float = 14.0, ref_world_pos: Vector3 = Vector3.INF) -> Dictionary:
 	var expanded := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if expanded.is_empty():
 		return {"shattered": false}
@@ -1112,6 +1112,10 @@ func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float =
 					included[neighbor] = 1
 					expanded.append(neighbor)
 		ring_start = ring_end
+
+	var result := {}
+	if ref_world_pos.is_finite():
+		result = _get_shatter_surface(expanded, ref_world_pos)
 
 	var volume := 0.0
 	var weighted_xz := Vector2.ZERO
@@ -1145,12 +1149,96 @@ func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float =
 
 	_power_dirty = true
 	_rebuild_magnet_cells(expanded, true)
-	return {
+	result.merge({
 		"shattered": true,
 		"origin": origin,
 		"volume": maxf(volume, 0.5),
 		"radius": maxf(radius, 1.5),
 		"cell_count": expanded.size(),
+	})
+	return result
+
+
+func _get_shatter_surface(expanded: PackedInt32Array, ref_world_pos: Vector3) -> Dictionary:
+	var raised := PackedInt32Array()
+	for idx in expanded:
+		if magnetized[idx] >= 0.4 and heights[idx] > _baseline_heights[idx] + 0.15:
+			raised.append(idx)
+
+	var candidates := expanded if raised.is_empty() else raised
+	var nearest_idx := candidates[0]
+	var nearest_pos := Vector3.ZERO
+	var min_dist_sq := INF
+	var seg_low_y := ref_world_pos.y + 0.35
+	var seg_high_y := ref_world_pos.y + 1.6
+	for idx in candidates:
+		var p := to_global(Vector3(_vertices[idx].x, heights[idx], _vertices[idx].z))
+		var player_pt := Vector3(ref_world_pos.x, clampf(p.y, seg_low_y, seg_high_y), ref_world_pos.z)
+		var dist_sq := p.distance_squared_to(player_pt)
+		if dist_sq < min_dist_sq:
+			min_dist_sq = dist_sq
+			nearest_idx = idx
+			nearest_pos = p
+
+	var foot_dist_sq := min_dist_sq
+	for idx in candidates:
+		var p := to_global(Vector3(_vertices[idx].x, heights[idx], _vertices[idx].z))
+		var player_pt := Vector3(ref_world_pos.x, clampf(p.y, ref_world_pos.y, seg_high_y), ref_world_pos.z)
+		foot_dist_sq = minf(foot_dist_sq, p.distance_squared_to(player_pt))
+
+	var normal_sum := Vector3.ZERO
+	var local_peak_rise := heights[nearest_idx] - _baseline_heights[nearest_idx]
+	var basis := global_basis
+	var player_center := ref_world_pos + Vector3.UP * 0.9
+	var away_dir := (player_center - nearest_pos).normalized()
+	if away_dir.is_zero_approx():
+		away_dir = Vector3.UP
+	var away_horizontal := Vector3(away_dir.x, 0.0, away_dir.z)
+
+	var wall_horiz_normal_sum := Vector3.ZERO
+	for idx in candidates:
+		var p := to_global(Vector3(_vertices[idx].x, heights[idx], _vertices[idx].z))
+		var dist_sq := p.distance_squared_to(nearest_pos)
+		var wn := (basis * _normals[idx]).normalized()
+		if dist_sq <= 2.0 * 2.0:
+			normal_sum += wn / (0.25 + dist_sq)
+		if dist_sq <= 6.5 * 6.5:
+			local_peak_rise = maxf(local_peak_rise, heights[idx] - _baseline_heights[idx])
+		if dist_sq <= 2.8 * 2.8 and heights[idx] > _baseline_heights[idx] + 0.5:
+			var wh := Vector3(wn.x, 0.0, wn.z)
+			if wh.length_squared() > 0.01 and (away_horizontal.length_squared() <= 0.0001 or wh.dot(away_horizontal) > 0.0):
+				wall_horiz_normal_sum += wh / (0.35 + dist_sq)
+	var surf_n := normal_sum.normalized()
+	if normal_sum.is_zero_approx():
+		surf_n = (basis * _normals[nearest_idx]).normalized()
+	if surf_n.is_zero_approx():
+		surf_n = Vector3.UP
+	if surf_n.dot(away_dir) < 0.0:
+		surf_n = Vector3(-surf_n.x, surf_n.y, -surf_n.z)
+		if surf_n.dot(away_dir) < 0.0:
+			surf_n = away_dir
+
+	var nearest_base_y := to_global(Vector3(_vertices[nearest_idx].x, _baseline_heights[nearest_idx], _vertices[nearest_idx].z)).y
+	var player_rise := ref_world_pos.y - nearest_base_y
+	var horiz_offset := Vector2(ref_world_pos.x - nearest_pos.x, ref_world_pos.z - nearest_pos.z).length()
+	var on_top_of_magnet := (player_rise >= local_peak_rise - 1.5) and horiz_offset <= 2.2
+	var is_side_of_wall := (not on_top_of_magnet) and ((local_peak_rise > player_rise + 1.5) or (surf_n.y < 0.65))
+	var n := surf_n
+	if is_side_of_wall:
+		var normal_horizontal := wall_horiz_normal_sum if wall_horiz_normal_sum.length_squared() > 0.0001 else Vector3(surf_n.x, 0.0, surf_n.z)
+		if normal_horizontal.is_zero_approx():
+			normal_horizontal = away_horizontal
+		if not normal_horizontal.is_zero_approx():
+			n = normal_horizontal.normalized()
+			if away_horizontal.length_squared() > 0.0001 and n.dot(away_horizontal) < 0.0:
+				n = -n
+	elif on_top_of_magnet and away_dir.y >= 0.60:
+		n = surf_n.lerp(away_dir, 0.45).normalized()
+
+	return {
+		"closest_surface_pos": nearest_pos,
+		"closest_surface_dist": sqrt(foot_dist_sq),
+		"surface_normal": n,
 	}
 
 

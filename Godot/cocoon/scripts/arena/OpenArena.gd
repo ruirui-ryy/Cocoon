@@ -70,6 +70,13 @@ var _interact_prompt: Label
 var _console_layer: CanvasLayer
 var _bug_rate_slider: HSlider
 var _bug_rate_value_label: Label
+var _explosion_boost_toggle: CheckButton
+var _explosion_strength_slider: HSlider
+var _explosion_radius_slider: HSlider
+var _explosion_falloff_slider: HSlider
+var _explosion_strength_label: Label
+var _explosion_radius_label: Label
+var _explosion_falloff_label: Label
 
 @onready var _sand_terrain: SandTerrain = $SandTerrain
 @onready var _player: Player = $Player
@@ -755,6 +762,34 @@ func _build_console_panel() -> void:
 	_bug_rate_slider.value_changed.connect(_on_bug_rate_changed)
 	_console_rows.add_child(_bug_rate_slider)
 	_label(_console_rows, "0.0x 暂停刷虫 · 1.0x 默认 (%.2fs/只) · 4.0x 狂潮" % BUG_RESPAWN_INTERVAL, 12, Color(0.61, 0.72, 0.77))
+	_console_rows.add_child(HSeparator.new())
+	_label(_console_rows, "爆破推进 (Explosion Boost)", 16, CYAN)
+	_explosion_boost_toggle = CheckButton.new()
+	_explosion_boost_toggle.text = "启用爆破推进"
+	_explosion_boost_toggle.toggled.connect(func(enabled: bool) -> void:
+		ArenaPhysicsConfig.explosion_boost_enabled = enabled
+	)
+	_console_rows.add_child(_explosion_boost_toggle)
+
+	_explosion_strength_label = Label.new()
+	_explosion_strength_slider = _add_console_slider(_console_rows, "额外推进量 (boost)", _explosion_strength_label, 0.0, 28.0, 0.5)
+	_explosion_strength_slider.value_changed.connect(func(value: float) -> void:
+		ArenaPhysicsConfig.explosion_boost_strength = value
+		_refresh_console_labels()
+	)
+	_explosion_radius_label = Label.new()
+	_explosion_radius_slider = _add_console_slider(_console_rows, "生效距离 (radius)", _explosion_radius_label, 4.0, 32.0, 0.5)
+	_explosion_radius_slider.value_changed.connect(func(value: float) -> void:
+		ArenaPhysicsConfig.explosion_boost_radius = value
+		_refresh_console_labels()
+	)
+	_explosion_falloff_label = Label.new()
+	_explosion_falloff_slider = _add_console_slider(_console_rows, "距离衰减指数 (falloff)", _explosion_falloff_label, 0.5, 3.0, 0.1)
+	_explosion_falloff_slider.value_changed.connect(func(value: float) -> void:
+		ArenaPhysicsConfig.explosion_boost_falloff = value
+		_refresh_console_labels()
+	)
+	_sync_explosion_boost_controls()
 	rows.add_child(HSeparator.new())
 
 	var footer := HBoxContainer.new()
@@ -763,13 +798,50 @@ func _build_console_panel() -> void:
 	rows.add_child(footer)
 	var reset := Button.new()
 	reset.text = "恢复默认"
-	reset.pressed.connect(func() -> void: _bug_rate_slider.value = 1.0)
+	reset.pressed.connect(_reset_console_defaults)
 	footer.add_child(reset)
 	var close := Button.new()
 	close.text = "关闭"
 	close.pressed.connect(_set_console_open.bind(false))
 	footer.add_child(close)
 	_refresh_console_labels()
+
+
+func _add_console_slider(parent: VBoxContainer, caption: String, value_label: Label, minimum: float, maximum: float, step: float) -> HSlider:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var title := _label(row, caption, 14, Color(0.74, 0.84, 0.86))
+	title.custom_minimum_size.x = 164
+	var slider := HSlider.new()
+	slider.min_value = minimum
+	slider.max_value = maximum
+	slider.step = step
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(slider)
+	value_label.custom_minimum_size.x = 68
+	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value_label.add_theme_font_size_override("font_size", 14)
+	value_label.add_theme_color_override("font_color", GOLD)
+	row.add_child(value_label)
+	return slider
+
+
+func _reset_console_defaults() -> void:
+	_bug_rate_slider.value = 1.0
+	ArenaPhysicsConfig.reset_defaults()
+	_sync_explosion_boost_controls()
+	_refresh_console_labels()
+
+
+func _sync_explosion_boost_controls() -> void:
+	_explosion_boost_toggle.set_pressed_no_signal(ArenaPhysicsConfig.explosion_boost_enabled)
+	_explosion_strength_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_strength)
+	_explosion_radius_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_radius)
+	# Preserve the 1.35 default between the slider's 0.1 increments.
+	var falloff_step := _explosion_falloff_slider.step
+	_explosion_falloff_slider.step = 0.0
+	_explosion_falloff_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_falloff)
+	_explosion_falloff_slider.step = falloff_step
 
 
 func _on_bug_rate_changed(value: float) -> void:
@@ -782,6 +854,9 @@ func _refresh_console_labels() -> void:
 		_bug_rate_value_label.text = "暂停刷新"
 	else:
 		_bug_rate_value_label.text = "%.1fx · 每 %.2fs" % [_bug_rate_scale, BUG_RESPAWN_INTERVAL / _bug_rate_scale]
+	_explosion_strength_label.text = "%.1f m/s" % ArenaPhysicsConfig.explosion_boost_strength
+	_explosion_radius_label.text = "%.1f m" % ArenaPhysicsConfig.explosion_boost_radius
+	_explosion_falloff_label.text = "%.2f" % ArenaPhysicsConfig.explosion_boost_falloff
 
 
 func _label(parent: Control, caption: String, font_size: int, color: Color) -> Label:

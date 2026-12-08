@@ -91,11 +91,18 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 	var wall_pos := _find_raised_magnet_pos(sand, hit.position) if (sand != null and hit.get("collider") == sand) else Vector3.INF
 	var wall_action := "none"
 	var prompt := "动能霰弹炮"
+	var boost_res: Dictionary = {}
 	if wall_pos.is_finite():
 		var high_charge := charge >= ArenaPhysicsConfig.shatter_charge_threshold
 		if high_charge or _is_unstable(sand, wall_pos):
-			var shatter := _shatter_magnet_cluster(sand, wall_pos)
+			var shatter := _shatter_magnet_cluster(sand, wall_pos, player.global_position)
 			if bool(shatter.get("shattered", false)):
+				if shatter.has("surface_normal") and player.has_method("apply_explosion_boost"):
+					boost_res = player.apply_explosion_boost(
+						Vector3(shatter["surface_normal"]),
+						float(shatter.get("closest_surface_dist", INF)),
+						Vector3(shatter.get("closest_surface_pos", Vector3.INF))
+					)
 				var shatter_origin := Vector3(shatter["origin"])
 				var burst := ArenaShrapnelBurst.burst(host, sand, shatter_origin, forward, hit.position, float(shatter.get("volume", 2.0)), float(shatter.get("radius", 3.5)), 0.0, false, charge, player, 2)
 				if burst != null:
@@ -127,8 +134,12 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 		ArenaVFX.spawn_shockwave_ring(host, origin + forward * 3.2, 1.8 + charge * 0.9, color, 0.36, forward)
 		ArenaVFX.spawn_shockwave_ring(host, origin + forward * 7.2, 3.2 + charge * 1.6, color, 0.36, forward)
 		_play_shot_sound(sound, &"play_throw", &"play_launch")
-	_trigger_recoil(player, maxf(charge, 0.25))
-	return {"fired": true, "affected": affected, "shattered": int(shattered), "wall_action": wall_action, "prompt": prompt}
+	var boost_applied := bool(boost_res.get("applied", false))
+	_trigger_recoil(player, maxf(charge, 0.25), not boost_applied)
+	return {
+		"fired": true, "affected": affected, "shattered": int(shattered), "wall_action": wall_action,
+		"prompt": prompt, "boost_applied": boost_applied, "boost_result": boost_res,
+	}
 
 
 func _push_enemies(player: Player, origin: Vector3, forward: Vector3, charge: float) -> int:
@@ -201,9 +212,9 @@ func _mark_unstable(sand: SandTerrain, wall_pos: Vector3) -> int:
 	return 1
 
 
-func _shatter_magnet_cluster(sand: SandTerrain, wall_pos: Vector3) -> Dictionary:
+func _shatter_magnet_cluster(sand: SandTerrain, wall_pos: Vector3, ref_world_pos: Vector3 = Vector3.INF) -> Dictionary:
 	if sand.has_method("shatter_magnet_cluster_at_world_pos"):
-		return sand.call("shatter_magnet_cluster_at_world_pos", wall_pos)
+		return sand.shatter_magnet_cluster_at_world_pos(wall_pos, 14.0, ref_world_pos)
 	var local_pos := sand.to_local(wall_pos)
 	var removed := sand.apply_vacuum_suction(wall_pos, FALLBACK_SHATTER_RADIUS, 1.0, maxf(local_pos.y, 0.3) * 2.0)
 	if not bool(removed.modified):
@@ -229,9 +240,11 @@ func _play_shot_sound(sound: SoundManager, preferred: StringName, fallback: Stri
 			sound.call(fallback)
 
 
-func _trigger_recoil(player: Player, strength: float) -> void:
+func _trigger_recoil(player: Player, strength: float, camera_kick: bool) -> void:
 	if player.has_method("trigger_shoulder_recoil"):
-		player.call("trigger_shoulder_recoil", strength)
+		player.trigger_shoulder_recoil(strength, camera_kick)
+		return
+	if not camera_kick:
 		return
 	if is_instance_valid(_recoil_tween):
 		_recoil_tween.kill()

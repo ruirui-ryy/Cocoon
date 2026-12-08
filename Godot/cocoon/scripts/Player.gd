@@ -1487,10 +1487,63 @@ func get_shoulder_muzzle_world_pos() -> Vector3:
 	return camera.to_global(Vector3(-0.64, -0.13, -0.82))
 
 
-func trigger_shoulder_recoil(power: float) -> void:
+func apply_explosion_boost(surface_normal: Vector3, distance: float, _closest_surface_pos: Vector3 = Vector3.INF) -> Dictionary:
+	if not ArenaPhysicsConfig.explosion_boost_enabled:
+		return {"applied": false}
+	var radius := maxf(ArenaPhysicsConfig.explosion_boost_radius, 0.01)
+	if distance > radius or surface_normal.length_squared() < 0.0001:
+		return {"applied": false}
+
+	var n := surface_normal.normalized()
+	if _on_mag_curve:
+		var contact_h := Vector3(_surface_contact_normal.x, 0.0, _surface_contact_normal.z)
+		var n_h := Vector3(n.x, 0.0, n.z)
+		if contact_h.length_squared() > 0.01 and n_h.length_squared() > 0.01 and n_h.dot(contact_h) < 0.0:
+			n = Vector3(-n.x, n.y, -n.z).normalized()
+	var dist_ratio := clampf(distance / radius, 0.0, 1.0)
+	var falloff_weight := pow(1.0 - dist_ratio, maxf(ArenaPhysicsConfig.explosion_boost_falloff, 0.1))
+	var effective_boost := maxf(ArenaPhysicsConfig.explosion_boost_strength, 0.0) * falloff_weight
+	var reflect_weight := 1.0 if dist_ratio <= 0.75 else clampf((1.0 - dist_ratio) / 0.25, 0.0, 1.0)
+	var v_old := velocity
+	var v_dot_n := v_old.dot(n)
+	var v_new := v_old - 2.0 * minf(v_dot_n, 0.0) * reflect_weight * n + effective_boost * n
+	v_new = v_new.limit_length(movement_config.slide_max_speed_safety)
+	velocity = v_new
+
+	var was_on_mag := _on_mag_curve
+	var leaving_surface := was_on_mag or v_new.y > 2.2 or (_was_on_floor and v_new.dot(_smoothed_normal) > 2.2)
+	_on_mag_curve = false
+	if leaving_surface:
+		_was_on_floor = false
+		_is_sliding = false
+		_was_sliding = false
+		_coyote_remaining = 0.0
+		_launch_grace_remaining = maxf(_launch_grace_remaining, movement_config.launch_grace_time)
+		floor_snap_length = 0.0
+		_air_origin_kind = "launch"
+		_air_start_pos = global_position
+		_air_elapsed = 0.0
+		_surface_kind = "air"
+	_cam_kick_fov = maxf(_cam_kick_fov, 3.0 + 3.5 * falloff_weight)
+
+	return {
+		"applied": true,
+		"normal": n,
+		"distance": distance,
+		"effective_boost": effective_boost,
+		"reflect_weight": reflect_weight,
+		"v_old": v_old,
+		"v_new": v_new,
+		"leaving_surface": leaving_surface,
+	}
+
+
+func trigger_shoulder_recoil(power: float, camera_kick: bool = true) -> void:
 	var p: float = clampf(power, 0.0, 1.0)
 	_shoulder_recoil = clampf(0.65 + p * 0.65, 0.65, 1.30)
 	_shoulder_idle = 0.62
+	if not camera_kick:
+		return
 	_cam_kick_fov = 2.5 + p * 2.5
 	_cam_kick_pitch = 0.012 + p * 0.022
 	_cam_kick_roll = randf_range(-0.012, 0.012)
