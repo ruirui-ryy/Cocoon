@@ -13,6 +13,8 @@ var _storm_orb: Node3D
 var _storm_core: MeshInstance3D
 var _storm_core_material: StandardMaterial3D
 var _storm_rings: Array[MeshInstance3D] = []
+var _storm_field_shell: MeshInstance3D
+var _storm_field_rings: MeshInstance3D
 var _storm_lines := ImmediateMesh.new()
 var _storm_line_material: StandardMaterial3D
 
@@ -274,9 +276,9 @@ func _ready() -> void:
 	_build_magnetic_gun()
 	_build_sand_sculptor()
 	_build_storm()
-	_beam_outer = _material(Color(0.08, 0.54, 1.0, 0.50), 0.0, 1.0, 1.9)
+	_beam_outer = _material(Color(0.54, 0.18, 1.0, 0.62), 0.0, 1.0, 1.9)
 	_beam_outer.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_beam_inner = _material(Color(0.51, 0.96, 1.0), 0.0, 1.0, 3.5)
+	_beam_inner = _material(Color(0.86, 0.68, 1.0), 0.0, 1.0, 4.2)
 	for material: StandardMaterial3D in [_beam_outer, _beam_inner]:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -419,7 +421,7 @@ func _build_magnetic_gun() -> void:
 	_models[MAGNETIC] = model
 	var titanium := _material(Color(0.29, 0.39, 0.49), 0.91, 0.26)
 	var rail_insert := _material(Color(0.09, 0.14, 0.20), 0.68, 0.35)
-	_mag_core = _material(Color(0.24, 0.88, 1.0), 0.14, 0.22, 2.0)
+	_mag_core = _material(Color(0.66, 0.30, 1.0), 0.14, 0.22, 2.0)
 	_box(model, Vector3(0, 0, 0.14), Vector3(0.31, 0.19, 0.27), titanium)
 	_box(model, Vector3(0, -0.13, 0.19), Vector3(0.12, 0.22, 0.14), rail_insert, Vector3(-23, 0, 0))
 	for side in [-1.0, 1.0]:
@@ -511,12 +513,12 @@ func _build_storm() -> void:
 	_storm_orb.global_transform = Transform3D.IDENTITY
 	_storm_orb.hide()
 
-	_storm_core_material = _material(Color(0.23, 0.86, 1.0), 0.0, 0.3, 2.8)
+	_storm_core_material = _material(Color(0.76, 0.44, 1.0), 0.0, 0.3, 4.5)
 	var core := SphereMesh.new()
-	core.radius = 0.36
-	core.height = 0.72
+	core.radius = 0.44
+	core.height = 0.88
 	_storm_core = _shoulder_part(core, _storm_core_material, Vector3.ZERO, Vector3.ZERO, _storm_orb)
-	var ring_material := _material(Color(0.40, 0.90, 1.0), 0.0, 0.3, 1.8)
+	var ring_material := _material(Color(0.64, 0.32, 1.0), 0.0, 0.3, 2.8)
 	for i in range(2):
 		var torus := TorusMesh.new()
 		torus.inner_radius = 0.49 + i * 0.13
@@ -531,6 +533,44 @@ func _build_storm() -> void:
 	_storm_line_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_storm_line_material.vertex_color_use_as_albedo = true
 	_shoulder_part(_storm_lines, _storm_line_material, Vector3.ZERO, Vector3.ZERO, _storm_orb)
+
+	var shell := SphereMesh.new()
+	shell.radius = 1.0
+	shell.height = 2.0
+	shell.radial_segments = 32
+	shell.rings = 16
+	var shell_material := StandardMaterial3D.new()
+	shell_material.albedo_color = Color(0.54, 0.22, 0.92, 0.12)
+	shell_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shell_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shell_material.cull_mode = BaseMaterial3D.CULL_FRONT
+	shell_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	shell_material.render_priority = -1
+	_storm_field_shell = _shoulder_part(shell, shell_material, Vector3.ZERO, Vector3.ZERO, _storm_orb)
+
+	var ring_mesh := ImmediateMesh.new()
+	var field_ring_material := StandardMaterial3D.new()
+	field_ring_material.albedo_color = Color(0.74, 0.42, 1.0, 0.48)
+	field_ring_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	field_ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	field_ring_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_add_storm_field_circle(ring_mesh, field_ring_material, Vector3.RIGHT, Vector3.UP)
+	_add_storm_field_circle(ring_mesh, field_ring_material, Vector3.RIGHT, Vector3.BACK)
+	_add_storm_field_circle(ring_mesh, field_ring_material, Vector3.UP, Vector3.BACK)
+	var latitude_radius := sqrt(0.75)
+	for y: float in [-0.5, 0.5]:
+		_add_storm_field_circle(ring_mesh, field_ring_material, Vector3.RIGHT * latitude_radius,
+			Vector3.BACK * latitude_radius, Vector3.UP * y)
+	_storm_field_rings = _shoulder_part(ring_mesh, field_ring_material, Vector3.ZERO, Vector3.ZERO, _storm_orb)
+
+
+func _add_storm_field_circle(mesh: ImmediateMesh, material: Material, axis_a: Vector3,
+		axis_b: Vector3, offset: Vector3 = Vector3.ZERO) -> void:
+	mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP, material)
+	for i in range(97):
+		var angle := TAU * i / 96.0
+		mesh.surface_add_vertex(offset + axis_a * cos(angle) + axis_b * sin(angle))
+	mesh.surface_end()
 
 
 func hide_storm() -> void:
@@ -549,34 +589,36 @@ func update_storm(active: bool, center: Vector3, radius: float, pulled_enemies: 
 		_storm_orb.show()
 
 	_storm_core.scale = Vector3.ONE * (1.0 + 0.12 * sin(_time * 20.0))
-	_storm_core_material.emission_energy_multiplier = 2.8 + 0.75 * sin(_time * 25.0)
-	_storm_rings[0].rotation = Vector3(0.8, _time * 8.0, _time * 4.4)
-	_storm_rings[1].rotation = Vector3(-0.7, -_time * 6.4, _time * 3.7)
+	_storm_core_material.emission_energy_multiplier = 4.5 + 0.75 * sin(_time * 25.0)
+	_storm_rings[0].rotation = Vector3(0.8, _time * 11.0, _time * 5.8)
+	_storm_rings[1].rotation = Vector3(-0.7, -_time * 9.0, _time * 4.9)
+	_storm_field_shell.scale = Vector3.ONE * radius
+	_storm_field_rings.scale = Vector3.ONE * radius
+	_storm_field_rings.rotation = Vector3(0.24 + _time * 0.12, _time * 0.18, 0.32 + _time * 0.09)
 
 	_storm_lines.clear_surfaces()
 	_storm_lines.surface_begin(Mesh.PRIMITIVE_LINES, _storm_line_material)
-	for i in range(96):
-		var a := i * TAU / 96.0
-		var b := (i + 1) * TAU / 96.0
-		_storm_line(Vector3(cos(a) * radius, 0.03, sin(a) * radius),
-			Vector3(cos(b) * radius, 0.03, sin(b) * radius), Color(0.22, 0.80, 1.0, 0.19))
-	for i in range(9):
-		var angle := i * 2.4 + _time * 0.2
-		var radial := Vector3(cos(angle), 0.0, sin(angle))
+	const STREAK_COUNT := 24
+	for i in range(STREAK_COUNT):
+		var angle := i * 2.399963 + _time * 0.2
+		# Even spacing in y and golden-angle azimuth cover the full sphere.
+		var y := 1.0 - 2.0 * (i + 0.5) / STREAK_COUNT
+		var horizontal := sqrt(1.0 - y * y)
+		var radial := Vector3(cos(angle) * horizontal, y, sin(angle) * horizontal)
 		var phase := 1.0 - fposmod(_time * 0.85 + i * 0.381, 1.0)
-		var tip := radial * lerpf(0.7, radius, phase) + Vector3.UP * sin(angle * 3.0) * phase
-		var tail := tip + radial * minf(radius * (1.0 - phase), 0.56)
-		_storm_line(tail, tip, Color(0.35, 0.88, 1.0, sin(phase * PI) * 0.15))
+		var distance := lerpf(0.44, radius, phase)
+		var tip := radial * distance
+		var tail := radial * minf(distance + minf(radius * 0.16, 1.5), radius)
+		_storm_line(tail, tip, Color(0.83, 0.64, 1.0, 0.68 * sin(phase * PI)))
 	var flicker := floorf(_time * 26.0)
 	for i in range(5):
 		var angle := i * TAU / 5.0 + flicker * 0.41
 		var direction := Vector3(cos(angle), sin(angle * 2.3) * 0.75, sin(angle)).normalized()
 		_storm_arc(direction * 0.32, direction * (0.65 + 0.22 * sin(flicker + i)), flicker + i,
-			0.15, Color(0.72, 0.96, 1.0, 0.88))
+			0.15, Color(0.84, 0.56, 1.0, 0.94))
 	for i in range(pulled_enemies.size()):
 		var target := _storm_orb.to_local(pulled_enemies[i])
-		var opacity := 0.12 + 0.065 * sin(flicker + i * 1.8)
-		_storm_arc(target.normalized() * 0.55, target, flicker + i, 0.23, Color(0.37, 0.87, 1.0, opacity))
+		_storm_arc(target.normalized() * 0.55, target, flicker + i, 0.23, Color(0.88, 0.62, 1.0, 0.85))
 	_storm_lines.surface_end()
 
 

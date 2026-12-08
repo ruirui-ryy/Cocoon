@@ -72,6 +72,8 @@ func step(player, sand: SandTerrain, sound: SoundManager, weapon_id: StringName,
 				if tethering:
 					anchor_pos = hit.position
 					tension = 0.5
+				var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+				Effects.spawn_shockwave_ring(host, field_center, 2.4, Color(0.66, 0.30, 1.0, 0.58), 0.28, hit.normal)
 				if is_instance_valid(sound):
 					sound.play_mag_latch()
 					if tethering:

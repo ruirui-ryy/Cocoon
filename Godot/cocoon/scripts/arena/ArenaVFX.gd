@@ -72,7 +72,7 @@ static func spawn_shockwave_ring(parent: Node, pos: Vector3, max_radius: float, 
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(color.r, color.g, color.b, 0.9)
+	mat.albedo_color = Color(color.r, color.g, color.b, minf(color.a, 0.9))
 
 	var torus: TorusMesh = TorusMesh.new()
 	torus.inner_radius = 0.78

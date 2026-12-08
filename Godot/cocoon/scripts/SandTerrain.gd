@@ -1019,6 +1019,67 @@ func spawn_magnet_pillar(world_pos: Vector3, radius: float = 3.8, height: float 
 	return {"ok": true, "center": world_pos}
 
 
+func spawn_hardened_spire(world_pos: Vector3, radius: float = 6.0, height: float = 14.5) -> Dictionary:
+	var local_pos := to_local(world_pos)
+	if absf(local_pos.x) > _half_span or absf(local_pos.z) > _half_span or radius <= 0.0 or height <= 0.0:
+		return {"ok": false}
+	var center := Vector2(local_pos.x, local_pos.z)
+	var changed := PackedInt32Array()
+	for idx in _cells_in_radius(center, radius):
+		var t := center.distance_to(Vector2(_vertices[idx].x, _vertices[idx].z)) / radius
+		var profile := pow(1.0 - smoothstep(0.08, 1.0, t), 1.35)
+		if profile <= 0.02:
+			continue
+		_raise_hardened_cell(idx, height * profile)
+		changed.append(idx)
+
+	if changed.is_empty():
+		return {"ok": false}
+	_power_dirty = true
+	_rebuild_magnet_cells(changed, true)
+	return {"ok": true, "center": world_pos}
+
+
+func spawn_hardened_arc_wall(center_pos: Vector3, bearing_rad: float, arc_radius: float = 25.0,
+		arc_span_rad: float = 1.05, height: float = 10.5, wall_thickness: float = 4.2) -> Dictionary:
+	if arc_radius <= 0.0 or arc_span_rad <= 0.0 or height <= 0.0 or wall_thickness <= 0.0:
+		return {"ok": false}
+	var local_pos := to_local(center_pos)
+	var center := Vector2(local_pos.x, local_pos.z)
+	var half_span := minf(arc_span_rad * 0.5, PI)
+	var changed := PackedInt32Array()
+	for idx in _cells_in_radius(center, arc_radius + wall_thickness):
+		var offset := Vector2(_vertices[idx].x, _vertices[idx].z) - center
+		var radial_t := absf(offset.length() - arc_radius) / wall_thickness
+		var angle := absf(wrapf(offset.angle() - bearing_rad, -PI, PI))
+		if radial_t >= 1.0 or angle >= half_span:
+			continue
+		var end_taper := 1.0 - smoothstep(half_span * 0.65, half_span, angle)
+		var radial_profile := 1.0 - smoothstep(0.08, 1.0, radial_t)
+		var profile := end_taper * radial_profile
+		if profile <= 0.02:
+			continue
+		_raise_hardened_cell(idx, height * profile)
+		changed.append(idx)
+
+	if changed.is_empty():
+		return {"ok": false}
+	_power_dirty = true
+	_rebuild_magnet_cells(changed, true)
+	return {"ok": true, "center": center_pos}
+
+
+func _raise_hardened_cell(idx: int, rise: float) -> void:
+	var target_height := clampf(_baseline_heights[idx] + rise, minimum_height, maximum_height)
+	heights[idx] = maxf(heights[idx], target_height)
+	magnetized[idx] = 1.0
+	hardened[idx] = 1.0
+	unstable[idx] = 0.0
+	_uv2s[idx] = Vector2(1.0, 0.0)
+	_height_velocity[idx] = 0.0
+	_delta_heights[idx] = 0.0
+
+
 func find_raised_magnet_pos(hit_pos: Vector3, search_radius: float = 2.6) -> Vector3:
 	var local_pos := to_local(hit_pos)
 	var center := Vector2(local_pos.x, local_pos.z)
