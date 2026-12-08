@@ -1,9 +1,11 @@
 extends Node3D
 
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
+const UserSettings = preload("res://scripts/ui/UserSettings.gd")
 const BUG_MAX_COUNT := 12
 const BUG_INITIAL_COUNT := 8
 const BUG_RESPAWN_INTERVAL := 1.4
+const BUG_DEFAULT_RATE_SCALE := 3.0
 const CONSOLE_INTERACT_DIST := 6.5
 const BUG_KILL_SPEED_BOOST := 4.5
 const MAGNET_PILLAR_RADIUS := 3.8
@@ -57,7 +59,7 @@ var _console_pos := Vector3.ZERO
 var _has_console := false
 var _console_open := false
 var _console_anim_time := 0.0
-var _bug_rate_scale: float = 1.0
+var _bug_rate_scale: float = BUG_DEFAULT_RATE_SCALE
 
 var _map_badge: Label
 var _subtitle: Label
@@ -68,6 +70,7 @@ var _crosshair: Label
 var _boost_aim_hint: Label
 var _fade: ColorRect
 var _interact_prompt: Label
+var _console_hint: Label
 var _console_layer: CanvasLayer
 var _bug_rate_slider: HSlider
 var _bug_rate_value_label: Label
@@ -116,16 +119,28 @@ func _exit_tree() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo:
+	if _pause_menu.is_capturing_key() or not event.is_pressed() or event.is_echo():
 		return
-	var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	var key: Key = KEY_NONE
+	if event is InputEventKey:
+		key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if _paused and _pause_menu.is_settings_open():
+		if key == KEY_ESCAPE:
+			_pause_menu.close_settings()
+			get_viewport().set_input_as_handled()
+		return
+	var interact_pressed := event.is_action_pressed("interact")
 	if _console_open:
-		if key in [KEY_ESCAPE, KEY_E]:
+		if key == KEY_ESCAPE or interact_pressed:
 			_set_console_open(false)
 			get_viewport().set_input_as_handled()
 		return
-	if not _paused and key == KEY_E and _is_near_console():
+	if not _paused and interact_pressed and _is_near_console():
 		_set_console_open(true)
+		get_viewport().set_input_as_handled()
+		return
+	if not _paused and event.is_action_pressed("reset_terrain"):
+		_restart()
 		get_viewport().set_input_as_handled()
 		return
 	if _paused and key not in [KEY_ESCAPE, KEY_R]:
@@ -134,6 +149,8 @@ func _input(event: InputEvent) -> void:
 		KEY_ESCAPE:
 			_set_pause_open(not _paused)
 		KEY_R:
+			if not _paused:
+				return
 			_restart()
 		KEY_Q:
 			_set_slowmo(not _slowmo_enabled)
@@ -285,6 +302,14 @@ func _set_pause_open(open: bool) -> void:
 	_crosshair.visible = not open
 	_boost_aim_hint.hide()
 	_interact_prompt.hide()
+	if not open:
+		_refresh_console_shortcuts()
+
+
+func _refresh_console_shortcuts() -> void:
+	var binding := UserSettings.get_action_binding_text(&"interact")
+	_interact_prompt.text = "[%s] 打开战场控制台" % binding
+	_console_hint.text = "调整战场实时参数 · 按 [%s] 或 [ESC] 关闭" % binding
 
 
 func _is_near_console() -> bool:
@@ -689,7 +714,7 @@ func _build_hud() -> void:
 	var hint := _label(root, "左键塑形 · 右键蓄力动能炮(高蓄力直碎完整磁体) · F1-F3 切图 · R 重置 · Q 慢放 · ESC 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
-	_interact_prompt = _label(root, "[E] 打开战场控制台", 18, CYAN)
+	_interact_prompt = _label(root, "", 18, CYAN)
 	_interact_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_interact_prompt.add_theme_constant_override("outline_size", 5)
 	_interact_prompt.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -759,7 +784,8 @@ func _build_console_panel() -> void:
 	rows.add_theme_constant_override("separation", 5)
 	panel.add_child(rows)
 	_label(rows, "战场控制台", 22, CYAN)
-	_label(rows, "调整战场实时参数 · 按 [E] 或 [ESC] 关闭", 13, Color(0.74, 0.84, 0.86))
+	_console_hint = _label(rows, "", 13, Color(0.74, 0.84, 0.86))
+	_refresh_console_shortcuts()
 	rows.add_child(HSeparator.new())
 
 	var _console_rows := VBoxContainer.new()
@@ -778,7 +804,7 @@ func _build_console_panel() -> void:
 	_bug_rate_slider.custom_minimum_size.y = 26
 	_bug_rate_slider.value_changed.connect(_on_bug_rate_changed)
 	_console_rows.add_child(_bug_rate_slider)
-	_label(_console_rows, "0.0x 暂停刷虫 · 1.0x 默认 (%.2fs/只) · 4.0x 狂潮" % BUG_RESPAWN_INTERVAL, 12, Color(0.61, 0.72, 0.77))
+	_label(_console_rows, "0.0x 暂停刷虫 · 3.0x 默认 (%.2fs/只) · 4.0x 狂潮" % (BUG_RESPAWN_INTERVAL / BUG_DEFAULT_RATE_SCALE), 12, Color(0.61, 0.72, 0.77))
 	_console_rows.add_child(HSeparator.new())
 	_label(_console_rows, "爆破推进 (阈值型)", 16, CYAN)
 	_explosion_boost_toggle = CheckButton.new()
@@ -873,7 +899,7 @@ func _add_console_slider(parent: VBoxContainer, caption: String, value_label: La
 
 
 func _reset_console_defaults() -> void:
-	_bug_rate_slider.value = 1.0
+	_bug_rate_slider.value = BUG_DEFAULT_RATE_SCALE
 	ArenaPhysicsConfig.reset_defaults()
 	_sync_explosion_boost_controls()
 	_refresh_console_labels()

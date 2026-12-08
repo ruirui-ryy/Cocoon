@@ -3,6 +3,7 @@ extends CharacterBody3D
 
 const MovementConfigScript = preload("res://scripts/movement/MovementConfig.gd")
 const MovementSolverScript = preload("res://scripts/movement/MovementSolver.gd")
+const UserSettings = preload("res://scripts/ui/UserSettings.gd")
 
 const RAMP_HEIGHT_MIN: float = 1.6
 const RAMP_HEIGHT_MAX: float = 8.5
@@ -162,6 +163,7 @@ var _cannon_rmb_lockout := false
 
 
 func _ready() -> void:
+	UserSettings.ensure_loaded()
 	_spawn_position = global_position
 	_spawn_yaw = rotation.y
 	head.rotation.x = _pitch
@@ -197,14 +199,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		_toggle_mouse_capture()
 		return
 
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if not event.pressed:
-			_primary_lockout = false
-		elif DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
-			_primary_lockout = true
-			set_mouse_captured(true)
-		elif brush_enabled and not legacy_controls and not _primary_lockout:
-			_vector_press_pending = true
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed \
+			and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
+		_primary_lockout = true
+		set_mouse_captured(true)
 		return
 
 	if event is InputEventMouseMotion and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
@@ -216,20 +214,25 @@ func _unhandled_input(event: InputEvent) -> void:
 				_sculpt_ramp_height = clampf(_sculpt_ramp_height - motion.relative.y * 0.018, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
 			_preview_dirty = true
 			return
-		rotate_y(-motion.relative.x * mouse_sensitivity)
+		var sens: float = UserSettings.mouse_sensitivity
+		var y_sign: float = -1.0 if UserSettings.invert_y else 1.0
+		rotate_y(-motion.relative.x * sens)
 		var previous_pitch := _pitch
-		_pitch = clampf(_pitch - motion.relative.y * mouse_sensitivity, deg_to_rad(-85.0), deg_to_rad(85.0))
+		_pitch = clampf(_pitch - motion.relative.y * sens * y_sign, deg_to_rad(-85.0), deg_to_rad(85.0))
 		head.rotation.x = head.rotation.x + _pitch - previous_pitch if kinetic_cannon_enabled else _pitch
 		return
 
 	if event.is_action_pressed("reset_terrain"):
 		reset_requested.emit()
 		return
-	if event is InputEventKey and event.pressed and not event.echo and not legacy_controls:
-		var key: Key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
-		if key == KEY_C and allow_slide_input:
-			_slide_toggled = not _slide_toggled
-			return
+	if event.is_action_pressed("slide_toggle") and not legacy_controls and allow_slide_input:
+		_slide_toggled = not _slide_toggled
+		return
+	if event.is_action_released("sculpt_raise"):
+		_primary_lockout = false
+	elif event.is_action_pressed("sculpt_raise") and brush_enabled and not legacy_controls and not _primary_lockout \
+			and DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED:
+		_vector_press_pending = true
 	if not brush_enabled or DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
 		return
 	if event.is_action_pressed("brush_increase") or event.is_action_pressed("brush_decrease"):
@@ -501,7 +504,8 @@ func _handle_movement(delta: float) -> void:
 	_last_move_dir = move_dir
 	_boost_control_remaining = maxf(_boost_control_remaining - delta, 0.0)
 	var shift_held: bool = not _controls_paused and Input.is_key_pressed(KEY_SHIFT)
-	var slide_held: bool = not _controls_paused and allow_slide_input and (auto_slide or _slide_toggled or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
+	var slide_key_held: bool = Input.is_action_pressed("slide_hold") if not legacy_controls else Input.is_key_pressed(KEY_CTRL)
+	var slide_held: bool = not _controls_paused and allow_slide_input and (auto_slide or _slide_toggled or slide_key_held)
 	var run_speed_override: float = -1.0
 	if legacy_controls:
 		run_speed_override = sprint_speed if shift_held else move_speed
