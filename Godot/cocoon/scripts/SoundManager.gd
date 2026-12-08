@@ -281,6 +281,7 @@ func _synthesize_all_clips() -> void:
 	_clip_shatter_shotgun = _make_shatter_shotgun_clip(0.42)
 	_equipment_clips[&"forge"] = _make_equipment_chirp(0.33, 165.0, 330.0, 0.58)
 	_equipment_clips[&"cool"] = _make_equipment_chirp(0.27, 580.0, 135.0, 0.16)
+	_equipment_clips[&"impact_slam"] = _make_impact_slam_clip()
 	_equipment_clips[&"ricochet"] = _make_equipment_chirp(0.23, 960.0, 570.0, 0.77)
 	_equipment_clips[&"latch"] = _make_equipment_chirp(0.17, 220.0, 710.0, 0.18)
 	_equipment_clips[&"release"] = _make_equipment_chirp(0.16, 390.0, 82.0, 0.09)
@@ -799,6 +800,29 @@ func play_harden_forge() -> void:
 
 func play_harden_release() -> void:
 	_play_oneshot(_equipment_clips.get(&"cool"), -10.0, 1.0)
+
+
+func _make_impact_slam_clip() -> AudioStreamWAV:
+	var samples := PackedFloat32Array()
+	samples.resize(roundi(0.24 * SAMPLE_RATE))
+	var phase := 0.0
+	var previous_noise := 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7291
+	for i: int in range(samples.size()):
+		var time := float(i) / SAMPLE_RATE
+		phase += TAU * (44.0 + 104.0 * exp(-time * 29.0)) / SAMPLE_RATE
+		var noise := rng.randf_range(-1.0, 1.0)
+		var crunch := (noise - previous_noise) * exp(-time * 65.0) * 0.20
+		var ring := (sin(TAU * 312.0 * time) + sin(TAU * 793.0 * time) * 0.45) * exp(-time * 28.0) * 0.21
+		samples[i] = (sin(phase) * exp(-time * 20.0) * 0.62 + crunch + ring) * minf(time * 900.0, 1.0)
+		previous_noise = noise
+	return _build_wav(samples, false)
+
+
+func play_impact_slam(intensity: float = 1.0) -> void:
+	var strength := clampf(intensity, 0.0, 1.0)
+	_play_oneshot(_equipment_clips.get(&"impact_slam"), lerpf(-15.0, -5.0, strength), lerpf(1.12, 0.88, strength))
 
 
 func play_harden_ricochet() -> void:

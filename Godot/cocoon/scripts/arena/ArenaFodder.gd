@@ -4,12 +4,30 @@ extends CharacterBody3D
 signal died(enemy: Node3D, world_pos: Vector3, kill_tag: String, crystal_value: int, sand_vol: float)
 signal player_hit(target: Player, damage: float, knockback: Vector3)
 
+enum Archetype { LIGHT = 0, HEAVY = 1, FLYING = 2 }
+
+@export_enum("Light", "Heavy", "Flying") var archetype: int = Archetype.LIGHT
+@export var physics_mass: float = 18.0
+@export var magnetic_response: float = 1.35
+@export var impact_vulnerability: float = 1.20
+@export var impact_damage_scale: float = 0.85
+@export var impact_speed_threshold: float = 8.0
+@export var fall_damage_threshold: float = 10.5
+@export var magnet_unstable_speed: float = 10.5
+@export var magnet_detonate_speed: float = 16.5
+@export var flying_hover_height: float = 3.8
+
 @export var max_hp: float = 24.0
-@export var move_speed: float = 4.6
+@export var move_speed: float = 5.0
 @export var gravity: float = 22.0
 
 var hp: float = 24.0
 
+var _sound: SoundManager
+var _configured := false
+var _impact_damage_cd: Dictionary = {}
+var _hover_phase := 0.0
+var _core_color: Color
 var _sand: SandTerrain
 var _player: Player
 var _visuals: Dictionary = {}
@@ -29,14 +47,55 @@ func set_target(target: Player) -> void:
 	_player = target
 
 
-func setup(sand: SandTerrain, player: Player, _sound: SoundManager, hp_mult: float = 1.0) -> void:
+func setup(sand: SandTerrain, player: Player, sound: SoundManager, hp_mult = 1.0, kind = Archetype.LIGHT) -> void:
 	_sand = sand
 	_player = player
-	max_hp = clampf(24.0 * hp_mult, 20.0, 30.0)
+	_sound = sound
+	apply_archetype_defaults(kind)
+	max_hp *= float(hp_mult)
+	if kind == Archetype.LIGHT:
+		max_hp = clampf(max_hp, 20.0, 30.0)
 	hp = max_hp
+	_configured = true
+
+
+func apply_archetype_defaults(kind: int) -> void:
+	archetype = kind
+	var stats := _archetype_stats()
+	max_hp = stats[0]
+	move_speed = stats[1]
+	physics_mass = stats[2]
+	magnetic_response = stats[3]
+	impact_vulnerability = stats[4]
+	impact_damage_scale = stats[5]
+
+
+func _archetype_stats() -> Array[float]:
+	match archetype:
+		Archetype.HEAVY:
+			return [72.0, 3.1, 58.0, 0.85, 0.75, 2.15]
+		Archetype.FLYING:
+			return [20.0, 6.2, 14.0, 1.45, 1.30, 0.80]
+	return [24.0, 5.0, 18.0, 1.35, 1.20, 0.85]
 
 
 func _ready() -> void:
+	if not _configured:
+		# Leave Inspector values that differ from the script defaults in place.
+		var stats := _archetype_stats()
+		if max_hp == 24.0:
+			max_hp = stats[0]
+		if move_speed == 5.0:
+			move_speed = stats[1]
+		if physics_mass == 18.0:
+			physics_mass = stats[2]
+		if magnetic_response == 1.35:
+			magnetic_response = stats[3]
+		if impact_vulnerability == 1.20:
+			impact_vulnerability = stats[4]
+		if impact_damage_scale == 0.85:
+			impact_damage_scale = stats[5]
+		hp = max_hp
 	add_to_group("arena_enemies")
 	collision_layer = 8
 	collision_mask = 15
@@ -48,15 +107,28 @@ func _ready() -> void:
 	var cap: CapsuleShape3D = CapsuleShape3D.new()
 	cap.radius = 0.28
 	cap.height = 0.62
+	match archetype:
+		Archetype.HEAVY:
+			cap.height = 1.12
+			cap.radius = 0.55
+		Archetype.FLYING:
+			cap.height = 0.68
+			cap.radius = 0.34
 	col.shape = cap
-	col.position = Vector3(0.0, 0.31, 0.0)
+	col.position = Vector3.UP * cap.height * 0.5
 	add_child(col)
 
-	_visuals = ArenaModels.build_fodder_bot(self)
+	match archetype:
+		Archetype.HEAVY:
+			_visuals = ArenaModels.build_heavy_beetle(self)
+		Archetype.FLYING:
+			_visuals = ArenaModels.build_flying_wasp(self)
+		_:
+			_visuals = ArenaModels.build_fodder_bot(self)
 	_core_mat = _visuals.get("core_mat") as StandardMaterial3D
 	_legs = _visuals.get("legs", [])
 
-	add_to_group("arena_enemies")
+	_core_color = _core_mat.emission
 	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), false)
 
 
@@ -69,15 +141,15 @@ func mark_physics_impact_active(duration: float = 2.4) -> void:
 
 
 func get_impact_vulnerability() -> float:
-	return ArenaPhysicsConfig.fodder_vulnerability
+	return impact_vulnerability
 
 
 func get_physics_mass() -> float:
-	return ArenaPhysicsConfig.fodder_mass
+	return physics_mass
 
 
 func get_magnetic_response() -> float:
-	return ArenaPhysicsConfig.fodder_mag
+	return magnetic_response
 
 
 func get_collision_stiffness() -> float:
@@ -102,7 +174,7 @@ func apply_magnetic_impulse(impulse: Vector3, _source_kind: StringName = &"push"
 	mark_physics_impact_active(2.5)
 	var m: float = get_physics_mass()
 	var dv: Vector3 = impulse / maxf(m, 1.0)
-	velocity += dv
+	velocity = (velocity + dv).limit_length(48.0)
 	_pre_step_velocity = velocity
 	if dv.y > 1.2 or not is_on_floor():
 		floor_snap_length = 0.0
@@ -116,7 +188,7 @@ func apply_magnetic_force(force: Vector3, delta: float, _source_kind: StringName
 	mark_physics_impact_active(1.6)
 	var m: float = get_physics_mass()
 	var dv: Vector3 = (force / maxf(m, 1.0)) * delta
-	velocity += dv
+	velocity = (velocity + dv).limit_length(48.0)
 	_pre_step_velocity = velocity
 	if velocity.y > 0.8:
 		floor_snap_length = 0.0
@@ -129,8 +201,7 @@ func apply_collision_momentum(new_vel: Vector3, impulse: Vector3, is_body_collis
 		return
 	if is_body_collision:
 		velocity = new_vel
-		if is_on_floor() and impulse.length() > 3.5:
-			velocity.y = maxf(velocity.y, clampf(impulse.length() * 0.24, 1.8, 4.5))
+		if velocity.y > 0.5:
 			floor_snap_length = 0.0
 	else:
 		velocity = new_vel * 0.65
@@ -155,6 +226,10 @@ func _physics_process(delta: float) -> void:
 	if _dead:
 		return
 	_impact_active_timer = maxf(_impact_active_timer - delta, 0.0)
+	for key: Variant in _impact_damage_cd.keys():
+		_impact_damage_cd[key] -= delta
+		if _impact_damage_cd[key] <= 0.0:
+			_impact_damage_cd.erase(key)
 	if global_position.y < -25.0:
 		_die("跌出战场")
 		return
@@ -165,9 +240,11 @@ func _physics_process(delta: float) -> void:
 		_impulse_lock_timer = maxf(_impulse_lock_timer - delta, 0.0)
 
 	_handle_terrain_interaction(delta)
+	if _dead:
+		return
 	_update_ai_and_motion(delta)
 
-	floor_snap_length = 0.0 if (velocity.y > 0.5 or _impulse_lock_timer > 0.0) else 0.35
+	floor_snap_length = 0.0 if (velocity.y > 0.5 or _impulse_lock_timer > 0.0 or archetype == Archetype.FLYING or _ramp_launched) else 0.35
 	_pre_step_velocity = velocity
 	move_and_slide()
 
@@ -175,8 +252,9 @@ func _physics_process(delta: float) -> void:
 		_ramp_launched = false
 
 	_resolve_slide_collisions()
-	_animate_legs(delta)
-	_check_player_contact()
+	if not _dead:
+		_animate_legs(delta)
+		_check_player_contact()
 
 
 func _handle_terrain_interaction(delta: float) -> void:
@@ -187,7 +265,7 @@ func _handle_terrain_interaction(delta: float) -> void:
 	if _sand.has_method("get_surface_velocity_at_world_pos"):
 		surf_vel = _sand.call("get_surface_velocity_at_world_pos", global_position)
 
-	if global_position.y < terrain_y - 0.04:
+	if global_position.y < terrain_y - 0.04 and velocity.y > -fall_damage_threshold:
 		global_position.y = terrain_y + 0.02
 		velocity.y = maxf(velocity.y, 0.0)
 
@@ -201,26 +279,28 @@ func _handle_terrain_interaction(delta: float) -> void:
 	# Magnetized ramp launch when moving fast upslope
 	var horiz: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var h_spd: float = horiz.length()
-	if not _ramp_launched and h_spd >= 6.2:
+	if (is_on_floor() or global_position.y <= terrain_y + 0.65) and not _ramp_launched and h_spd >= 5.5:
 		var vel_dir: Vector3 = horiz / h_spd
 		var probe: Vector3 = global_position + vel_dir * 0.75
 		if _sand.is_within_bounds(probe) and (_sand.is_magnetized_at_world_pos(global_position) or _sand.is_magnetized_at_world_pos(probe)):
 			var n: Vector3 = _sand.get_normal_at_world_pos(probe)
-			if n.y >= 0.52 and n.y <= 0.94 and n.dot(vel_dir) < -0.14:
-				var slope: float = acos(clampf(n.y, 0.52, 0.94))
+			if n.y >= 0.68 and n.y <= 0.94 and n.dot(vel_dir) < -0.14:
+				var slope: float = acos(clampf(n.y, 0.68, 0.94))
 				var launch_y: float = maxf(h_spd * sin(slope) * 1.18 + 2.6, 5.8)
 				if velocity.y < launch_y:
 					velocity.y = launch_y
 					floor_snap_length = 0.0
 					_ramp_launched = true
+					mark_physics_impact_active(2.4)
 					_impulse_lock_timer = maxf(_impulse_lock_timer, 0.65)
 
 
 func _update_ai_and_motion(delta: float) -> void:
-	if not is_on_floor():
+	var ballistic := _impulse_lock_timer > 0.0 or (is_physics_impact_active() and not is_on_floor())
+	if not is_on_floor() and (archetype != Archetype.FLYING or ballistic):
 		velocity.y -= gravity * delta
 
-	if _impulse_lock_timer > 0.0:
+	if ballistic:
 		var drag: float = 3.2 if is_on_floor() else 0.35
 		velocity.x = move_toward(velocity.x, 0.0, drag * delta)
 		velocity.z = move_toward(velocity.z, 0.0, drag * delta)
@@ -230,14 +310,25 @@ func _update_ai_and_motion(delta: float) -> void:
 		return
 
 	if _core_mat != null:
-		_core_mat.albedo_color = Color(1.0, 0.62, 0.22)
-		_core_mat.emission = Color(1.0, 0.56, 0.18)
+		_core_mat.albedo_color = _core_color
+		_core_mat.emission = _core_color
 
 	var desired_dir: Vector3 = Vector3.ZERO
 	if _player != null and is_instance_valid(_player):
 		var to_p: Vector3 = Vector3(_player.global_position.x - global_position.x, 0.0, _player.global_position.z - global_position.z)
 		if to_p.length_squared() > 0.04:
 			desired_dir = to_p.normalized()
+
+	if archetype == Archetype.FLYING and is_instance_valid(_sand):
+		_hover_phase += delta * 4.0
+		# Look ahead so the hover controller climbs approaching ridges.
+		var ahead := global_position + desired_dir * move_speed * 0.35
+		var ground := maxf(_sand.get_height_at_world_pos(global_position), _sand.get_height_at_world_pos(ahead))
+		var hover_y := ground + flying_hover_height
+		if is_instance_valid(_player):
+			hover_y = maxf(hover_y, _player.global_position.y + 0.4)
+		hover_y += sin(_hover_phase) * 0.24
+		velocity.y = move_toward(velocity.y, clampf((hover_y - global_position.y) * 3.0, -move_speed, move_speed), 24.0 * delta)
 
 	# Gentle neighbor separation so packs spread cleanly
 	var tree: SceneTree = get_tree()
@@ -265,18 +356,131 @@ func _update_ai_and_motion(delta: float) -> void:
 
 
 func _resolve_slide_collisions() -> void:
+	var incident := _pre_step_velocity
+	var active := is_physics_impact_active()
 	for i: int in range(get_slide_collision_count()):
-		var col: KinematicCollision3D = get_slide_collision(i)
-		var collider: Object = col.get_collider()
-		if collider is ArenaFodder and not collider._dead:
-			var normal := col.get_normal()
-			normal.y = 0.0
-			if normal.length_squared() > 0.001:
-				velocity += normal.normalized() * 1.6
-				break
+		var col := get_slide_collision(i)
+		var collider := col.get_collider()
+		if not is_instance_valid(collider):
+			continue
+		var normal := col.get_normal()
+		var contact := col.get_position()
+		var id := collider.get_instance_id()
+		if _impact_damage_cd.has(id):
+			continue
+		if collider is ArenaFodder:
+			var other := collider as ArenaFodder
+			if other._dead:
+				continue
+			var closing := maxf((incident - other._pre_step_velocity).dot(-normal), 0.0)
+			if closing >= impact_speed_threshold and (active or other.is_physics_impact_active()):
+				# Use the body driving the contact as the damage source, independent of tick order.
+				if other.is_physics_impact_active() and (not active or other._pre_step_velocity.dot(normal) > incident.dot(-normal)):
+					other._transfer_impact(self, other._pre_step_velocity, -normal, contact, closing)
+				else:
+					_transfer_impact(other, incident, normal, contact, closing)
+				return
+			var separation := Vector3(normal.x, 0.0, normal.z)
+			if separation.length_squared() > 0.001:
+				velocity += separation.normalized() * 1.6
+			continue
+		if not (collider is StaticBody3D) or (not active and -incident.y < fall_damage_threshold):
+			continue
+		if _resolve_surface_impact(collider, contact, normal, incident, active):
+			_impact_damage_cd[id] = 0.18
+			return
+
+
+func _transfer_impact(other: ArenaFodder, incident: Vector3, normal: Vector3, contact: Vector3, closing: float) -> void:
+	var m1 := maxf(physics_mass, 1.0)
+	var m2 := maxf(other.get_physics_mass(), 1.0)
+	var delivered := m1 / (m1 + m2)
+	var recoil := m2 / (m1 + m2)
+	var dv_self := normal * (1.68 * closing * recoil)
+	var dv_other := -normal * (1.68 * closing * delivered)
+	_impact_damage_cd[other.get_instance_id()] = 0.18
+	other._impact_damage_cd[get_instance_id()] = 0.18
+	apply_collision_momentum((incident + dv_self).limit_length(48.0), dv_self, true)
+	other.apply_collision_momentum((other._pre_step_velocity + dv_other).limit_length(48.0), dv_other, true)
+	mark_physics_impact_active(2.2)
+	other.mark_physics_impact_active(2.2)
+	var energy := closing * impact_damage_scale * ArenaPhysicsConfig.impact_damage_mult
+	other.take_damage(energy * delivered * other.get_impact_vulnerability(), "动能撞击")
+	take_damage(energy * recoil * impact_vulnerability, "动能反冲")
+	_impact_effect(contact, normal, closing, Color(1.0, 0.71, 0.42), true)
+	if is_instance_valid(_player):
+		_player.notify_hitmarker(clampf(closing / 20.0, 0.4, 1.0), false, other._dead)
+
+
+func _resolve_surface_impact(collider: Object, contact: Vector3, normal: Vector3, incident: Vector3, active: bool) -> bool:
+	var speed := maxf(-incident.dot(normal), 0.0)
+	var damage := speed * impact_damage_scale * impact_vulnerability * ArenaPhysicsConfig.impact_damage_mult
+	var host := get_parent()
+	if collider == _sand:
+		if _sand.is_hardened_at_world_pos(contact, 2.2):
+			if speed >= impact_speed_threshold * 0.85:
+				var bounce_n := normal
+				var horiz_n := Vector2(normal.x, normal.z)
+				if horiz_n.length() > 0.12 and Vector2(incident.x, incident.z).length() > absf(incident.y) * 1.2:
+					bounce_n = Vector3(normal.x, 0.22, normal.z).normalized()
+				velocity = (incident - 1.78 * incident.dot(bounce_n) * bounce_n).limit_length(48.0)
+				mark_physics_impact_active(2.0)
+				_impulse_lock_timer = maxf(_impulse_lock_timer, 0.55)
+				floor_snap_length = 0.0
+				_impact_effect(contact, normal, speed, Color(1.0, 0.65, 0.25), true, false)
+				if is_instance_valid(_sound):
+					_sound.play_harden_ricochet()
+				take_damage(damage * 1.25, "钢墙撞击")
+				return true
+		elif speed >= magnet_unstable_speed:
+			var wall_pos := _sand.find_raised_magnet_pos(contact, 1.6)
+			if wall_pos.is_finite():
+				if speed >= magnet_detonate_speed or _sand.is_unstable_at_world_pos(contact, 1.8):
+					var shatter := _sand.shatter_magnet_cluster_at_world_pos(wall_pos, 14.0)
+					if shatter.get("shattered", false):
+						var burst := ArenaShrapnelBurst.burst(host, _sand, shatter.origin, -normal, contact, shatter.volume, shatter.radius, 0.25, false, 0.85, _player, 2)
+						if burst != null:
+							burst.hit_sound = _sound
+						if is_instance_valid(_player):
+							_player.sand_sliced.emit(shatter.origin, null)
+						if is_instance_valid(_sound):
+							_sound.play_shatter_shotgun(0.85)
+						ArenaVFX.spawn_armor_shatter(host, contact, normal)
+						_impact_effect(contact, normal, speed, Color(0.8, 0.9, 1.0), true, false)
+						take_damage(damage, "撞磁引爆")
+						return true
+				elif _sand.mark_magnetized_cluster_unstable(wall_pos) > 0:
+					_impact_effect(contact, normal, speed, Color(0.5, 0.42, 1.0), false, false)
+					if is_instance_valid(_sound):
+						_sound.play_armor_break()
+					take_damage(damage, "撞击磁墙")
+					return true
+	if normal.y < 0.65 and speed >= impact_speed_threshold:
+		_impact_effect(contact, normal, speed, Color(1.0, 0.71, 0.42), true)
+		take_damage(damage, "撞墙处决")
+		return true
+	if normal.y >= 0.65 and -incident.y >= fall_damage_threshold and active:
+		_impact_effect(contact, normal, -incident.y, Color(0.74, 0.59, 0.43), false)
+		take_damage(-incident.y * impact_damage_scale * impact_vulnerability * ArenaPhysicsConfig.impact_damage_mult, "坠落重击")
+		return true
+	return false
+
+
+func _impact_effect(contact: Vector3, normal: Vector3, speed: float, color: Color, sparks: bool, slam: bool = true) -> void:
+	var intensity := clampf(speed / 24.0, 0.35, 1.0)
+	ArenaVFX.spawn_shockwave_ring(get_parent(), contact, 1.0 + intensity * 1.6, color, 0.24, normal)
+	if sparks:
+		ArenaVFX.spawn_enemy_hit_sparks(get_parent(), contact, normal, color, 10)
+	if slam and is_instance_valid(_sound):
+		_sound.play_impact_slam(intensity)
 
 
 func _animate_legs(delta: float) -> void:
+	if archetype == Archetype.FLYING:
+		_walk_cycle += delta * 18.0
+		for wing: Node3D in _legs:
+			wing.rotation.z = sin(_walk_cycle) * 0.27 * signf(wing.position.x)
+		return
 	var hspeed: float = Vector2(velocity.x, velocity.z).length()
 	if hspeed < 0.35 or not is_on_floor():
 		return

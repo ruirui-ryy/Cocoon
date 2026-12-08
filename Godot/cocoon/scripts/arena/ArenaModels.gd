@@ -301,7 +301,7 @@ static func build_fodder_bot(root: Node3D) -> Dictionary:
 	var legs: Array[Node3D] = []
 	for side: float in [-1.0, 1.0]:
 		_add_box(pivot, Vector3(0.04, 0.05, 0.12), Vector3(side * 0.09, 0.17, -0.25), trim_mat, Vector3(0.0, side * 15.0, 0.0))
-		for z: float in [-0.15, 0.0, 0.15]:
+		for z: float in [-0.15, 0.15]:
 			var leg := Node3D.new()
 			leg.position = Vector3(side * 0.22, 0.16, z)
 			pivot.add_child(leg)
@@ -313,4 +313,52 @@ static func build_fodder_bot(root: Node3D) -> Dictionary:
 	bars["pivot"] = pivot
 	bars["core_mat"] = core_mat
 	bars["legs"] = legs
+	return bars
+
+
+static func build_heavy_beetle(root: Node3D) -> Dictionary:
+	var frame := _make_pbr_mat(Color(0.13, 0.15, 0.19), 0.83, 0.36)
+	var armor := _make_pbr_mat(Color(0.29, 0.055, 0.075), 0.77, 0.29)
+	var core := _make_emissive_mat(Color(1.0, 0.28, 0.09), 3.3)
+	var hull := _add_sphere(root, 0.49, Vector3(0.0, 0.47, 0.04), frame)
+	hull.scale = Vector3(1.08, 0.62, 1.14)
+	_add_cyl(root, 0.13, 0.13, 0.09, Vector3(0.0, 0.48, -0.48), core, Vector3(90.0, 0.0, 0.0), 8)
+
+	var legs: Array[Node3D] = []
+	for side: float in [-1.0, 1.0]:
+		_add_box(root, Vector3(0.39, 0.17, 0.68), Vector3(side * 0.24, 0.68, 0.10), armor, Vector3(8.0, side * 10.0, -side * 18.0))
+		_add_box(root, Vector3(0.20, 0.21, 0.46), Vector3(side * 0.29, 0.37, -0.55), frame, Vector3(-8.0, side * 19.0, 0.0))
+		for z: float in [-0.29, 0.0, 0.29]:
+			var leg := Node3D.new()
+			leg.position = Vector3(side * 0.38, 0.32, z)
+			root.add_child(leg)
+			_add_box(leg, Vector3(0.28, 0.10, 0.12), Vector3(side * 0.09, 0.0, 0.0), armor, Vector3(0.0, 0.0, side * 22.0))
+			_add_box(leg, Vector3(0.11, 0.31, 0.11), Vector3(side * 0.19, -0.16, 0.0), frame, Vector3(0.0, 0.0, side * 20.0))
+			legs.append(leg)
+	var bars := _attach_overhead_bars(root, 1.35, 0.94, false)
+	bars["core_mat"] = core
+	bars["legs"] = legs
+	return bars
+
+
+static func build_flying_wasp(root: Node3D) -> Dictionary:
+	var titanium := _make_pbr_mat(Color(0.12, 0.16, 0.23), 0.83, 0.28)
+	var core := _make_emissive_mat(Color(0.35, 0.85, 1.0), 3.0)
+	var violet := _make_emissive_mat(Color(0.60, 0.27, 1.0), 2.8)
+	var fuselage := _add_cyl(root, 0.12, 0.23, 0.68, Vector3(0.0, 0.34, 0.0), titanium, Vector3(90.0, 0.0, 0.0), 6)
+	fuselage.scale = Vector3(0.88, 1.0, 0.74)
+	_add_box(root, Vector3(0.21, 0.09, 0.05), Vector3(0.0, 0.35, -0.35), core)
+	_add_torus(root, 0.075, 0.13, Vector3(0.0, 0.15, 0.24), violet, Vector3(24.0, 0.0, 0.0))
+
+	var wings: Array[Node3D] = []
+	for side: float in [-1.0, 1.0]:
+		var wing := Node3D.new()
+		wing.position = Vector3(side * 0.15, 0.38, 0.04)
+		root.add_child(wing)
+		var blade := _add_box(wing, Vector3(0.52, 0.035, 0.16), Vector3(side * 0.20, 0.0, 0.12), violet, Vector3(0.0, -side * 29.0, 0.0))
+		_add_box(blade, Vector3(0.40, 0.032, 0.025), Vector3(0.025 * side, 0.018, -0.053), core)
+		wings.append(wing)
+	var bars := _attach_overhead_bars(root, 0.85, 0.60, false)
+	bars["core_mat"] = core
+	bars["legs"] = wings
 	return bars

@@ -59,6 +59,8 @@ var _console_pos := Vector3.ZERO
 var _has_console := false
 const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const MAG_TUNING := {
+	"mag_field_radius": ["磁场半径", 4.0, 36.0, 0.5, "m"],
+	"mag_field_pull_force": ["磁场拉力", 100.0, 1000.0, 10.0, "N"],
 	"mag_gun_pull_accel": ["牵引加速度", 10.0, 100.0, 1.0, "m/s²"],
 	"mag_gun_max_speed": ["径向速度上限", 10.0, 65.0, 1.0, "m/s"],
 	"mag_gun_range": ["锁定射程", 15.0, 100.0, 1.0, "m"],
@@ -465,12 +467,32 @@ func _spawn_bug_outer_ring() -> void:
 		if candidate.distance_squared_to(player_xz) < 18.0 * 18.0:
 			continue
 		var bug := ArenaFodder.new()
-		bug.setup(_sand_terrain, _player, _sound)
-		bug.position = _enemies_root.to_local(_surface(candidate.x, candidate.y, 0.35))
+		var kind := _next_bug_archetype()
+		bug.setup(_sand_terrain, _player, _sound, 1.0, kind)
+		var spawn_height := 0.35 + (bug.flying_hover_height if kind == ArenaFodder.Archetype.FLYING else 0.0)
+		bug.position = _enemies_root.to_local(_surface(candidate.x, candidate.y, spawn_height))
 		bug.died.connect(_on_bug_died)
 		bug.player_hit.connect(_on_bug_hit_player)
 		_enemies_root.add_child(bug)
 		return
+
+
+func _next_bug_archetype() -> int:
+	var counts := [0, 0, 0]
+	var total := 0
+	for enemy: Node in _enemies_root.get_children():
+		if enemy is ArenaFodder and not enemy._dead and not enemy.is_queued_for_deletion():
+			counts[enemy.archetype] += 1
+			total += 1
+	var ratios := [0.55, 0.25, 0.20]
+	var kind := 0
+	var highest_deficit := -INF
+	for index: int in range(ratios.size()):
+		var deficit: float = (total + 1) * ratios[index] - counts[index]
+		if deficit > highest_deficit:
+			kind = index
+			highest_deficit = deficit
+	return kind
 
 
 func _living_bug_count() -> int:
@@ -481,11 +503,12 @@ func _living_bug_count() -> int:
 	return count
 
 
-func _on_bug_died(_enemy: Node3D, _world_pos: Vector3, _kill_tag: String, _crystal_value: int, _sand_vol: float) -> void:
+func _on_bug_died(enemy: ArenaFodder, _world_pos: Vector3, kill_tag: String, _crystal_value: int, _sand_vol: float) -> void:
 	_kills += 1
 	_player.add_speed_boost(BUG_KILL_SPEED_BOOST)
 	_sound.play_collect()
-	_show_feedback("击杀噬铁虫 · +%.1f m/s" % BUG_KILL_SPEED_BOOST, GOLD)
+	var names := ["轻型铁螨", "重型铁甲虫", "飞行磁蜂"]
+	_show_feedback("%s · %s · +%.1f m/s" % [names[enemy.archetype], kill_tag, BUG_KILL_SPEED_BOOST], GOLD)
 
 
 func _on_bug_hit_player(target: Player, _damage: float, knockback: Vector3) -> void:
@@ -1195,6 +1218,8 @@ func _close_equipment_panel() -> void:
 
 func _set_mag_tuning(stat: String, value: float) -> void:
 	match stat:
+		"mag_field_radius": ArenaPhysicsConfig.mag_field_radius = value
+		"mag_field_pull_force": ArenaPhysicsConfig.mag_field_pull_force = value
 		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel = value
 		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed = value
 		"mag_gun_range": ArenaPhysicsConfig.mag_gun_range = value
@@ -1203,6 +1228,8 @@ func _set_mag_tuning(stat: String, value: float) -> void:
 
 func _refresh_mag_tuning() -> void:
 	var values := {
+		"mag_field_radius": ArenaPhysicsConfig.mag_field_radius,
+		"mag_field_pull_force": ArenaPhysicsConfig.mag_field_pull_force,
 		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel,
 		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed,
 		"mag_gun_range": ArenaPhysicsConfig.mag_gun_range,

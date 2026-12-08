@@ -142,7 +142,11 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 			prompt = "磁墙不稳态 · 再次发射可击碎"
 
 	if wall_action == "hardened_blocked":
-		prompt = "钢化磁体 · 无法摧毁"
+		prompt = "钢化磁体 · 动能反射"
+		var reflected_dir := forward.bounce(hit.normal)
+		affected += _push_enemies(player, hit.position, reflected_dir, maxf(charge, 0.35) * 0.9)
+		for distance: float in [0.8, 2.4]:
+			ArenaVFX.spawn_shockwave_ring(host, hit.position + reflected_dir * distance, 1.0 + distance * 0.5, Color(1.0, 0.65, 0.25), 0.28, reflected_dir)
 		ArenaVFX.spawn_enemy_hit_sparks(host, hit.position, hit.normal, Color(1.0, 0.77, 0.45), 13)
 		_play_shot_sound(sound, &"play_harden_ricochet", &"play_armor_break")
 
@@ -163,6 +167,7 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 
 
 func _push_enemies(player: Player, origin: Vector3, forward: Vector3, charge: float) -> int:
+	forward = forward.normalized()
 	var reach := ArenaPhysicsConfig.blast_range
 	var cos_half := cos(deg_to_rad(ArenaPhysicsConfig.blast_cone_angle_deg))
 	var base_impulse := ArenaPhysicsConfig.push_blast_impulse * lerpf(1.0, ArenaPhysicsConfig.cannon_full_charge_impulse_scale, charge)
@@ -171,7 +176,7 @@ func _push_enemies(player: Player, origin: Vector3, forward: Vector3, charge: fl
 		var enemy := candidate as Node3D
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion() or enemy.get("_dead") == true or not enemy.has_method("apply_magnetic_impulse"):
 			continue
-		var offset := enemy.global_position - origin
+		var offset := enemy.global_position + Vector3.UP * 0.45 - origin
 		var distance := offset.length()
 		if distance <= 0.001 or distance > reach:
 			continue
@@ -186,8 +191,12 @@ func _push_enemies(player: Player, origin: Vector3, forward: Vector3, charge: fl
 		var response := float(enemy.call("get_magnetic_response")) if enemy.has_method("get_magnetic_response") else 1.0
 		var mass := maxf(float(enemy.call("get_physics_mass")), 1.0) if enemy.has_method("get_physics_mass") else ArenaPhysicsConfig.fodder_mass
 		var slide_bonus := clampf(player.velocity.dot(dir), 0.0, 14.0) * mass * 0.30
-		var impulse := base_impulse * response * distance_factor * angle_factor * _compute_motion_factor(enemy, dir) + slide_bonus
-		enemy.call("apply_magnetic_impulse", dir * minf(impulse, mass * 22.0), &"push")
+		var impulse := base_impulse * lerpf(1.0, 1.25, charge) * maxf(response, 0.0) * distance_factor * angle_factor * _compute_motion_factor(enemy, dir)
+		# Compress the strongest impulses smoothly so low mass stays useful without runaway speeds.
+		var raw_speed := (impulse + slide_bonus * clampf(response, 0.0, 1.0)) / mass
+		var speed_limit := lerpf(16.0, 38.0, charge)
+		var launch_speed := speed_limit * tanh(raw_speed / speed_limit) * lerpf(0.5, 0.75, charge)
+		enemy.call("apply_magnetic_impulse", dir * launch_speed * mass, &"push")
 		affected += 1
 	return affected
 

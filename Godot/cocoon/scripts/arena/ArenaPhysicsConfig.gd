@@ -9,6 +9,11 @@ static var mag_gun_max_speed: float = 36.0
 static var mag_gun_detach_distance: float = 3.2
 static var mag_gun_steer_accel: float = 14.0
 
+static var shrapnel_max_bounces: int = 2
+static var mag_field_radius: float = 18.0
+static var mag_field_pull_force: float = 520.0
+static var impact_damage_mult: float = 1.0
+
 static var push_blast_impulse: float = 720.0
 static var blast_range: float = 48.0
 static var blast_cone_angle_deg: float = 26.0
@@ -68,6 +73,11 @@ static func reset_defaults() -> void:
 	mag_gun_max_speed = 36.0
 	mag_gun_detach_distance = 3.2
 	mag_gun_steer_accel = 14.0
+
+	shrapnel_max_bounces = 2
+	mag_field_radius = 18.0
+	mag_field_pull_force = 520.0
+	impact_damage_mult = 1.0
 
 	push_blast_impulse = 720.0
 	blast_range = 48.0

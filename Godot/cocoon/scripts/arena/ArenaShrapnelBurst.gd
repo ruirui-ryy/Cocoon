@@ -10,6 +10,8 @@ const SHARD_ROLL_SPEED: float = 26.0
 
 var hit_sound: SoundManager
 var _player: Player
+var _terrain: SandTerrain
+var _ricochet_fx_cd := 0.0
 var _pellets: Array[Dictionary] = []
 var _shard_mesh: SphereMesh
 var _shard_material: StandardMaterial3D
@@ -47,6 +49,7 @@ static func burst(
 	var shot: ArenaShrapnelBurst = ArenaShrapnelBurst.new()
 	shot.name = "ShrapnelBurst"
 	shot._player = player
+	shot._terrain = terrain
 	parent.add_child(shot)
 	if is_instance_valid(terrain) and terrain.is_within_bounds(origin):
 		origin.y = maxf(origin.y, terrain.get_height_at_world_pos(origin) + ArenaPhysicsConfig.shrapnel_origin_min_clearance)
@@ -116,6 +119,7 @@ func _setup(forward: Vector3, _aim_point: Vector3, volume: float, _radius: float
 			"vel": dir * speed * randf_range(0.86, 1.14),
 			"node": shard,
 			"traveled": 0.0,
+			"bounces": 0,
 			"init_dir": dir,
 			"target": target,
 			"points": points,
@@ -351,6 +355,7 @@ func _add_ribbon(im: ImmediateMesh, head: Vector3, tail: Vector3, head_side: Vec
 
 
 func _physics_process(delta: float) -> void:
+	_ricochet_fx_cd = maxf(_ricochet_fx_cd - delta, 0.0)
 	if _flash_light != null:
 		_light_life -= delta
 		_flash_light.light_energy = maxf(0.0, 4.2 * (_light_life / 0.18))
@@ -371,7 +376,7 @@ func _physics_process(delta: float) -> void:
 		var vel: Vector3 = pellet["vel"]
 		vel.y -= GRAVITY * delta
 		var mask := 1 | 2 | 8
-		if float(pellet.traveled) < ArenaPhysicsConfig.shrapnel_muzzle_ignore_dist:
+		if pellet.bounces == 0 and float(pellet.traveled) < ArenaPhysicsConfig.shrapnel_muzzle_ignore_dist:
 			mask &= ~1
 		if ArenaPhysicsConfig.shrapnel_homing_enabled:
 			var init_dir: Vector3 = pellet.init_dir
@@ -403,6 +408,9 @@ func _physics_process(delta: float) -> void:
 		if end_pos.distance_to(pts.back()) >= 0.75:
 			pts.append(end_pos)
 		if not hit.is_empty():
+			if _try_ricochet(pellet, hit, vel):
+				alive.append(pellet)
+				continue
 			_impact(hit, vel.normalized())
 			_free_pellet(pellet, end_pos)
 			continue
@@ -410,7 +418,7 @@ func _physics_process(delta: float) -> void:
 		pellet["pos"] = to
 		pellet["roll"] = float(pellet["roll"]) + SHARD_ROLL_SPEED * delta
 		_place_tracer(pellet)
-		if to.distance_to(global_position) > MAX_MISS_DISTANCE:
+		if float(pellet.traveled) > MAX_MISS_DISTANCE:
 			pellet["life"] = 0.0
 		pellet["life"] = float(pellet["life"]) - delta
 		if float(pellet["life"]) <= 0.0:
@@ -426,6 +434,46 @@ func _physics_process(delta: float) -> void:
 	_rebuild_trails()
 	if _pellets.is_empty() and _fading_trails.is_empty() and _enemy_hit_accum.is_empty() and _flash_light == null:
 		queue_free()
+
+
+func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
+	if not is_instance_valid(_terrain) or hit.get("collider") != _terrain:
+		return false
+	var contact: Vector3 = hit.position
+	if int(pellet.bounces) >= ArenaPhysicsConfig.shrapnel_max_bounces or not _terrain.is_hardened_at_world_pos(contact, 1.4):
+		return false
+	var normal: Vector3 = hit.normal
+	var origin := contact + normal * 0.28
+	var targets := _find_lock_targets(origin)
+	var target: Node3D = targets.front() if not targets.is_empty() else null
+	for candidate: Node3D in targets:
+		if (candidate.global_position - origin).dot(normal) > -0.15:
+			target = candidate
+			break
+	var reflected := vel.bounce(normal)
+	if is_instance_valid(target):
+		var aim := origin.direction_to(target.global_position + _enemy_aim_offset(target))
+		if not aim.is_zero_approx():
+			reflected = _spread_direction(aim, deg_to_rad(ArenaPhysicsConfig.shrapnel_spread_deg) * 0.5) * vel.length() * 1.05
+	pellet.bounces += 1
+	pellet.traveled = 0.0
+	pellet.life = ArenaPhysicsConfig.shrapnel_pellet_lifetime * 0.9
+	pellet.init_dir = reflected.normalized()
+	pellet.target = target
+	pellet.pos = origin
+	pellet.vel = reflected
+	var points: Array[Vector3] = pellet.points
+	if not points.back().is_equal_approx(contact):
+		points.append(contact)
+	_place_tracer(pellet)
+	if _ricochet_fx_cd <= 0.0:
+		_ricochet_fx_cd = 0.065
+		var gold := Color(1.0, 0.66, 0.23)
+		ArenaVFX.spawn_shockwave_ring(_effect_host(), contact, 1.1, gold, 0.22, normal)
+		ArenaVFX.spawn_enemy_hit_sparks(_effect_host(), contact, normal, gold, 7)
+		if is_instance_valid(hit_sound):
+			hit_sound.play_harden_ricochet()
+	return true
 
 
 func _free_pellet(pellet: Dictionary, end_pos: Vector3) -> void:

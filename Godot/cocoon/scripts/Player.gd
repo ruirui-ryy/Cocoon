@@ -282,12 +282,13 @@ func _physics_process(delta: float) -> void:
 		_handle_movement(delta)
 	_update_kinetic_meter(delta)
 	_handle_interaction_and_sculpting(delta)
+	_equipment_controller.step_magnetic_field(self, _sand_terrain, _sound_manager, delta)
 	_sync_cannon_state()
 	_ensure_weapon_rig()
 	if _weapon_rig != null:
 		_weapon_rig.update_rig(delta, kinetic_cannon_enabled, _is_sliding, _charge_ratio,
 			_is_charging_cannon, is_mag_tethering(), _equipment_controller.tension)
-		_weapon_rig.update_tether(is_mag_tethering(), _equipment_controller.anchor_pos, _equipment_controller.tension)
+		_weapon_rig.update_tether(is_mag_field_active(), get_mag_field_center(), _equipment_controller.tension if is_mag_tethering() else 0.45)
 	_update_camera_feel(delta)
 	_update_slide_sparks()
 
@@ -1530,6 +1531,14 @@ func is_mag_tethering() -> bool:
 	return _equipment_controller.tethering
 
 
+func is_mag_field_active() -> bool:
+	return _equipment_controller.is_mag_field_active()
+
+
+func get_mag_field_center() -> Vector3:
+	return _equipment_controller.get_mag_field_center()
+
+
 func get_weapon_aim_hint() -> Dictionary:
 	if is_mag_tethering():
 		return {"text": "磁力牵引 · 松开右键或跳跃脱离", "crosshair": "◇", "color": EquipmentController.CYAN}
@@ -1605,4 +1614,7 @@ func _update_weapon_aim(id: StringName, sand_hit: Vector3, primary: bool, hit: D
 			var prompt := "" if hit.is_empty() else ("右键 · 解除钢化" if hard else "右键 · 钢化磁体")
 			_aim_hint = {"text": prompt, "crosshair": "□" if hit.is_empty() else "▣", "color": EquipmentController.GOLD}
 		&"magnetic_gun":
+			if hit.get("kind") == &"enemy":
+				_aim_hint = {"text": "右键 · 移动磁场", "crosshair": "◈", "color": EquipmentController.CYAN}
+				return
 			_aim_hint = {"text": "" if hit.is_empty() else "右键 · 磁力牵引", "crosshair": "◌" if hit.is_empty() else "◎", "color": EquipmentController.CYAN}
