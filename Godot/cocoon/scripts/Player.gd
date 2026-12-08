@@ -149,6 +149,9 @@ var _shoulder_idle: float = 0.0
 var _cam_kick_pitch: float = 0.0
 var _cam_kick_roll: float = 0.0
 var _cam_kick_fov: float = 0.0
+var _boost_control_remaining: float = 0.0
+var _boost_ready_aim: bool = false
+var _last_move_dir: Vector3 = Vector3.ZERO
 var cannon_effects_root: Node3D
 var _push_pull: ArenaPushPull
 var _cannon_rmb_lockout := false
@@ -329,6 +332,9 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	global_position = pos
 	rotation.y = yaw_rad
 	velocity = Vector3.ZERO
+	_boost_control_remaining = 0.0
+	_boost_ready_aim = false
+	_last_move_dir = Vector3.ZERO
 	_slide_toggled = false
 	_is_sliding = false
 	_was_sliding = false
@@ -428,6 +434,7 @@ func set_sculpt_shape(shape: int) -> void:
 func set_controls_paused(paused: bool) -> void:
 	_controls_paused = paused
 	if paused:
+		_boost_ready_aim = false
 		_jump_buffer_remaining = 0.0
 		_end_magnetic_lift()
 		cancel_sculpting()
@@ -491,6 +498,8 @@ func _handle_movement(delta: float) -> void:
 	if not allow_brake_input:
 		input_dir.y = minf(input_dir.y, 0.0)
 	var move_dir: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+	_last_move_dir = move_dir
+	_boost_control_remaining = maxf(_boost_control_remaining - delta, 0.0)
 	var shift_held: bool = not _controls_paused and Input.is_key_pressed(KEY_SHIFT)
 	var slide_held: bool = not _controls_paused and allow_slide_input and (auto_slide or _slide_toggled or Input.is_key_pressed(KEY_CTRL) or (shift_held and not legacy_controls))
 	var run_speed_override: float = -1.0
@@ -525,6 +534,10 @@ func _handle_movement(delta: float) -> void:
 	_is_crouching = on_surface_now and slide_held
 	_carve_roll = 0.0
 
+	var control_mult := 1.0
+	if _boost_control_remaining > 0.0 and ArenaPhysicsConfig.explosion_boost_control_enabled:
+		control_mult = maxf(ArenaPhysicsConfig.explosion_boost_control_mult, 1.0)
+
 	if _is_sliding:
 		var steer: Vector3 = MovementSolverScript.project_onto_plane(move_dir, n)
 		if not _was_sliding and _slide_kick_cooldown <= 0.0:
@@ -535,7 +548,10 @@ func _handle_movement(delta: float) -> void:
 				if add_speed > 0.001:
 					solver_velocity = tangent + forward * add_speed
 					_slide_kick_cooldown = cfg.slide_entry_cooldown
+		var original_carve_rate: float = cfg.slide_carve_rate
+		cfg.slide_carve_rate *= control_mult
 		var slide: Dictionary = MovementSolverScript.step_gravity_slide(solver_velocity, n, move_dir, on_magnetized, cfg, delta, _on_mag_curve)
+		cfg.slide_carve_rate = original_carve_rate
 		velocity = slide.velocity
 		_accel_signed = slide.accel_signed
 		var right: Vector3 = velocity.normalized().cross(n)
@@ -546,7 +562,10 @@ func _handle_movement(delta: float) -> void:
 		velocity = MovementSolverScript.step_ground_run(solver_velocity, n, move_dir, slide_held, cfg, delta, run_speed_override)
 		_accel_signed = (velocity.length() - tangent_speed) / maxf(delta, 0.0001)
 	else:
+		var original_air_accel: float = cfg.air_accel
+		cfg.air_accel *= control_mult
 		velocity = MovementSolverScript.step_air(velocity, move_dir, cfg, delta, run_speed_override)
+		cfg.air_accel = original_air_accel
 		_accel_signed = 0.0
 
 	if on_surface_now:
@@ -820,6 +839,7 @@ func _handle_sand_safety_and_surface_momentum(delta: float) -> bool:
 
 
 func _handle_interaction_and_sculpting(delta: float) -> void:
+	_boost_ready_aim = false
 	if _sand_terrain == null:
 		return
 	var primary_pressed: bool = _vector_press_pending
@@ -864,6 +884,9 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		if not primary:
 			_commit_vector_drag()
 		return
+
+	if on_sand and not primary and kinetic_cannon_enabled and ArenaPhysicsConfig.explosion_boost_enabled:
+		_boost_ready_aim = _sand_terrain.is_magnet_within_boost_radius(hit_pos, global_position, ArenaPhysicsConfig.explosion_boost_radius)
 
 	if kinetic_cannon_enabled and not _cannon_rmb_lockout:
 		if _push_pull == null:
@@ -1487,11 +1510,14 @@ func get_shoulder_muzzle_world_pos() -> Vector3:
 	return camera.to_global(Vector3(-0.64, -0.13, -0.82))
 
 
+func is_explosion_boost_aim_ready() -> bool:
+	return _boost_ready_aim
+
+
 func apply_explosion_boost(surface_normal: Vector3, distance: float, _closest_surface_pos: Vector3 = Vector3.INF) -> Dictionary:
-	if not ArenaPhysicsConfig.explosion_boost_enabled:
-		return {"applied": false}
-	var radius := maxf(ArenaPhysicsConfig.explosion_boost_radius, 0.01)
-	if distance > radius or surface_normal.length_squared() < 0.0001:
+	if (not ArenaPhysicsConfig.explosion_boost_enabled
+			or distance > maxf(ArenaPhysicsConfig.explosion_boost_radius, 0.01)
+			or surface_normal.length_squared() < 0.0001):
 		return {"applied": false}
 
 	var n := surface_normal.normalized()
@@ -1500,15 +1526,24 @@ func apply_explosion_boost(surface_normal: Vector3, distance: float, _closest_su
 		var n_h := Vector3(n.x, 0.0, n.z)
 		if contact_h.length_squared() > 0.01 and n_h.length_squared() > 0.01 and n_h.dot(contact_h) < 0.0:
 			n = Vector3(-n.x, n.y, -n.z).normalized()
-	var dist_ratio := clampf(distance / radius, 0.0, 1.0)
-	var falloff_weight := pow(1.0 - dist_ratio, maxf(ArenaPhysicsConfig.explosion_boost_falloff, 0.1))
-	var effective_boost := maxf(ArenaPhysicsConfig.explosion_boost_strength, 0.0) * falloff_weight
-	var reflect_weight := 1.0 if dist_ratio <= 0.75 else clampf((1.0 - dist_ratio) / 0.25, 0.0, 1.0)
+	var boost_dir := n
+	if (ArenaPhysicsConfig.explosion_boost_steer_enabled
+			and ArenaPhysicsConfig.explosion_boost_steer_blend > 0.001
+			and _last_move_dir.length_squared() > 0.001):
+		var steer := _last_move_dir - minf(_last_move_dir.dot(n), 0.0) * n
+		if steer.length_squared() > 0.001:
+			var blend := clampf(ArenaPhysicsConfig.explosion_boost_steer_blend, 0.0, 0.65)
+			boost_dir = n.lerp(steer.normalized(), blend).normalized()
+
+	var effective_boost := maxf(ArenaPhysicsConfig.explosion_boost_strength, 0.0)
 	var v_old := velocity
 	var v_dot_n := v_old.dot(n)
-	var v_new := v_old - 2.0 * minf(v_dot_n, 0.0) * reflect_weight * n + effective_boost * n
+	var v_new := v_old - 2.0 * minf(v_dot_n, 0.0) * n + effective_boost * boost_dir
 	v_new = v_new.limit_length(movement_config.slide_max_speed_safety)
 	velocity = v_new
+
+	if ArenaPhysicsConfig.explosion_boost_control_enabled:
+		_boost_control_remaining = maxf(_boost_control_remaining, maxf(ArenaPhysicsConfig.explosion_boost_control_duration, 0.0))
 
 	var was_on_mag := _on_mag_curve
 	var leaving_surface := was_on_mag or v_new.y > 2.2 or (_was_on_floor and v_new.dot(_smoothed_normal) > 2.2)
@@ -1524,17 +1559,19 @@ func apply_explosion_boost(surface_normal: Vector3, distance: float, _closest_su
 		_air_start_pos = global_position
 		_air_elapsed = 0.0
 		_surface_kind = "air"
-	_cam_kick_fov = maxf(_cam_kick_fov, 3.0 + 3.5 * falloff_weight)
+	_cam_kick_fov = maxf(_cam_kick_fov, 5.5)
 
 	return {
 		"applied": true,
 		"normal": n,
+		"boost_dir": boost_dir,
 		"distance": distance,
 		"effective_boost": effective_boost,
-		"reflect_weight": reflect_weight,
+		"reflect_weight": 1.0,
 		"v_old": v_old,
 		"v_new": v_new,
 		"leaving_surface": leaving_surface,
+		"control_window": _boost_control_remaining,
 	}
 
 

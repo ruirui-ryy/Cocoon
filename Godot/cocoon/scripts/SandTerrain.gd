@@ -1026,6 +1026,30 @@ func find_raised_magnet_pos(hit_pos: Vector3, search_radius: float = 2.6) -> Vec
 	return best
 
 
+func is_magnet_within_boost_radius(hit_pos: Vector3, ref_world_pos: Vector3, radius: float) -> bool:
+	var wall_pos := find_raised_magnet_pos(hit_pos)
+	if not wall_pos.is_finite():
+		return false
+
+	var capsule_top := ref_world_pos + Vector3.UP * 1.6
+	var radius_squared := radius * radius
+	var closest := Geometry3D.get_closest_point_to_segment(wall_pos, ref_world_pos, capsule_top)
+	if wall_pos.distance_squared_to(closest) <= radius_squared:
+		return true
+	var search_limit := radius + 16.0
+	if wall_pos.distance_squared_to(ref_world_pos) > search_limit * search_limit:
+		return false
+
+	for idx in _collect_raised_magnet_cluster(wall_pos, 14.0):
+		if magnetized[idx] < 0.4 or heights[idx] <= _baseline_heights[idx] + 0.15:
+			continue
+		var surface := to_global(Vector3(_vertices[idx].x, heights[idx], _vertices[idx].z))
+		closest = Geometry3D.get_closest_point_to_segment(surface, ref_world_pos, capsule_top)
+		if surface.distance_squared_to(closest) <= radius_squared:
+			return true
+	return false
+
+
 func is_unstable_at_world_pos(world_pos: Vector3, search_radius: float = 2.4) -> bool:
 	var local_pos := to_local(world_pos)
 	for idx in _cells_in_radius(Vector2(local_pos.x, local_pos.z), search_radius):

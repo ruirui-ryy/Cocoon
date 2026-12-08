@@ -17,8 +17,12 @@ static var cannon_full_charge_impulse_scale: float = 1.55
 
 static var explosion_boost_enabled: bool = true
 static var explosion_boost_strength: float = 12.0
-static var explosion_boost_radius: float = 16.0
-static var explosion_boost_falloff: float = 1.35
+static var explosion_boost_radius: float = 8.0
+static var explosion_boost_steer_enabled: bool = true
+static var explosion_boost_steer_blend: float = 0.28
+static var explosion_boost_control_enabled: bool = true
+static var explosion_boost_control_duration: float = 0.40
+static var explosion_boost_control_mult: float = 2.2
 
 static var shrapnel_muzzle_ignore_dist: float = 1.35
 static var shrapnel_origin_min_clearance: float = 0.55
@@ -65,8 +69,12 @@ static func reset_defaults() -> void:
 
 	explosion_boost_enabled = true
 	explosion_boost_strength = 12.0
-	explosion_boost_radius = 16.0
-	explosion_boost_falloff = 1.35
+	explosion_boost_radius = 8.0
+	explosion_boost_steer_enabled = true
+	explosion_boost_steer_blend = 0.28
+	explosion_boost_control_enabled = true
+	explosion_boost_control_duration = 0.40
+	explosion_boost_control_mult = 2.2
 
 	shrapnel_muzzle_ignore_dist = 1.35
 	shrapnel_origin_min_clearance = 0.55

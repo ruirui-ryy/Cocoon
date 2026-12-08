@@ -65,6 +65,7 @@ var _speed: Label
 var _progress: Label
 var _feedback: Label
 var _crosshair: Label
+var _boost_aim_hint: Label
 var _fade: ColorRect
 var _interact_prompt: Label
 var _console_layer: CanvasLayer
@@ -73,10 +74,16 @@ var _bug_rate_value_label: Label
 var _explosion_boost_toggle: CheckButton
 var _explosion_strength_slider: HSlider
 var _explosion_radius_slider: HSlider
-var _explosion_falloff_slider: HSlider
 var _explosion_strength_label: Label
 var _explosion_radius_label: Label
-var _explosion_falloff_label: Label
+var _explosion_steer_toggle: CheckButton
+var _explosion_steer_slider: HSlider
+var _explosion_steer_label: Label
+var _explosion_control_toggle: CheckButton
+var _explosion_control_dur_slider: HSlider
+var _explosion_control_dur_label: Label
+var _explosion_control_mult_slider: HSlider
+var _explosion_control_mult_label: Label
 
 @onready var _sand_terrain: SandTerrain = $SandTerrain
 @onready var _player: Player = $Player
@@ -276,6 +283,7 @@ func _set_pause_open(open: bool) -> void:
 	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
 	_player.set_mouse_captured(not open and _capture_before_pause)
 	_crosshair.visible = not open
+	_boost_aim_hint.hide()
 	_interact_prompt.hide()
 
 
@@ -300,6 +308,7 @@ func _set_console_open(open: bool) -> void:
 	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
 	_player.set_mouse_captured(not open and _capture_before_pause)
 	_crosshair.visible = not open
+	_boost_aim_hint.hide()
 	_interact_prompt.hide()
 	if open:
 		_bug_rate_slider.grab_focus()
@@ -668,7 +677,15 @@ func _build_hud() -> void:
 	_feedback.hide()
 
 	_crosshair = _label(root, "+", 20, Color(0.9, 0.98, 1.0, 0.85))
+	_crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_crosshair.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_boost_aim_hint = _label(root, "爆破推进", 13, GOLD)
+	_boost_aim_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boost_aim_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
+	_boost_aim_hint.offset_top = 18.0
+	_boost_aim_hint.hide()
 	var hint := _label(root, "左键塑形 · 右键蓄力动能炮(高蓄力直碎完整磁体) · F1-F3 切图 · R 重置 · Q 慢放 · ESC 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
@@ -739,14 +756,14 @@ func _build_console_panel() -> void:
 	center.add_child(panel)
 
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 10)
+	rows.add_theme_constant_override("separation", 5)
 	panel.add_child(rows)
 	_label(rows, "战场控制台", 22, CYAN)
 	_label(rows, "调整战场实时参数 · 按 [E] 或 [ESC] 关闭", 13, Color(0.74, 0.84, 0.86))
 	rows.add_child(HSeparator.new())
 
 	var _console_rows := VBoxContainer.new()
-	_console_rows.add_theme_constant_override("separation", 6)
+	_console_rows.add_theme_constant_override("separation", 5)
 	rows.add_child(_console_rows)
 	var header := HBoxContainer.new()
 	_console_rows.add_child(header)
@@ -763,7 +780,7 @@ func _build_console_panel() -> void:
 	_console_rows.add_child(_bug_rate_slider)
 	_label(_console_rows, "0.0x 暂停刷虫 · 1.0x 默认 (%.2fs/只) · 4.0x 狂潮" % BUG_RESPAWN_INTERVAL, 12, Color(0.61, 0.72, 0.77))
 	_console_rows.add_child(HSeparator.new())
-	_label(_console_rows, "爆破推进 (Explosion Boost)", 16, CYAN)
+	_label(_console_rows, "爆破推进 (阈值型)", 16, CYAN)
 	_explosion_boost_toggle = CheckButton.new()
 	_explosion_boost_toggle.text = "启用爆破推进"
 	_explosion_boost_toggle.toggled.connect(func(enabled: bool) -> void:
@@ -778,15 +795,44 @@ func _build_console_panel() -> void:
 		_refresh_console_labels()
 	)
 	_explosion_radius_label = Label.new()
-	_explosion_radius_slider = _add_console_slider(_console_rows, "生效距离 (radius)", _explosion_radius_label, 4.0, 32.0, 0.5)
+	_explosion_radius_slider = _add_console_slider(_console_rows, "生效阈值距离 (radius)", _explosion_radius_label, 2.0, 24.0, 0.5)
 	_explosion_radius_slider.value_changed.connect(func(value: float) -> void:
 		ArenaPhysicsConfig.explosion_boost_radius = value
 		_refresh_console_labels()
 	)
-	_explosion_falloff_label = Label.new()
-	_explosion_falloff_slider = _add_console_slider(_console_rows, "距离衰减指数 (falloff)", _explosion_falloff_label, 0.5, 3.0, 0.1)
-	_explosion_falloff_slider.value_changed.connect(func(value: float) -> void:
-		ArenaPhysicsConfig.explosion_boost_falloff = value
+	_console_rows.add_child(HSeparator.new())
+	_label(_console_rows, "WASD 意图引导", 16, CYAN)
+	_explosion_steer_toggle = CheckButton.new()
+	_explosion_steer_toggle.text = "启用 WASD 意图引导"
+	_explosion_steer_toggle.toggled.connect(func(enabled: bool) -> void:
+		ArenaPhysicsConfig.explosion_boost_steer_enabled = enabled
+	)
+	_console_rows.add_child(_explosion_steer_toggle)
+	_explosion_steer_label = Label.new()
+	_explosion_steer_slider = _add_console_slider(_console_rows, "意图引导权重", _explosion_steer_label, 0.0, 0.6, 0.02)
+	_explosion_steer_slider.value_changed.connect(func(value: float) -> void:
+		ArenaPhysicsConfig.explosion_boost_steer_blend = value
+		_refresh_console_labels()
+	)
+
+	_console_rows.add_child(HSeparator.new())
+	_label(_console_rows, "爆后高机动窗口", 16, CYAN)
+	_explosion_control_toggle = CheckButton.new()
+	_explosion_control_toggle.text = "启用爆后高机动窗口"
+	_explosion_control_toggle.toggled.connect(func(enabled: bool) -> void:
+		ArenaPhysicsConfig.explosion_boost_control_enabled = enabled
+	)
+	_console_rows.add_child(_explosion_control_toggle)
+	_explosion_control_dur_label = Label.new()
+	_explosion_control_dur_slider = _add_console_slider(_console_rows, "窗口持续时间", _explosion_control_dur_label, 0.10, 1.00, 0.05)
+	_explosion_control_dur_slider.value_changed.connect(func(value: float) -> void:
+		ArenaPhysicsConfig.explosion_boost_control_duration = value
+		_refresh_console_labels()
+	)
+	_explosion_control_mult_label = Label.new()
+	_explosion_control_mult_slider = _add_console_slider(_console_rows, "转向倍率", _explosion_control_mult_label, 1.0, 4.0, 0.1)
+	_explosion_control_mult_slider.value_changed.connect(func(value: float) -> void:
+		ArenaPhysicsConfig.explosion_boost_control_mult = value
 		_refresh_console_labels()
 	)
 	_sync_explosion_boost_controls()
@@ -837,11 +883,11 @@ func _sync_explosion_boost_controls() -> void:
 	_explosion_boost_toggle.set_pressed_no_signal(ArenaPhysicsConfig.explosion_boost_enabled)
 	_explosion_strength_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_strength)
 	_explosion_radius_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_radius)
-	# Preserve the 1.35 default between the slider's 0.1 increments.
-	var falloff_step := _explosion_falloff_slider.step
-	_explosion_falloff_slider.step = 0.0
-	_explosion_falloff_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_falloff)
-	_explosion_falloff_slider.step = falloff_step
+	_explosion_steer_toggle.set_pressed_no_signal(ArenaPhysicsConfig.explosion_boost_steer_enabled)
+	_explosion_steer_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_steer_blend)
+	_explosion_control_toggle.set_pressed_no_signal(ArenaPhysicsConfig.explosion_boost_control_enabled)
+	_explosion_control_dur_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_control_duration)
+	_explosion_control_mult_slider.set_value_no_signal(ArenaPhysicsConfig.explosion_boost_control_mult)
 
 
 func _on_bug_rate_changed(value: float) -> void:
@@ -856,7 +902,9 @@ func _refresh_console_labels() -> void:
 		_bug_rate_value_label.text = "%.1fx · 每 %.2fs" % [_bug_rate_scale, BUG_RESPAWN_INTERVAL / _bug_rate_scale]
 	_explosion_strength_label.text = "%.1f m/s" % ArenaPhysicsConfig.explosion_boost_strength
 	_explosion_radius_label.text = "%.1f m" % ArenaPhysicsConfig.explosion_boost_radius
-	_explosion_falloff_label.text = "%.2f" % ArenaPhysicsConfig.explosion_boost_falloff
+	_explosion_steer_label.text = "%.0f%%" % (ArenaPhysicsConfig.explosion_boost_steer_blend * 100.0)
+	_explosion_control_dur_label.text = "%.2fs" % ArenaPhysicsConfig.explosion_boost_control_duration
+	_explosion_control_mult_label.text = "%.1fx" % ArenaPhysicsConfig.explosion_boost_control_mult
 
 
 func _label(parent: Control, caption: String, font_size: int, color: Color) -> Label:
@@ -879,6 +927,13 @@ func _show_feedback(message: String, color: Color) -> void:
 
 
 func _update_hud() -> void:
+	var boost_aim := _player.is_explosion_boost_aim_ready() and not _paused and not _console_open
+	var crosshair_text := "◎" if boost_aim else "+"
+	if _crosshair.text != crosshair_text:
+		_crosshair.text = crosshair_text
+		_crosshair.add_theme_color_override("font_color", GOLD if boost_aim else Color(0.9, 0.98, 1.0, 0.85))
+	_boost_aim_hint.visible = boost_aim
+
 	var data := _player.get_movement_telemetry()
 	var state := "地面" if bool(data.get("on_floor", false)) else "腾空"
 	if bool(data.get("on_mag_curve", false)):
