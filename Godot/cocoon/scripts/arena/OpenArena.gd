@@ -418,9 +418,9 @@ func _rebuild_props() -> void:
 		_sand_terrain.spawn_magnet_pillar(_surface(spawn_point.x, spawn_point.y), MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
 	if is_crater:
 		var crater_center := _surface(0.0, 0.0)
-		_sand_terrain.spawn_hardened_spire(crater_center, 10.5, 28.0)
+		_sand_terrain.spawn_hardened_spire(crater_center, 12.5, 34.0)
 		for bearing: float in [30.0, 150.0, 270.0]:
-			_sand_terrain.spawn_hardened_arc_wall(crater_center, deg_to_rad(bearing), 48.0, 1.32, 20.0, 8.5)
+			_sand_terrain.spawn_hardened_arc_wall(crater_center, deg_to_rad(bearing), 48.0, 1.32, 22.0, 10.5)
 	if not _preset.magnet_spawns.is_empty():
 		var console_root := Node3D.new()
 		console_root.name = "BattlefieldConsole"
