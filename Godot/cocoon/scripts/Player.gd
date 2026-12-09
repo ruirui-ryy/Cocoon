@@ -407,17 +407,31 @@ func apply_world_origin_shift(offset: Vector3) -> void:
 func add_speed_boost(delta_speed: float, fallback_dir: Vector3 = Vector3.ZERO) -> void:
 	if delta_speed <= 0.0:
 		return
-	var speed: float = velocity.length()
+	var max_speed: float = movement_config.slide_max_speed_safety
+	if _on_mag_curve and velocity.length() >= 4.0:
+		var speed_3d: float = velocity.length()
+		velocity = (velocity / speed_3d) * minf(speed_3d + delta_speed, max_speed)
+		return
+
+	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
+	var horiz_speed: float = horiz_vel.length()
 	var dir: Vector3
-	if speed > 0.25:
-		dir = velocity / speed
+	if horiz_speed >= 4.0:
+		dir = horiz_vel / horiz_speed
+	elif _last_move_dir.length_squared() > 0.01:
+		dir = Vector3(_last_move_dir.x, 0.0, _last_move_dir.z).normalized()
 	elif fallback_dir.length_squared() > 0.0001:
 		dir = fallback_dir.normalized()
 	else:
-		var horiz_fwd := Vector3(-global_basis.z.x, 0.0, -global_basis.z.z)
-		dir = horiz_fwd.normalized() if horiz_fwd.length_squared() > 0.0001 else Vector3.FORWARD
-	var max_speed: float = movement_config.slide_max_speed_safety
-	velocity = dir * minf(speed + delta_speed, max_speed)
+		# Do not forcibly launch a stationary or lightly-drifting player.
+		return
+
+	var new_horiz: Vector3 = horiz_vel + dir * delta_speed
+	var horiz_cap: float = sqrt(maxf(max_speed * max_speed - velocity.y * velocity.y, 1.0))
+	if new_horiz.length() > horiz_cap:
+		new_horiz = new_horiz.normalized() * horiz_cap
+	velocity.x = new_horiz.x
+	velocity.z = new_horiz.z
 
 
 func teleport_to(pos: Vector3, yaw_rad: float) -> void:
