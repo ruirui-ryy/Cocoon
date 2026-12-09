@@ -47,7 +47,7 @@ func aim(player, sand: SandTerrain, weapon_id: StringName) -> Dictionary:
 			return {"position": hit.position}
 		var raised := sand.find_raised_magnet_pos(hit.position)
 		if raised.is_finite():
-			return {"position": hit.position, "raised": raised}
+			return {"position": hit.position, "normal": hit.normal, "raised": raised}
 	return {}
 
 
@@ -297,9 +297,10 @@ func _forge(player, sand: SandTerrain, sound: SoundManager, hit: Dictionary) -> 
 	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
 	var harden: bool = result.hardened
 	var tint := GOLD if harden else CYAN
+	var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
 	Effects.spawn_detonation_beam(host, player.get_shoulder_muzzle_world_pos(), hit.position, tint)
-	Effects.spawn_shockwave_ring(host, hit.position, clampf(result.radius, 1.2, 5.0), tint, 0.38, hit.normal)
-	Effects.spawn_enemy_hit_sparks(host, hit.position, hit.normal, tint, 12)
+	Effects.spawn_shockwave_ring(host, hit.position, clampf(result.radius, 1.2, 5.0), tint, 0.38, hit_normal)
+	Effects.spawn_enemy_hit_sparks(host, hit.position, hit_normal, tint, 12)
 	if sound != null:
 		if harden:
 			sound.play_harden_forge()
