@@ -13,9 +13,6 @@ static var mag_gun_capped_speed: float = 22.0
 static var mag_gun_swing_reel_accel: float = 10.0
 static var mag_orb_speed: float = 46.0
 static var mag_orb_duration: float = 5.0
-static var mag_orb_cooldown: float = 3.5
-static var mag_grapple_cooldown: float = 4.5
-static var mag_grapple_slingshot_accel: float = 28.0
 
 static var shrapnel_max_bounces: int = 2
 static var mag_field_radius: float = 18.0
@@ -95,9 +92,6 @@ static func reset_defaults() -> void:
 	mag_gun_swing_reel_accel = 10.0
 	mag_orb_speed = 46.0
 	mag_orb_duration = 5.0
-	mag_orb_cooldown = 3.5
-	mag_grapple_cooldown = 4.5
-	mag_grapple_slingshot_accel = 28.0
 
 	shrapnel_max_bounces = 2
 	mag_field_radius = 18.0

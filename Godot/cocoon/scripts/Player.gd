@@ -194,10 +194,6 @@ var _weapon_rig: WeaponViewmodelRig
 var _hardening_display_time: float = 0.0
 var _hardening_feedback: String = ""
 var _equipment_controller := EquipmentController.new()
-const MAG_TAP_THRESHOLD := 0.16
-var _mag_e_held_time: float = 0.0
-var _mag_e_latched := false
-var _mag_aim_on_anchor := false
 var _aim_hint := {"text": "", "crosshair": "+", "color": Color(0.9, 0.98, 1.0, 0.85)}
 var _cam_kick_pitch: float = 0.0
 var _cam_kick_roll: float = 0.0
@@ -362,7 +358,7 @@ func _handle_sculpt_mouse_motion(relative: Vector2) -> bool:
 func _physics_process(delta: float) -> void:
 	_hardened_bounce_cooldown = maxf(_hardened_bounce_cooldown - delta, 0.0)
 	_tick_vertical_wall_recharge(delta)
-	_equipment_controller.tick(delta, _mag_boost_active and not _movement_frozen)
+	_equipment_controller.tick(delta)
 	if _demag_sfx_cooldown > 0.0:
 		_demag_sfx_cooldown = maxf(_demag_sfx_cooldown - delta, 0.0)
 
@@ -370,7 +366,8 @@ func _physics_process(delta: float) -> void:
 		_handle_movement(delta)
 	_update_kinetic_meter(delta)
 	_handle_interaction_and_sculpting(delta)
-	_equipment_controller.step_magnetic_field(self, _sand_terrain, _sound_manager, delta)
+	var hold_magnetic := _can_use_magnetic_orb() and Input.is_action_pressed(&"arena_magnetic")
+	_equipment_controller.step_magnetic_field(self, _sound_manager, delta, hold_magnetic)
 	_sync_cannon_state()
 	_ensure_weapon_rig()
 	if _weapon_rig != null:
@@ -598,7 +595,6 @@ func set_controls_paused(paused: bool) -> void:
 func set_movement_frozen(frozen: bool) -> void:
 	_movement_frozen = frozen
 	if frozen:
-		_reset_magnetic_press()
 		_equipment_controller.detach(_sound_manager)
 		_jump_buffer_remaining = 0.0
 		if _sound_manager != null:
@@ -1105,7 +1101,6 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 
 	if _controls_paused or (require_mouse_capture_for_tools and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED):
 		_cancel_smart_brush()
-		_reset_magnetic_press()
 		_equipment_controller.detach(_sound_manager)
 		_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 		_clear_weapon_aim()
@@ -1308,7 +1303,6 @@ func get_vertical_wall_recharge_remaining() -> float:
 func reset_vertical_wall_charges() -> void:
 	_vertical_wall_charges = MAX_VERTICAL_WALL_CHARGES
 	_vertical_wall_recharge_remaining = 0.0
-	_reset_magnetic_press()
 	_equipment_controller.clear_all(_sound_manager)
 
 
@@ -2132,7 +2126,6 @@ func _emit_kinetic_state() -> void:
 
 
 func _reset_cannon() -> void:
-	_reset_magnetic_press()
 	_equipment_controller.detach(_sound_manager)
 	_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 	_clear_weapon_aim()
@@ -2204,20 +2197,12 @@ func get_weapon_aim_hint() -> Dictionary:
 	if is_mag_tethering():
 		var hint: String
 		match ArenaPhysicsConfig.mag_gun_mode:
-			0: hint = "磁力变轨 · 松开 E 脱离"
-			1: hint = "探路者钩爪 · 侧甩视角弹射"
-			_: hint = "磁力牵引 · 松开 E 脱离"
+			0: hint = "磁力变轨 · 松开 E 脱钩"
+			1: hint = "探路者钩爪 · 松开 E 脱钩"
+			_: hint = "磁力牵引 · 松开 E 脱钩"
 		return {"text": hint, "crosshair": "◇", "color": EquipmentController.CYAN}
-	if _mag_aim_on_anchor:
-		var cooldowns := PackedStringArray()
-		if _equipment_controller.grapple_cooldown > 0.0:
-			cooldowns.append("钩爪冷却 %.1fs" % _equipment_controller.grapple_cooldown)
-		if _equipment_controller.orb_cooldown > 0.0:
-			cooldowns.append("磁力球冷却 %.1fs" % _equipment_controller.orb_cooldown)
-		if not cooldowns.is_empty():
-			if _mag_boost_active and not _movement_frozen:
-				cooldowns.append("磁轨3×充能")
-			return {"text": " · ".join(cooldowns), "crosshair": "◇", "color": EquipmentController.CYAN}
+	if _equipment_controller.orb_state == EquipmentController.OrbState.FLYING:
+		return {"text": "磁力球飞行中", "crosshair": "◇", "color": EquipmentController.CYAN}
 	if _hardening_display_time > 0.0 and not _hardening_feedback.is_empty():
 		return {"text": _hardening_feedback, "crosshair": "▣", "color": EquipmentController.GOLD}
 	return _aim_hint
@@ -2262,36 +2247,20 @@ func _on_active_weapon_changed(id: StringName) -> void:
 		_weapon_rig.sand_spraying = false
 
 
-func _reset_magnetic_press() -> void:
-	_mag_e_held_time = 0.0
-	_mag_e_latched = false
-	_mag_aim_on_anchor = false
+func _can_use_magnetic_orb() -> bool:
+	return (kinetic_cannon_enabled and not _movement_frozen and not _controls_paused
+		and (not require_mouse_capture_for_tools or DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED)
+		and &"magnetic_gun" in equipment_loadout.equipped_weapons)
 
 
 func _handle_quick_weapons(delta: float, firing_primary: bool) -> void:
 	_hardening_display_time = maxf(_hardening_display_time - delta, 0.0)
-	var has_magnetic := not _movement_frozen and &"magnetic_gun" in equipment_loadout.equipped_weapons
+	var has_magnetic := _can_use_magnetic_orb()
 	var hold_magnetic := has_magnetic and Input.is_action_pressed(&"arena_magnetic")
-	var press_magnetic := has_magnetic and Input.is_action_just_pressed(&"arena_magnetic")
-	if press_magnetic:
-		_reset_magnetic_press()
+	if has_magnetic and Input.is_action_just_pressed(&"arena_magnetic"):
+		_equipment_controller.launch_magnetic_orb(self, _sound_manager)
 	if not hold_magnetic:
-		if has_magnetic and not _mag_e_latched and (_mag_e_held_time > 0.0 or press_magnetic):
-			_equipment_controller.launch_magnetic_orb(self, _sound_manager)
-		_reset_magnetic_press()
 		_equipment_controller.detach(_sound_manager)
-	elif press_magnetic or _mag_e_held_time > 0.0:
-		_mag_e_held_time += delta
-		var try_grapple := _mag_e_held_time >= MAG_TAP_THRESHOLD and not _mag_e_latched
-		var on_cooldown := _equipment_controller.grapple_cooldown > 0.0 or _equipment_controller.orb_cooldown > 0.0
-		_mag_aim_on_anchor = false
-		if try_grapple or on_cooldown:
-			var target := _equipment_controller.aim(self, _sand_terrain, &"magnetic_gun")
-			_mag_aim_on_anchor = target.get("kind") == &"magnet"
-			if try_grapple:
-				_mag_e_latched = true
-				if _mag_aim_on_anchor and _equipment_controller.grapple_cooldown <= 0.0:
-					_equipment_controller.engage_magnetic(self, _sound_manager, target)
 
 	if &"hardening_gun" in equipment_loadout.equipped_weapons and Input.is_action_just_pressed(&"arena_hardening"):
 		if _weapon_rig != null:
@@ -2321,7 +2290,7 @@ func _apply_magnetic_pull(delta: float, move_dir: Vector3) -> void:
 	if not kinetic_cannon_enabled or _controls_paused:
 		_equipment_controller.detach(_sound_manager)
 		return
-	if _equipment_controller.pull(self, _sand_terrain, _sound_manager, delta, move_dir, _magnetic_pull_held()):
+	if _equipment_controller.pull(self, _sound_manager, delta, move_dir, _magnetic_pull_held()):
 		_was_on_floor = false
 		_on_mag_curve = false
 		floor_snap_length = 0.0
@@ -2330,10 +2299,6 @@ func _apply_magnetic_pull(delta: float, move_dir: Vector3) -> void:
 
 func _magnetic_pull_held() -> bool:
 	return Input.is_action_pressed(&"arena_magnetic")
-
-
-func has_preset_magnetic_anchor(_point: Vector3) -> bool:
-	return false
 
 
 func _clear_weapon_aim() -> void:

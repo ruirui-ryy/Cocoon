@@ -35,9 +35,6 @@ const ARENA_DEFAULTS := {
 	"mag_gun_capped_speed": 22.0,
 	"mag_gun_swing_reel_accel": 10.0,
 	"mag_orb_duration": 5.0,
-	"mag_orb_cooldown": 3.5,
-	"mag_grapple_cooldown": 4.5,
-	"mag_grapple_slingshot_accel": 28.0,
 	"explosion_boost_enabled": true,
 	"explosion_boost_strength": 12.0,
 	"explosion_boost_radius": 8.0,
@@ -73,9 +70,6 @@ static func _capture_arena() -> Dictionary:
 		"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed,
 		"mag_gun_swing_reel_accel": ArenaPhysicsConfig.mag_gun_swing_reel_accel,
 		"mag_orb_duration": ArenaPhysicsConfig.mag_orb_duration,
-		"mag_orb_cooldown": ArenaPhysicsConfig.mag_orb_cooldown,
-		"mag_grapple_cooldown": ArenaPhysicsConfig.mag_grapple_cooldown,
-		"mag_grapple_slingshot_accel": ArenaPhysicsConfig.mag_grapple_slingshot_accel,
 		"explosion_boost_enabled": ArenaPhysicsConfig.explosion_boost_enabled,
 		"explosion_boost_strength": ArenaPhysicsConfig.explosion_boost_strength,
 		"explosion_boost_radius": ArenaPhysicsConfig.explosion_boost_radius,
@@ -107,9 +101,6 @@ static func _apply_arena(values: Variant) -> void:
 	ArenaPhysicsConfig.mag_gun_capped_speed = arena.mag_gun_capped_speed
 	ArenaPhysicsConfig.mag_gun_swing_reel_accel = arena.mag_gun_swing_reel_accel
 	ArenaPhysicsConfig.mag_orb_duration = arena.mag_orb_duration
-	ArenaPhysicsConfig.mag_orb_cooldown = arena.mag_orb_cooldown
-	ArenaPhysicsConfig.mag_grapple_cooldown = arena.mag_grapple_cooldown
-	ArenaPhysicsConfig.mag_grapple_slingshot_accel = arena.mag_grapple_slingshot_accel
 	ArenaPhysicsConfig.explosion_boost_enabled = arena.explosion_boost_enabled
 	ArenaPhysicsConfig.explosion_boost_strength = arena.explosion_boost_strength
 	ArenaPhysicsConfig.explosion_boost_radius = arena.explosion_boost_radius

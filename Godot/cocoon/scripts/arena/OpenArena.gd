@@ -69,8 +69,6 @@ const MAG_TUNING := {
 	"mag_field_radius": ["磁场半径", 4.0, 36.0, 0.5, "m"],
 	"mag_field_pull_force": ["磁场拉力", 100.0, 1000.0, 10.0, "N"],
 	"mag_gun_capped_speed": ["限速变轨上限", 12.0, 34.0, 0.5, "m/s"],
-	"mag_grapple_slingshot_accel": ["钩爪侧甩加速度", 0.0, 56.0, 0.5, "m/s²"],
-	"mag_grapple_cooldown": ["钩爪基础冷却", 1.5, 10.0, 0.1, "s"],
 	"mag_orb_duration": ["磁力球持续时间", 1.0, 10.0, 0.1, "s"],
 	"mag_gun_pull_accel": ["牵引加速度", 10.0, 100.0, 1.0, "m/s²"],
 	"mag_gun_max_speed": ["径向速度上限", 10.0, 65.0, 1.0, "m/s"],
@@ -830,7 +828,7 @@ func _build_hud() -> void:
 	_mag_boost_badge.offset_bottom += 44.0 - _mag_boost_badge.offset_top
 	_mag_boost_badge.offset_top = 44.0
 	_mag_boost_badge.hide()
-	var hint := _label(root, "左键主武器 · Q 钢化 · 点按E磁力球 · 按住E钩爪 · 右键智能塑形(点按放墙/拖拽调坡弯墙) · 1–3 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键主武器 · Q 钢化 · E 发射磁力球 · 按住E钩爪牵引 · 右键智能塑形(点按放墙/拖拽调坡弯墙) · 1–3 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	_interact_prompt = _label(root, "", 18, CYAN)
@@ -1437,8 +1435,6 @@ func _set_mag_tuning(stat: String, value: float) -> void:
 		"mag_field_radius": ArenaPhysicsConfig.mag_field_radius = value
 		"mag_field_pull_force": ArenaPhysicsConfig.mag_field_pull_force = value
 		"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed = value
-		"mag_grapple_slingshot_accel": ArenaPhysicsConfig.mag_grapple_slingshot_accel = value
-		"mag_grapple_cooldown": ArenaPhysicsConfig.mag_grapple_cooldown = value
 		"mag_orb_duration": ArenaPhysicsConfig.mag_orb_duration = value
 		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel = value
 		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed = value
@@ -1452,8 +1448,6 @@ func _refresh_mag_tuning() -> void:
 		"mag_field_radius": ArenaPhysicsConfig.mag_field_radius,
 		"mag_field_pull_force": ArenaPhysicsConfig.mag_field_pull_force,
 		"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed,
-		"mag_grapple_slingshot_accel": ArenaPhysicsConfig.mag_grapple_slingshot_accel,
-		"mag_grapple_cooldown": ArenaPhysicsConfig.mag_grapple_cooldown,
 		"mag_orb_duration": ArenaPhysicsConfig.mag_orb_duration,
 		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel,
 		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed,

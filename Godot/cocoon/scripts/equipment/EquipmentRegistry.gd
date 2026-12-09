@@ -14,7 +14,7 @@ const CATALOG := {
 	},
 	&"magnetic_gun": {
 		"category": Category.WEAPON, "name": "磁力投射器", "color": Color(0.68, 0.44, 1.0), "shortcut": "E",
-		"role": "投掷/钩爪 · E", "short_desc": "点按 E 投掷粘附磁力球聚怪\n按住 E 探路者磁力钩爪 · 磁轨滑行刷CD",
+		"role": "投掷/钩爪 · E", "short_desc": "E 发射磁力球 · 命中后聚怪\n按住 E 钩爪牵引",
 	},
 	&"sand_sculptor_gun": {
 		"category": Category.WEAPON, "name": "磁砂枪", "color": Color(0.96, 0.76, 0.30),
