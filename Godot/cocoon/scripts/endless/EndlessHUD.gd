@@ -18,7 +18,7 @@ const SCULPT_LABELS := {
 	Player.SculptShape.FINE_BRUSH: "[3] 细笔刷",
 }
 const CONTROLS_HINT := "LMB 航向塑形(左右调弧/上下调高) · P 慢放(默认开) · 1-3/滚轮 · RMB 吸砂 · Shift/Ctrl按住 或 C切换滑铲 · Space 跳 · R 重开 · ESC 菜单"
-const SMART_CONTROLS_HINT := "LMB 智能塑形(点按自动/拖拽调坡弯墙) · 1-3 手动 · ~ 智能 · RMB 取消/吸砂 · P 慢放 · Shift/Ctrl/C 滑铲 · Space 跳 · R 重开 · ESC 菜单"
+const SMART_CONTROLS_HINT := "LMB 智能塑形(点按放墙/拖拽调坡弯墙) · 1-3 手动 · ~ 智能 · RMB 取消/吸砂 · P 慢放 · Shift/Ctrl/C 滑铲 · Space 跳 · R 重开 · ESC 菜单"
 const TRICK_DURATION := 1.6
 const MAX_TRICKS := 3
 

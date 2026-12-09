@@ -1,12 +1,12 @@
 extends Node3D
 
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
+const MovementConfigScript = preload("res://scripts/movement/MovementConfig.gd")
 const UserSettings = preload("res://scripts/ui/UserSettings.gd")
 const BUG_MAX_COUNT := 36
 const BUG_INITIAL_COUNT := 12
 const BUG_RESPAWN_INTERVAL := 1.4
 const BUG_DEFAULT_RATE_SCALE := 3.0
-const CONSOLE_INTERACT_DIST := 6.5
 const BUG_KILL_SPEED_BOOST := 4.5
 const MAGNET_PILLAR_RADIUS := 3.8
 const MAGNET_PILLAR_HEIGHT := 5.0
@@ -55,8 +55,6 @@ var _feedback_time := 0.0
 var _stone := StandardMaterial3D.new()
 var _chain_glow: StandardMaterial3D
 var _console_parts: Dictionary = {}
-var _console_pos := Vector3.ZERO
-var _has_console := false
 const EquipmentPanel = preload("res://scripts/ui/EquipmentPanel.gd")
 const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const CANNON_TUNING := {
@@ -79,6 +77,12 @@ var _console_open := false
 var _console_tab_buttons: Array[Button] = []
 var _console_tab_pages: Array[Control] = []
 var _console_tab := 0
+const SLIDE_FRICTION_TUNING := {
+	"slide_friction_magnetized": ["磁化砂滑动摩擦", 0.25],
+	"slide_friction_loose": ["散砂滑动摩擦", 0.40],
+}
+
+var _slide_friction_controls: Dictionary = {}
 var _mag_tuning_controls: Dictionary = {}
 var _cannon_tuning_controls: Dictionary = {}
 var _weapon_labels: Array[Label] = []
@@ -160,9 +164,9 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	var equipment_pressed := event.is_action_pressed("equipment_menu")
-	var interact_pressed := event.is_action_pressed("arena_console")
+	var console_pressed := event.is_action_pressed("arena_console")
 	if _console_open:
-		if equipment_pressed or key == KEY_ESCAPE or interact_pressed:
+		if equipment_pressed or key == KEY_ESCAPE or console_pressed:
 			_set_console_open(false)
 			get_viewport().set_input_as_handled()
 		return
@@ -171,7 +175,7 @@ func _input(event: InputEvent) -> void:
 		_set_console_open(true)
 		get_viewport().set_input_as_handled()
 		return
-	if not _paused and interact_pressed and _is_near_console():
+	if not _paused and console_pressed:
 		_select_console_tab(0)
 		_set_console_open(true)
 		get_viewport().set_input_as_handled()
@@ -218,7 +222,7 @@ func _process(delta: float) -> void:
 		Engine.time_scale = target
 	_feedback_time = maxf(0.0, _feedback_time - real_delta)
 	_feedback.visible = _feedback_time > 0.0
-	if _has_console:
+	if not _console_parts.is_empty():
 		_console_anim_time += real_delta
 		var outer_ring: Node3D = _console_parts["outer_ring"]
 		var inner_ring: Node3D = _console_parts["inner_ring"]
@@ -230,7 +234,7 @@ func _process(delta: float) -> void:
 		holo_core.rotate_y(real_delta * 1.35)
 		holo_core.position.y = _console_parts["holo_core_base_y"] + sin(_console_anim_time * 2.2) * 0.15
 		holo_screen.position.y = _console_parts["holo_screen_base_y"] + sin(_console_anim_time * 1.7) * 0.07
-	_interact_prompt.visible = not _paused and not _console_open and _is_near_console()
+	_interact_prompt.visible = not _paused and not _console_open
 	_update_hud()
 
 
@@ -357,10 +361,6 @@ func _refresh_console_shortcuts() -> void:
 	_refresh_weapon_bar()
 
 
-func _is_near_console() -> bool:
-	return _has_console and _player.global_position.distance_squared_to(_console_pos) <= CONSOLE_INTERACT_DIST * CONSOLE_INTERACT_DIST
-
-
 func _set_console_open(open: bool) -> void:
 	if open == _console_open:
 		return
@@ -404,7 +404,6 @@ func _surface(x: float, z: float, offset: float = 0.0) -> Vector3:
 
 func _rebuild_props() -> void:
 	_console_parts.clear()
-	_has_console = false
 	if is_instance_valid(_props):
 		remove_child(_props)
 		_props.queue_free()
@@ -437,8 +436,6 @@ func _rebuild_props() -> void:
 		console_root.rotation.y = 0.0
 		_props.add_child(console_root)
 		_console_parts = ArenaModels.build_arena_console(console_root)
-		_console_pos = console_root.global_position
-		_has_console = true
 	if not _magnet_pads.is_empty():
 		for i in range(BUG_INITIAL_COUNT):
 			_spawn_bug_outer_ring()
@@ -786,7 +783,7 @@ func _build_hud() -> void:
 	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
 	_boost_aim_hint.offset_top = 18.0
 	_boost_aim_hint.hide()
-	var hint := _label(root, "左键主武器 · Q 钢化 · 按住 E 磁牵引 · 右键智能塑形(点按自动/拖拽调坡弯墙) · 1–3 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键主武器 · Q 钢化 · 按住 E 磁牵引 · 右键智能塑形(点按放墙/拖拽调坡弯墙) · 1–3 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	_interact_prompt = _label(root, "", 18, CYAN)
@@ -914,6 +911,12 @@ func _build_console_panel() -> void:
 		_bug_max_count = int(value)
 		_refresh_console_labels()
 	)
+	for stat: String in SLIDE_FRICTION_TUNING:
+		var spec: Array = SLIDE_FRICTION_TUNING[stat]
+		var value_label := Label.new()
+		var slider := _add_console_slider(battlefield, spec[0], value_label, 0.0, spec[1], 0.005)
+		_slide_friction_controls[stat] = {"slider": slider, "value_label": value_label}
+		slider.value_changed.connect(_set_slide_friction.bind(stat))
 	_build_weapon_controls(_add_console_page(pages, true))
 	_build_equipment_controls(_add_console_page(pages, false))
 	_select_console_tab(0)
@@ -1086,6 +1089,8 @@ func _reset_console_defaults() -> void:
 	if _console_tab == 2:
 		_player.get_equipment_loadout().reset_defaults()
 	ArenaPhysicsConfig.reset_defaults()
+	for stat: String in SLIDE_FRICTION_TUNING:
+		_player.movement_config.set(stat, MovementConfigScript.DEFAULTS[stat])
 	_refresh_mag_tuning()
 	_sync_explosion_boost_controls()
 	_refresh_console_labels()
@@ -1107,7 +1112,21 @@ func _on_bug_rate_changed(value: float) -> void:
 	_refresh_console_labels()
 
 
+func _set_slide_friction(value: float, stat: String) -> void:
+	_player.movement_config.set(stat, value)
+	_refresh_slide_friction_controls()
+
+
+func _refresh_slide_friction_controls() -> void:
+	for stat: String in _slide_friction_controls:
+		var control: Dictionary = _slide_friction_controls[stat]
+		var value: float = _player.movement_config.get(stat)
+		control.slider.set_value_no_signal(value)
+		control.value_label.text = "%.3f" % value
+
+
 func _refresh_console_labels() -> void:
+	_refresh_slide_friction_controls()
 	_refresh_cannon_tuning()
 	if _bug_rate_scale <= 0.01:
 		_bug_rate_value_label.text = "暂停刷新"

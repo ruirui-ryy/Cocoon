@@ -218,15 +218,22 @@ func _detach_tether(sound: SoundManager) -> void:
 		sound.play_mag_release()
 
 
+static func toggle_hardening(sand: SandTerrain, at: Vector3, radius: float = 14.0) -> Dictionary:
+	var harden := not sand.is_hardened_magnet_cluster(at, radius)
+	var result := sand.set_magnetized_cluster_hardened(at, harden, radius)
+	result["hardened"] = harden
+	return result
+
+
 func _forge(player, sand: SandTerrain, sound: SoundManager, hit: Dictionary) -> String:
 	if hit.is_empty():
 		return "钢化枪 · 瞄准隆起磁体"
 	var raised: Vector3 = hit.raised
-	var harden := not sand.is_hardened_magnet_cluster(raised)
-	var result := sand.set_magnetized_cluster_hardened(raised, harden)
+	var result := toggle_hardening(sand, raised)
 	if not result.ok:
 		return "钢化枪 · 瞄准隆起磁体"
 	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+	var harden: bool = result.hardened
 	var tint := GOLD if harden else CYAN
 	Effects.spawn_detonation_beam(host, player.get_shoulder_muzzle_world_pos(), hit.position, tint)
 	Effects.spawn_shockwave_ring(host, hit.position, clampf(result.radius, 1.2, 5.0), tint, 0.38, hit.normal)

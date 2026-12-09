@@ -14,6 +14,7 @@ const WALL_REVERSAL_MIN_SPEED: float = 6.0
 const WALL_REVERSAL_WINDOW: float = 0.42
 const WALL_REVERSAL_CLICK_BUFFER: float = 0.12
 const WALL_REVERSAL_LIFT: float = 7.5
+const SMART_WALL_FALLBACK_DISTANCE: float = 5.0
 const RAMP_HEIGHT_MIN: float = 1.6
 const RAMP_HEIGHT_MAX: float = 8.5
 const RAMP_HEIGHT_DEFAULT: float = 3.2
@@ -44,9 +45,11 @@ signal sand_lifted(anchor: Vector3, peak_height: float)
 signal sculpt_shape_changed(new_shape: int)
 signal sculpt_preview_changed(active: bool)
 signal sculpt_snap_state_changed(snapped: bool)
+signal smart_sculpt_committed(intent: int, adjusted: bool)
 signal sculpt_committed(shape: int, snapped: bool)
 
 @export var kinetic_cannon_enabled: bool = false
+@export var allow_weapon_fire: bool = true
 var require_mouse_capture_for_tools: bool = true
 @export var move_speed: float = 6.8
 @export var sprint_speed: float = 10.5
@@ -128,7 +131,6 @@ var _primary_lockout: bool = false
 var _vector_press_pending: bool = false
 var _vacuum_lockout: bool = false
 var _smart_state := SmartState.IDLE
-var _smart_press_msec: int = 0
 var _smart_accum_px := Vector2.ZERO
 var _smart_cross_px: float = 0.0
 var _smart_axis_lock := SmartSculpt.SmartAxisLock.NONE
@@ -236,6 +238,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		_toggle_mouse_capture()
 		return
+
+	if kinetic_cannon_enabled and allow_weapon_fire and not _weapon_fire_lockout \
+			and (sculpt_shape == SculptShape.VERTICAL_WALL or _smart_brush_selected()) \
+			and (not require_mouse_capture_for_tools or DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED) \
+			and event.is_action_pressed(get_weapon_fire_action()) and not event.is_echo():
+		_reversal_fire_buffer = WALL_REVERSAL_CLICK_BUFFER
 
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed \
 			and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED:
@@ -534,8 +542,6 @@ func set_sculpt_shape(shape: int) -> void:
 			or (shape == SculptShape.SMART and not is_sculpt_shape_allowed(shape)):
 		return
 	_cancel_smart_brush()
-	if shape == SculptShape.SMART:
-		_reversal_fire_buffer = 0.0
 	sculpt_shape = shape
 	if _sculpt_dragging:
 		if shape in [SculptShape.FINE_BRUSH, SculptShape.VERTICAL_WALL, SculptShape.SMART]:
@@ -1023,11 +1029,10 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_handle_quick_weapons(delta, secondary)
 		_reversal_remaining = maxf(_reversal_remaining - delta, 0.0)
 		_reversal_fire_buffer = maxf(_reversal_fire_buffer - delta, 0.0)
-		if fire_pressed and not _weapon_fire_lockout and sculpt_shape == SculptShape.VERTICAL_WALL:
-			_reversal_fire_buffer = WALL_REVERSAL_CLICK_BUFFER
 		if primary_pressed and brush_enabled and sculpt_shape == SculptShape.VERTICAL_WALL and is_sculpt_shape_allowed(sculpt_shape):
 			_place_vertical_wall(hit_pos if on_sand else Vector3.INF)
-		if sculpt_shape != SculptShape.SMART and _reversal_fire_buffer > 0.0 and _can_reverse_off_wall():
+		if _reversal_fire_buffer > 0.0 and _can_reverse_off_wall():
+			_cancel_smart_brush()
 			_fire_wall_reversal(secondary)
 			return
 
@@ -1072,7 +1077,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		if weapon_id == &"sand_sculptor_gun":
 			equipment_hit = _equipment_controller.aim(self, _sand_terrain, weapon_id)
 		_update_weapon_aim(weapon_id, hit_pos if on_sand else Vector3.INF, primary, equipment_hit)
-		if not _weapon_fire_lockout:
+		if allow_weapon_fire and not _weapon_fire_lockout:
 			var shot: Dictionary
 			if weapon_id == &"kinetic_cannon":
 				if _push_pull == null:
@@ -1210,31 +1215,32 @@ func _tick_vertical_wall_recharge(delta: float) -> void:
 		_vertical_wall_recharge_remaining = 0.0
 
 
-func _place_vertical_wall(aimed_ground: Vector3) -> void:
+func _place_vertical_wall(aimed_ground: Vector3, smart_tap: bool = false) -> bool:
 	if _vertical_wall_charges == 0:
 		_set_prompt("磁墙充能中")
-		return
+		return false
 	var incoming := Vector3(velocity.x, 0.0, velocity.z)
 	var moving_fast := incoming.length_squared() >= WALL_REVERSAL_MIN_SPEED * WALL_REVERSAL_MIN_SPEED
 	var forward := _sculpt_view_forward()
 	var center := aimed_ground
 	if moving_fast:
 		forward = incoming.normalized()
-		var lead := clampf(incoming.length() * 0.20, 3.8, 7.2)
+	if moving_fast or (smart_tap and not center.is_finite()):
+		var lead := clampf(incoming.length() * 0.20, 3.8, 7.2) if moving_fast else SMART_WALL_FALLBACK_DISTANCE
 		center = _sand_terrain.clamp_world_pos_to_bounds(global_position + forward * lead, 3.2)
 		center.y = _sand_terrain.get_height_at_world_pos(center)
 	if not center.is_finite():
-		return
+		return false
 	var offset := Vector2(center.x - global_position.x, center.z - global_position.z)
 	if offset.length_squared() < 1.5 * 1.5 or (moving_fast and Vector3(offset.x, 0.0, offset.y).dot(forward) < 1.5):
-		return
+		return false
 	var wall := _sand_terrain.place_vertical_magnetic_wall(center, forward.cross(Vector3.UP))
 	if wall == null:
-		return
+		return false
 	if _vertical_wall_charges == MAX_VERTICAL_WALL_CHARGES:
 		_vertical_wall_recharge_remaining = VERTICAL_WALL_RECHARGE_TIME
 	_vertical_wall_charges -= 1
-	if moving_fast:
+	if moving_fast and kinetic_cannon_enabled:
 		_reversal_wall = wall
 		_reversal_incoming_velocity = incoming
 		_reversal_remaining = WALL_REVERSAL_WINDOW
@@ -1242,6 +1248,7 @@ func _place_vertical_wall(aimed_ground: Vector3) -> void:
 	sculpt_committed.emit(SculptShape.VERTICAL_WALL, false)
 	if _sound_manager != null:
 		_sound_manager.play_deploy()
+	return true
 
 
 func _can_reverse_off_wall() -> bool:
@@ -1294,18 +1301,18 @@ func _begin_smart_brush() -> void:
 	_stop_brush_effects()
 	_clear_weapon_aim()
 	_smart_state = SmartState.PENDING
-	_smart_press_msec = Time.get_ticks_msec()
 	_smart_default_intent = _get_smart_default_intent()
 	_smart_intent = _smart_default_intent
 
 
 func _step_smart_brush(held: bool) -> void:
 	if _smart_state == SmartState.PENDING:
-		var elapsed := Time.get_ticks_msec() - _smart_press_msec
-		if not held and elapsed <= SmartSculpt.TAP_MAX_MS and _smart_accum_px.length() < SmartSculpt.DEADZONE_PX:
-			_commit_smart_brush()
-			return
-		if elapsed < SmartSculpt.HOLD_PROMOTE_MS and _smart_accum_px.length() < SmartSculpt.DEADZONE_PX:
+		if _smart_accum_px.length() < SmartSculpt.DEADZONE_PX:
+			if not held:
+				var aim := _smart_aim_ground
+				_cancel_smart_brush()
+				if _place_vertical_wall(aim, true):
+					smart_sculpt_committed.emit(SmartSculpt.SmartIntent.VERTICAL_WALL, false)
 			return
 		_smart_state = SmartState.DRAGGING
 		sculpt_preview_changed.emit(true)
@@ -1361,7 +1368,7 @@ func _handle_smart_mouse_motion(relative: Vector2) -> bool:
 	return true
 
 
-func _solve_smart_brush() -> Dictionary:
+func _solve_smart_brush(strafe: float) -> Dictionary:
 	var p0 := global_position
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var speed := horizontal.length()
@@ -1371,7 +1378,7 @@ func _solve_smart_brush() -> Dictionary:
 	if _smart_axis_lock == SmartSculpt.SmartAxisLock.HORIZONTAL_ARC:
 		_smart_intent = SmartSculpt.SmartIntent.ARC_WALL
 		var wall := SmartSculpt.compute_adaptive_wall_params(p0, speed, fwd, _smart_wall_curve,
-			Input.get_axis("move_left", "move_right"), sculpt_wall_height, _sand_terrain, 1.05, _smart_aim_ground)
+			strafe, sculpt_wall_height, _sand_terrain, 1.05, _smart_aim_ground)
 		_smart_wall_curve = clampf(_smart_wall_curve, -wall.curve_max, wall.curve_max)
 		return wall
 
@@ -1408,7 +1415,7 @@ func _update_smart_preview(releasing: bool = false) -> Dictionary:
 	var now := Time.get_ticks_msec()
 	if not releasing and not _smart_last_solution.is_empty() and now - _smart_preview_msec < 50:
 		return _smart_last_solution
-	var solution := _solve_smart_brush()
+	var solution := _solve_smart_brush(Input.get_axis("move_left", "move_right"))
 	solution["intent"] = _smart_intent
 	_smart_preview_msec = now
 	if not _smart_preview_moved(solution):
@@ -1417,15 +1424,7 @@ func _update_smart_preview(releasing: bool = false) -> Dictionary:
 		solution["cell_count"] = _smart_last_solution.cell_count
 		return solution
 
-	var preview: Dictionary = {}
-	if not solution.get("valid", false) or solution.get("blocked_by_hardened", false):
-		_sand_terrain.clear_sculpt_preview()
-	elif _smart_intent == SmartSculpt.SmartIntent.ARC_WALL:
-		preview = _sand_terrain.preview_sculpt_wall(solution.points, sculpt_wall_height, 1.05)
-	elif _smart_intent == SmartSculpt.SmartIntent.CATCH_RAMP:
-		preview = _sand_terrain.preview_sculpt_ramp(solution.tip, solution.start, solution.target_top_y, solution.half_width)
-	else:
-		preview = _sand_terrain.preview_sculpt_ramp(solution.start, solution.tip, solution.target_top_y, solution.half_width)
+	var preview := _preview_smart_solution(solution)
 	solution["cell_count"] = preview.get("cell_count", 0)
 	_smart_last_solution = solution
 	if _smart_state == SmartState.DRAGGING and solution.cell_count > 0:
@@ -1435,6 +1434,18 @@ func _update_smart_preview(releasing: bool = false) -> Dictionary:
 	elif solution.cell_count == 0:
 		_sand_terrain.clear_sculpt_trajectory()
 	return solution
+
+
+func _preview_smart_solution(solution: Dictionary) -> Dictionary:
+	if not solution.get("valid", false) or solution.get("blocked_by_hardened", false):
+		_sand_terrain.clear_sculpt_preview()
+		return {}
+	match _smart_intent:
+		SmartSculpt.SmartIntent.ARC_WALL:
+			return _sand_terrain.preview_sculpt_wall(solution.points, sculpt_wall_height, 1.05)
+		SmartSculpt.SmartIntent.CATCH_RAMP:
+			return _sand_terrain.preview_sculpt_ramp(solution.tip, solution.start, solution.target_top_y, solution.half_width)
+	return _sand_terrain.preview_sculpt_ramp(solution.start, solution.tip, solution.target_top_y, solution.half_width)
 
 
 func _smart_preview_moved(solution: Dictionary) -> bool:
@@ -1455,15 +1466,18 @@ func _smart_preview_moved(solution: Dictionary) -> bool:
 
 func _commit_smart_brush() -> void:
 	var solution := _update_smart_preview(true)
+	var intent: int = solution.intent
+	var adjusted := _smart_axis_lock != SmartSculpt.SmartAxisLock.NONE
+	var points: PackedVector3Array = solution.get("points", PackedVector3Array())
+	var tip: Vector3 = solution.get("tip", points[-1] if not points.is_empty() else global_position)
 	var result := _sand_terrain.commit_sculpt_preview(solution.get("immediate", false))
 	_cancel_smart_brush()
 	if result.cell_count == 0:
 		target_prompt_changed.emit("钢化区域无法塑形")
 		return
-	var points: PackedVector3Array = solution.get("points", PackedVector3Array())
-	var tip: Vector3 = solution.get("tip", points[-1] if not points.is_empty() else global_position)
 	sand_raised.emit(tip)
 	sculpt_committed.emit(SculptShape.SMART, false)
+	smart_sculpt_committed.emit(intent, adjusted)
 
 
 func _cancel_smart_brush() -> void:
@@ -1471,7 +1485,6 @@ func _cancel_smart_brush() -> void:
 	if was_dragging and _sand_terrain != null:
 		_sand_terrain.clear_sculpt_preview()
 	_smart_state = SmartState.IDLE
-	_smart_press_msec = 0
 	_smart_accum_px = Vector2.ZERO
 	_smart_cross_px = 0.0
 	_smart_axis_lock = SmartSculpt.SmartAxisLock.NONE
@@ -1500,11 +1513,10 @@ func _smart_intent_color(intent: int) -> Color:
 func get_smart_brush_hud_state() -> Dictionary:
 	var active := _smart_brush_selected()
 	var dragging := active and _smart_state == SmartState.DRAGGING
-	var ready_intent := _get_smart_default_intent() if active and not dragging else _smart_default_intent
-	var intent := _smart_intent if dragging else ready_intent
-	var ready_text := "反坡接落" if ready_intent == SmartSculpt.SmartIntent.CATCH_RAMP else "正坡待命"
+	var intent := _smart_intent if dragging else SmartSculpt.SmartIntent.VERTICAL_WALL
+	var ready_text := "点按放磁墙"
 	var label := ready_text
-	var icon := "↗"
+	var icon := "▥"
 	var sol := _smart_last_solution
 	match intent:
 		SmartSculpt.SmartIntent.ARC_WALL:
@@ -1518,6 +1530,8 @@ func get_smart_brush_hud_state() -> Dictionary:
 				var height: float = sol.catch_height
 				label += " · %.1fm (%.0f°)" % [height, rad_to_deg(atan(height * SmartSculpt.CATCH_S_SLOPE_COEFF))]
 		SmartSculpt.SmartIntent.LAUNCH_RAMP:
+			icon = "↗"
+			label = "正坡起跳"
 			if dragging and sol.has("height"):
 				var height: float = sol.height
 				label = "正坡起跳 · %.1fm (%.0f°)" % [height, rad_to_deg(atan2(height, SCULPT_RAMP_LENGTH))]
@@ -2036,11 +2050,11 @@ func get_mag_field_center() -> Vector3:
 
 
 func get_weapon_aim_hint() -> Dictionary:
-	if _smart_brush_selected() and _smart_state == SmartState.DRAGGING:
+	if _smart_brush_selected() and _smart_state == SmartState.DRAGGING and not _can_reverse_off_wall():
 		var smart := get_smart_brush_hud_state()
 		return {"text": smart.icon + " " + smart.label, "crosshair": "+", "color": smart.color}
-	if sculpt_shape != SculptShape.SMART and _can_reverse_off_wall():
-		return {"text": "左键 · 反向跳", "crosshair": "◎", "color": EquipmentController.GOLD}
+	if _can_reverse_off_wall():
+		return {"text": "左键 · 碎墙反跳", "crosshair": "◎", "color": EquipmentController.GOLD}
 	if is_mag_tethering():
 		return {"text": "磁力牵引 · 松开 E 脱离", "crosshair": "◇", "color": EquipmentController.CYAN}
 	if is_mag_field_active():

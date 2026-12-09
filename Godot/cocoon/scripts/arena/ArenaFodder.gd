@@ -118,6 +118,8 @@ func _ready() -> void:
 	col.position = Vector3.UP * cap.height * 0.5
 	add_child(col)
 
+	if DisplayServer.get_name() == "headless":
+		return
 	match archetype:
 		Archetype.HEAVY:
 			_visuals = ArenaModels.build_heavy_beetle(self)
@@ -129,7 +131,7 @@ func _ready() -> void:
 	_legs = _visuals.get("legs", [])
 
 	_core_color = _core_mat.emission
-	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), false)
+	refresh_health_display()
 
 
 func is_physics_impact_active() -> bool:
@@ -507,17 +509,21 @@ func _check_player_contact() -> void:
 		player_hit.emit(_player, 2.0, away * 1.8 + Vector3(0.0, 0.6, 0.0))
 
 
+func refresh_health_display() -> void:
+	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), false)
+
+
 func take_damage(amount: float, kill_tag: String = "击杀", knockback: Vector3 = Vector3.ZERO, _ignore_armor: bool = false, dmg_type: int = ArenaVFX.DamageType.PHYSICAL, show_number: bool = true) -> void:
 	if _dead:
 		return
-	if show_number and amount >= 1.0:
+	if show_number and amount >= 1.0 and not _visuals.is_empty():
 		ArenaVFX.spawn_damage_number(get_parent(), global_position + Vector3(0.0, 1.45, 0.0), amount, dmg_type, amount >= 45.0)
 	hp = maxf(hp - amount, 0.0)
 	if knockback.length_squared() > 0.01:
 		velocity += knockback
 		_pre_step_velocity = velocity
 		_impulse_lock_timer = maxf(_impulse_lock_timer, 0.45)
-	ArenaModels.update_overhead_bars(_visuals, hp / maxf(max_hp, 1.0), false)
+	refresh_health_display()
 	if hp <= 0.0:
 		_die(kill_tag)
 
@@ -526,6 +532,7 @@ func _die(kill_tag: String) -> void:
 	if _dead:
 		return
 	_dead = true
-	ArenaVFX.spawn_shockwave_ring(get_parent(), global_position + Vector3(0.0, 0.3, 0.0), 1.8, Color(1.0, 0.56, 0.22), 0.25)
+	if not _visuals.is_empty():
+		ArenaVFX.spawn_shockwave_ring(get_parent(), global_position + Vector3(0.0, 0.3, 0.0), 1.8, Color(1.0, 0.56, 0.22), 0.25)
 	died.emit(self, global_position, kill_tag, 8, 0.42)
 	queue_free()

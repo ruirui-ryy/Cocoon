@@ -1,10 +1,8 @@
 extends RefCounted
 
-enum SmartIntent { LAUNCH_RAMP, CATCH_RAMP, ARC_WALL }
+enum SmartIntent { LAUNCH_RAMP, CATCH_RAMP, ARC_WALL, VERTICAL_WALL }
 enum SmartAxisLock { NONE, VERTICAL_RAMP, HORIZONTAL_ARC }
 
-const TAP_MAX_MS := 160
-const HOLD_PROMOTE_MS := 140
 const DEADZONE_PX := 18.0
 const AXIS_RATIO := 1.25
 const SWITCH_PX := 56.0

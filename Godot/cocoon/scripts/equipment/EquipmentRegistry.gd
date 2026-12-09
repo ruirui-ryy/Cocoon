@@ -22,7 +22,7 @@ const CATALOG := {
 	},
 	&"brush_smart": {
 		"category": Category.BRUSH, "name": "智能笔刷", "color": Color(0.32, 0.94, 1.0), "shapes": [4],
-		"role": "意图自适应 · 右键", "short_desc": "点按自动接坡 / 起跳\n按住十字拖拽调坡与 135° 弧墙",
+		"role": "意图自适应 · 右键", "short_desc": "点按放垂直磁墙\n按住十字拖拽调坡与 135° 弧墙",
 	},
 	&"brush_manual": {
 		"category": Category.BRUSH, "name": "手动笔刷组", "color": Color(1.0, 0.76, 0.28), "shapes": [0, 1, 3],

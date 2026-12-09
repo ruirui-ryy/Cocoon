@@ -1,5 +1,6 @@
 extends Node3D
 
+const Fighter = preload("res://scripts/pvp/PvPPlayer.gd")
 const Presets = preload("res://scripts/pvp/PvPMapPresets.gd")
 const NetworkTerrain = preload("res://scripts/pvp/PvPTerrainSync.gd")
 const SUNSET_PATH := "res://assets/hdri/qwantani_sunset_puresky_2k.hdr"
@@ -12,6 +13,10 @@ var overlook: Camera3D
 var core_material: StandardMaterial3D
 var authoritative := false
 var _render_world := true
+var fodder: Array[ArenaFodder] = []
+var boost_centers: PackedVector3Array = PackedVector3Array()
+var _boost_rings: Array[Node3D] = []
+var _fodder_rows: Array = []
 
 var basalt := _material(Color(0.095, 0.075, 0.08), 0.1)
 var steel := _material(Color(0.29, 0.20, 0.13), 0.64)
@@ -39,12 +44,122 @@ func _ready() -> void:
 	terrain.set_physics_process(false)
 	terrain.restore_preset(authoritative)
 	_make_perimeter()
+	_build_boost_points()
 	if mode == Presets.RING:
 		_build_ring()
 	else:
 		_build_foundry()
+	_build_side_route_cover()
 	if _render_world:
 		_make_core()
+
+
+func _build_boost_points() -> void:
+	for point in preset.boost_points():
+		var at := Vector3(point.x, 0, point.y)
+		at.y = preset.elevation(point.x, point.y) + 0.9
+		boost_centers.append(at)
+		if not _render_world:
+			continue
+		var ring := MeshInstance3D.new()
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = 1.86
+		mesh.outer_radius = 2.25
+		ring.mesh = mesh
+		ring.position = at
+		ring.material_override = _material(Color(0.30, 1.0, 0.47), 0.25, 2.0)
+		add_child(ring)
+		_boost_rings.append(ring)
+
+
+func update_boost_points() -> void:
+	for index in boost_centers.size():
+		var at := boost_centers[index]
+		at.y = terrain.get_height_at_world_pos(at) + 0.9
+		boost_centers[index] = at
+		if _render_world:
+			_boost_rings[index].position = at
+
+
+func reset_fodder() -> void:
+	for bug in fodder:
+		if is_instance_valid(bug):
+			remove_child(bug)
+			bug.queue_free()
+	fodder.clear()
+	_fodder_rows.clear()
+	for point in preset.fodder_points():
+		var bug := ArenaFodder.new()
+		bug.setup(terrain, null, null)
+		bug.position = Vector3(point.x, preset.elevation(point.x, point.y) + 0.12, point.y)
+		add_child(bug)
+		bug.set_physics_process(false)
+		# Leave character collision prediction independent of the neutral mobs.
+		bug.collision_mask = 3 if authoritative else 0
+		if not authoritative:
+			bug.collision_layer = 0
+		bug.hide()
+		fodder.append(bug)
+
+
+func advance_fodder(fighters: Array[Fighter], delta: float) -> void:
+	for bug in fodder:
+		if not is_instance_valid(bug) or bug.is_queued_for_deletion():
+			continue
+		var target: Fighter
+		var nearest := 25.0 * 25.0
+		for fighter in fighters:
+			if fighter.health <= 0 or not fighter.connected:
+				continue
+			var distance := bug.global_position.distance_squared_to(fighter.global_position)
+			if distance < nearest:
+				nearest = distance
+				target = fighter
+		bug.show()
+		bug.set_target(target)
+		bug._physics_process(delta)
+
+
+func fodder_snapshot() -> Array:
+	var rows: Array = []
+	for bug in fodder:
+		if is_instance_valid(bug) and not bug.is_queued_for_deletion() and bug.visible:
+			rows.append([bug.position, bug.rotation.y, bug.hp])
+		else:
+			rows.append([])
+	return rows
+
+
+func apply_fodder_snapshot(rows: Array) -> void:
+	for index in mini(rows.size(), fodder.size()):
+		var bug := fodder[index]
+		var row: Array = rows[index]
+		if row.is_empty():
+			if bug.visible and _render_world:
+				ArenaVFX.spawn_shockwave_ring(self, bug.position, 1.8, Color(1.0, 0.56, 0.22), 0.25)
+			bug.hide()
+			continue
+		if not bug.visible:
+			bug.position = row[0]
+			bug.rotation.y = row[1]
+			bug.show()
+		if not is_equal_approx(bug.hp, row[2]):
+			bug.hp = row[2]
+			bug.refresh_health_display()
+	_fodder_rows = rows
+
+
+func render_fodder(delta: float) -> void:
+	if authoritative:
+		return
+	var blend := 1.0 - exp(-20.0 * delta)
+	for index in mini(_fodder_rows.size(), fodder.size()):
+		var row: Array = _fodder_rows[index]
+		if row.is_empty():
+			continue
+		var bug := fodder[index]
+		bug.position = bug.position.lerp(row[0], blend)
+		bug.rotation.y = lerp_angle(bug.rotation.y, row[1], blend)
 
 
 func _setup_environment() -> void:
@@ -111,6 +226,15 @@ func _build_foundry() -> void:
 		for z: float in [-11.5, 11.5]:
 			_box(Vector3(side * 62, 12.1, z), Vector3(9, 0.16, 0.28), cyan, false)
 			_box(Vector3(side * 67, 12.3, z), Vector3(2.2, 4.4, 3.0), steel)
+
+
+func _build_side_route_cover() -> void:
+	var x := 33.0 if mode == Presets.FOUNDRY else 22.0
+	var z := preset.side_route_z(x) - (4.9 if mode == Presets.FOUNDRY else 4.2)
+	for side: float in [-1.0, 1.0]:
+		for lane: float in [-1.0, 1.0]:
+			var ground := preset.elevation(side * x, lane * z)
+			_box(Vector3(side * x, ground + 1.05, lane * z), Vector3(3.5, 3.1, 1.4), basalt)
 
 
 func _ramp(start: Vector3, finish: Vector3, width: float) -> void:

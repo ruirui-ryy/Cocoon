@@ -96,7 +96,7 @@ func collect_changes() -> Dictionary:
 
 	var walls: Array = []
 	for id in _wall_order.duplicate():
-		var wall := _wall_ids[id] as VerticalMagneticWall
+		var wall = _wall_ids[id]
 		if not is_instance_valid(wall) or wall.is_queued_for_deletion():
 			_wall_ids.erase(id)
 			_wall_order.erase(id)
