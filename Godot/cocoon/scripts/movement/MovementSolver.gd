@@ -89,13 +89,41 @@ static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_
 			var direction: Vector3 = (forward * cos(angle) + lateral.normalized() * sin(angle)).normalized()
 			tangent = direction * (speed * maxf(1.0 - cfg.slide_carve_scrub * strength * delta, 0.0))
 
+	var slope_deg: float = slope_angle_deg(n)
+	var mag_boost_kind: String = ""
+	var mag_boost_active: bool = false
+	if on_magnetized and tangent.length() > 0.35:
+		var cur_speed: float = tangent.length()
+		var fwd: Vector3 = tangent / cur_speed
+		var boost_accel: float = 0.0
+		var soft_cap: float = cfg.mag_boost_soft_cap
+		if on_mag_curve and cfg.mag_curve_boost > 0.0:
+			mag_boost_kind = "mag_curve"
+			boost_accel = cfg.mag_curve_boost
+		elif slope_deg >= 7.5:
+			if tangent.y > 0.35 and cfg.mag_ramp_uphill_boost > 0.0:
+				mag_boost_kind = "ramp_up"
+				var uphill_gravity: float = maxf(-project_onto_plane(gravity, n).dot(fwd), 0.0)
+				boost_accel = cfg.mag_ramp_uphill_boost + uphill_gravity
+			elif tangent.y < -0.35 and cfg.mag_ramp_downhill_boost > 0.0:
+				mag_boost_kind = "ramp_down"
+				boost_accel = cfg.mag_ramp_downhill_boost
+				soft_cap = cfg.mag_boost_soft_cap + 6.0
+		if not mag_boost_kind.is_empty():
+			var headroom: float = clampf((soft_cap - cur_speed) / 6.0, 0.0, 1.0)
+			if headroom > 0.01:
+				tangent += fwd * (boost_accel * headroom * delta)
+				mag_boost_active = true
+
 	tangent = tangent.limit_length(cfg.slide_max_speed_safety)
 	return {
 		"velocity": tangent,
 		"tangent_speed": tangent.length(),
-		"slope_angle_deg": slope_angle_deg(n),
+		"slope_angle_deg": slope_deg,
 		"accel_signed": (tangent.length() - initial_speed) / maxf(delta, 0.0001),
 		"friction_decel": decel,
+		"mag_boost_kind": mag_boost_kind,
+		"mag_boost_active": mag_boost_active,
 	}
 
 

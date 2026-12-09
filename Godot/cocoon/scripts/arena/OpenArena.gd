@@ -2,6 +2,7 @@ extends Node3D
 
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
 const UserSettings = preload("res://scripts/ui/UserSettings.gd")
+const SPEED_LINES_SHADER = preload("res://shaders/speed_lines.gdshader")
 const BUG_MAX_COUNT := 36
 const BUG_INITIAL_COUNT := 12
 const BUG_RESPAWN_INTERVAL := 1.4
@@ -91,6 +92,17 @@ var _mag_friction_slider: HSlider
 var _mag_friction_value_label: Label
 var _loose_friction_slider: HSlider
 var _loose_friction_value_label: Label
+var _mag_uphill_slider: HSlider
+var _mag_uphill_value_label: Label
+var _mag_downhill_slider: HSlider
+var _mag_downhill_value_label: Label
+var _mag_curve_boost_slider: HSlider
+var _mag_curve_boost_value_label: Label
+var _mag_soft_cap_slider: HSlider
+var _mag_soft_cap_value_label: Label
+var _mag_speed_lines_mat: ShaderMaterial
+var _mag_speed_lines_intensity: float = 0.0
+var _mag_boost_badge: Label
 var _bug_rate_scale: float = BUG_DEFAULT_RATE_SCALE
 
 var _map_badge: Label
@@ -754,6 +766,16 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud.add_child(root)
 
+	var speed_lines := ColorRect.new()
+	speed_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	speed_lines.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_mag_speed_lines_mat = ShaderMaterial.new()
+	_mag_speed_lines_mat.shader = SPEED_LINES_SHADER
+	_mag_speed_lines_mat.set_shader_parameter("intensity", 0.0)
+	_mag_speed_lines_mat.set_shader_parameter("line_color", Color(0.32, 0.95, 1.0, 0.58))
+	speed_lines.material = _mag_speed_lines_mat
+	root.add_child(speed_lines)
+
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.position = Vector2(18, 18)
@@ -790,6 +812,14 @@ func _build_hud() -> void:
 	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
 	_boost_aim_hint.offset_top = 18.0
 	_boost_aim_hint.hide()
+	_mag_boost_badge = _label(root, "", 16, CYAN)
+	_mag_boost_badge.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_mag_boost_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mag_boost_badge.add_theme_constant_override("outline_size", 5)
+	_mag_boost_badge.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
+	_mag_boost_badge.offset_bottom += 44.0 - _mag_boost_badge.offset_top
+	_mag_boost_badge.offset_top = 44.0
+	_mag_boost_badge.hide()
 	var hint := _label(root, "左键主武器 · Q 钢化 · 按住 E 磁牵引 · 右键智能塑形(点按自动/拖拽调坡弯墙) · 1–3 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
@@ -906,7 +936,7 @@ func _build_console_panel() -> void:
 	var pages := MarginContainer.new()
 	pages.custom_minimum_size = Vector2(700, 440)
 	rows.add_child(pages)
-	var battlefield := _add_console_page(pages, false)
+	var battlefield := _add_console_page(pages, true)
 	_bug_rate_value_label = Label.new()
 	_bug_rate_slider = _add_console_slider(battlefield, "噬铁虫刷新速率", _bug_rate_value_label, 0.0, 4.0, 0.1)
 	_bug_rate_slider.set_value_no_signal(_bug_rate_scale)
@@ -932,6 +962,36 @@ func _build_console_panel() -> void:
 	_loose_friction_slider.set_value_no_signal(_player.movement_config.slide_friction_loose)
 	_loose_friction_slider.value_changed.connect(func(value: float) -> void:
 		_player.movement_config.slide_friction_loose = value
+		_refresh_console_labels()
+	)
+	battlefield.add_child(HSeparator.new())
+	_label(battlefield, "磁轨加速（磁坡 / 磁弧墙）", 16, CYAN)
+	_mag_uphill_value_label = Label.new()
+	_mag_uphill_slider = _add_console_slider(battlefield, "磁坡上坡助推", _mag_uphill_value_label, 0.0, 30.0, 0.5)
+	_mag_uphill_slider.set_value_no_signal(_player.movement_config.mag_ramp_uphill_boost)
+	_mag_uphill_slider.value_changed.connect(func(value: float) -> void:
+		_player.movement_config.mag_ramp_uphill_boost = value
+		_refresh_console_labels()
+	)
+	_mag_downhill_value_label = Label.new()
+	_mag_downhill_slider = _add_console_slider(battlefield, "磁坡下坡助推", _mag_downhill_value_label, 0.0, 24.0, 0.5)
+	_mag_downhill_slider.set_value_no_signal(_player.movement_config.mag_ramp_downhill_boost)
+	_mag_downhill_slider.value_changed.connect(func(value: float) -> void:
+		_player.movement_config.mag_ramp_downhill_boost = value
+		_refresh_console_labels()
+	)
+	_mag_curve_boost_value_label = Label.new()
+	_mag_curve_boost_slider = _add_console_slider(battlefield, "磁弧墙助推", _mag_curve_boost_value_label, 0.0, 26.0, 0.5)
+	_mag_curve_boost_slider.set_value_no_signal(_player.movement_config.mag_curve_boost)
+	_mag_curve_boost_slider.value_changed.connect(func(value: float) -> void:
+		_player.movement_config.mag_curve_boost = value
+		_refresh_console_labels()
+	)
+	_mag_soft_cap_value_label = Label.new()
+	_mag_soft_cap_slider = _add_console_slider(battlefield, "磁轨助推软上限", _mag_soft_cap_value_label, 14.0, 42.0, 1.0)
+	_mag_soft_cap_slider.set_value_no_signal(_player.movement_config.mag_boost_soft_cap)
+	_mag_soft_cap_slider.value_changed.connect(func(value: float) -> void:
+		_player.movement_config.mag_boost_soft_cap = value
 		_refresh_console_labels()
 	)
 	_build_weapon_controls(_add_console_page(pages, true))
@@ -1107,6 +1167,14 @@ func _reset_console_defaults() -> void:
 	_player.movement_config.slide_friction_loose = _player.movement_config.DEFAULTS.slide_friction_loose
 	_mag_friction_slider.set_value_no_signal(_player.movement_config.slide_friction_magnetized)
 	_loose_friction_slider.set_value_no_signal(_player.movement_config.slide_friction_loose)
+	_player.movement_config.mag_ramp_uphill_boost = _player.movement_config.DEFAULTS.mag_ramp_uphill_boost
+	_player.movement_config.mag_ramp_downhill_boost = _player.movement_config.DEFAULTS.mag_ramp_downhill_boost
+	_player.movement_config.mag_curve_boost = _player.movement_config.DEFAULTS.mag_curve_boost
+	_player.movement_config.mag_boost_soft_cap = _player.movement_config.DEFAULTS.mag_boost_soft_cap
+	_mag_uphill_slider.set_value_no_signal(_player.movement_config.mag_ramp_uphill_boost)
+	_mag_downhill_slider.set_value_no_signal(_player.movement_config.mag_ramp_downhill_boost)
+	_mag_curve_boost_slider.set_value_no_signal(_player.movement_config.mag_curve_boost)
+	_mag_soft_cap_slider.set_value_no_signal(_player.movement_config.mag_boost_soft_cap)
 	if _console_tab == 2:
 		_player.get_equipment_loadout().reset_defaults()
 	ArenaPhysicsConfig.reset_defaults()
@@ -1140,6 +1208,10 @@ func _refresh_console_labels() -> void:
 	_bug_max_value_label.text = str(_bug_max_count)
 	_mag_friction_value_label.text = "%.2f" % _player.movement_config.slide_friction_magnetized
 	_loose_friction_value_label.text = "%.2f" % _player.movement_config.slide_friction_loose
+	_mag_uphill_value_label.text = "%.1f" % _player.movement_config.mag_ramp_uphill_boost
+	_mag_downhill_value_label.text = "%.1f" % _player.movement_config.mag_ramp_downhill_boost
+	_mag_curve_boost_value_label.text = "%.1f" % _player.movement_config.mag_curve_boost
+	_mag_soft_cap_value_label.text = "%.0f m/s" % _player.movement_config.mag_boost_soft_cap
 	_explosion_strength_label.text = "%.1f m/s" % ArenaPhysicsConfig.explosion_boost_strength
 	_explosion_radius_label.text = "%.1f m" % ArenaPhysicsConfig.explosion_boost_radius
 	_explosion_steer_label.text = "%.0f%%" % (ArenaPhysicsConfig.explosion_boost_steer_blend * 100.0)
@@ -1236,7 +1308,25 @@ func _update_hud() -> void:
 				brush_name = "正坡 %.1fm (%.0f°) · 起跳" % [height, slope_deg]
 		else:
 			brush_name = "磁坡 %.0f m · 按住右键上调正坡 / 下调反坡" % Player.SCULPT_RAMP_LENGTH
-	_speed.text = "%.1f m/s  %s  ·  %s%s" % [_player.velocity.length(), state, brush_name, slowmo]
+	var mag_boost_active := bool(data.get("mag_boost_active", false)) and not _paused and not _console_open
+	var mag_boost_kind := str(data.get("mag_boost_kind", ""))
+	var target_lines := 0.68 if mag_boost_active else 0.0
+	_mag_speed_lines_intensity = move_toward(_mag_speed_lines_intensity, target_lines, 0.12)
+	if _mag_speed_lines_mat != null:
+		_mag_speed_lines_mat.set_shader_parameter("intensity", _mag_speed_lines_intensity)
+	if mag_boost_active:
+		match mag_boost_kind:
+			"ramp_up": _mag_boost_badge.text = "▲ 磁坡弹射"
+			"ramp_down": _mag_boost_badge.text = "▼ 磁坡俯冲"
+			"mag_curve": _mag_boost_badge.text = "↻ 磁轨加速"
+			_: _mag_boost_badge.text = ""
+		_mag_boost_badge.visible = not _mag_boost_badge.text.is_empty()
+	else:
+		_mag_boost_badge.hide()
+
+	var boost_arrow := " »" if mag_boost_active else ""
+	_speed.text = "%.1f m/s%s  %s  ·  %s%s" % [_player.velocity.length(), boost_arrow, state, brush_name, slowmo]
+	_speed.add_theme_color_override("font_color", CYAN if mag_boost_active else Color.WHITE)
 	if not _magnet_pads.is_empty():
 		var active_pads := 0
 		for pad in _magnet_pads:

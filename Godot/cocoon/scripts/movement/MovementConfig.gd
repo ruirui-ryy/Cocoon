@@ -41,6 +41,10 @@ const DEFAULTS := {
 	"mag_curve_adhesion": 24.0,
 	"mag_curve_gravity_scale": 0.85,
 	"mag_curve_camera_roll_deg": 10.0,
+	"mag_ramp_uphill_boost": 14.0,
+	"mag_ramp_downhill_boost": 8.0,
+	"mag_curve_boost": 11.0,
+	"mag_boost_soft_cap": 29.0,
 }
 
 var enable_gravity_slide: bool = DEFAULTS.enable_gravity_slide
@@ -85,6 +89,10 @@ var mag_curve_min_speed: float = DEFAULTS.mag_curve_min_speed
 var mag_curve_adhesion: float = DEFAULTS.mag_curve_adhesion
 var mag_curve_gravity_scale: float = DEFAULTS.mag_curve_gravity_scale
 var mag_curve_camera_roll_deg: float = DEFAULTS.mag_curve_camera_roll_deg
+var mag_ramp_uphill_boost: float = DEFAULTS.mag_ramp_uphill_boost
+var mag_ramp_downhill_boost: float = DEFAULTS.mag_ramp_downhill_boost
+var mag_curve_boost: float = DEFAULTS.mag_curve_boost
+var mag_boost_soft_cap: float = DEFAULTS.mag_boost_soft_cap
 
 
 func reset_defaults() -> void:

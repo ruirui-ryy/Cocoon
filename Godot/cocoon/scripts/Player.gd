@@ -114,6 +114,8 @@ var _slide_kick_cooldown: float = 0.0
 var _slope_deg: float = 0.0
 var _surface_kind: String = "air"
 var _accel_signed: float = 0.0
+var _mag_boost_kind: String = ""
+var _mag_boost_active: bool = false
 var _last_landing_retention: float = 0.0
 var _last_landing_speed_in: float = 0.0
 var _last_landing_speed_out: float = 0.0
@@ -470,6 +472,8 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	_slope_deg = 0.0
 	_surface_kind = "air"
 	_accel_signed = 0.0
+	_mag_boost_kind = ""
+	_mag_boost_active = false
 	_carve_roll = 0.0
 	floor_snap_length = 0.25
 	_end_magnetic_lift()
@@ -510,6 +514,8 @@ func get_movement_telemetry() -> Dictionary:
 		"on_floor": _was_on_floor,
 		"on_mag_curve": _on_mag_curve,
 		"accel_signed": _accel_signed,
+		"mag_boost_kind": _mag_boost_kind,
+		"mag_boost_active": _mag_boost_active,
 		"sculpt_shape": sculpt_shape,
 		"air_origin_kind": _air_origin_kind,
 		"last_launch_speed": _last_launch_speed,
@@ -691,6 +697,8 @@ func _handle_movement(delta: float) -> void:
 		cfg.slide_carve_rate = original_carve_rate
 		velocity = slide.velocity
 		_accel_signed = slide.accel_signed
+		_mag_boost_kind = str(slide.get("mag_boost_kind", ""))
+		_mag_boost_active = bool(slide.get("mag_boost_active", false))
 		var right: Vector3 = velocity.normalized().cross(n)
 		_carve_roll = -deg_to_rad(4.5) * clampf(steer.dot(right), -1.0, 1.0)
 		if _on_mag_curve or _slope_deg > 22.0:
@@ -698,12 +706,16 @@ func _handle_movement(delta: float) -> void:
 	elif on_floor_now:
 		velocity = MovementSolverScript.step_ground_run(solver_velocity, n, move_dir, slide_held, cfg, delta, run_speed_override)
 		_accel_signed = (velocity.length() - tangent_speed) / maxf(delta, 0.0001)
+		_mag_boost_kind = ""
+		_mag_boost_active = false
 	else:
 		var original_air_accel: float = cfg.air_accel
 		cfg.air_accel *= control_mult
 		velocity = MovementSolverScript.step_air(velocity, move_dir, cfg, delta, run_speed_override)
 		cfg.air_accel = original_air_accel
 		_accel_signed = 0.0
+		_mag_boost_kind = ""
+		_mag_boost_active = false
 
 	if on_surface_now:
 		velocity = solver_basis.inverse() * velocity
@@ -1735,7 +1747,8 @@ func _update_camera_feel(delta: float) -> void:
 	head.position.y = lerpf(head.position.y, target_eye_y, 1.0 - exp(-12.0 * delta))
 	var target_fov: float = lerpf(75.0, 94.0, clampf((velocity.length() - 10.0) / 22.0, 0.0, 1.0))
 	var launch_fov_bonus: float = 5.5 if not _was_on_floor and _air_origin_kind == "launch" else 0.0
-	target_fov += launch_fov_bonus + _cam_kick_fov
+	var mag_fov_bonus: float = 3.5 if _mag_boost_active else 0.0
+	target_fov += launch_fov_bonus + mag_fov_bonus + _cam_kick_fov
 	if kinetic_cannon_enabled:
 		head.rotation.x = lerpf(head.rotation.x, _pitch + _cam_kick_pitch, 1.0 - exp(-18.0 * delta))
 		var recoil_decay := exp(-15.0 * delta)
@@ -1807,12 +1820,17 @@ func _update_slide_sparks() -> void:
 	if _slide_sparks == null:
 		return
 	var speed: float = velocity.length()
-	var active: bool = not _movement_frozen and (_was_on_floor or _on_mag_curve) and (_is_sliding or speed > 13.0) and speed > 7.0
+	var min_spark_speed: float = 4.0 if _mag_boost_active else 7.0
+	var active: bool = not _movement_frozen and (_was_on_floor or _on_mag_curve) and (_is_sliding or speed > 13.0) and speed > min_spark_speed
 	_slide_sparks.emitting = active
 	if not active:
 		return
 	var is_mag: bool = _on_mag_curve or _surface_kind == "magnetized"
-	if is_mag:
+	if _mag_boost_active:
+		_slide_spark_mat.albedo_color = Color(0.70, 0.99, 1.0)
+		_slide_spark_mat.emission = Color(0.32, 0.96, 1.0)
+		_slide_spark_mat.emission_energy_multiplier = 4.5
+	elif is_mag:
 		_slide_spark_mat.albedo_color = Color(0.35, 0.96, 1.0)
 		_slide_spark_mat.emission = Color(0.25, 0.92, 1.0) if not _on_mag_curve else Color(1.0, 0.85, 0.32)
 		_slide_spark_mat.emission_energy_multiplier = 3.6 if _on_mag_curve else 2.6
