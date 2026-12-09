@@ -43,7 +43,7 @@ const PARAMETERS := [
 
 const MAG_GUN_PARAMETERS := [
 	[&"mag_gun_capped_speed", "限速变轨上限 (m/s)", 12.0, 34.0, 0.5, 1],
-	[&"mag_gun_swing_reel_accel", "摆荡收绳拉力 (m/s²)", 0.0, 24.0, 0.5, 1],
+	[&"mag_grapple_slingshot_accel", "钩爪侧甩加速度 (m/s²)", 0.0, 56.0, 0.5, 1],
 ]
 
 
@@ -310,7 +310,7 @@ func _build_sculpt_bar() -> void:
 		tools.add_child(tile)
 		_tools.append(_label(tile, tool, 17))
 
-	var controls: Label = _label(content, "左键武器 · 右键智能笔刷 · Q 钢化 · E 磁力 · B 装备 · Tab/F 调参 · F7 切磁力模式 · F8 切A/B · F1–F4 传区 · R 重置", 14, MUTED)
+	var controls: Label = _label(content, "左键武器 · 右键智能笔刷 · Q 钢化 · 点按E磁力球 · 按住E钩爪 · B 装备 · Tab/F 调参 · F7 切磁力模式 · F8 切A/B · F1–F4 传区 · R 重置", 14, MUTED)
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -413,8 +413,8 @@ func _add_parameter_slider(parent: VBoxContainer, parameter: Array) -> void:
 func _set_parameter(value: float, key: StringName, decimals: int) -> void:
 	if key == &"mag_gun_capped_speed":
 		ArenaPhysicsConfig.mag_gun_capped_speed = value
-	elif key == &"mag_gun_swing_reel_accel":
-		ArenaPhysicsConfig.mag_gun_swing_reel_accel = value
+	elif key == &"mag_grapple_slingshot_accel":
+		ArenaPhysicsConfig.mag_grapple_slingshot_accel = value
 	elif _player != null:
 		_player.movement_config.set(key, value)
 		if String(key).begins_with("macro_"):
@@ -464,7 +464,7 @@ func _sync_mag_gun_controls() -> void:
 	_mag_mode_button.text = ArenaPhysicsConfig.get_mag_gun_mode_name()
 	var values := {
 		&"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed,
-		&"mag_gun_swing_reel_accel": ArenaPhysicsConfig.mag_gun_swing_reel_accel,
+		&"mag_grapple_slingshot_accel": ArenaPhysicsConfig.mag_grapple_slingshot_accel,
 	}
 	for spec: Array in MAG_GUN_PARAMETERS:
 		var key: StringName = spec[0]

@@ -13,8 +13,8 @@ const CATALOG := {
 		"role": "战术 · Q", "short_desc": "锻造持久钢化磁体 · 弹片反射不毁",
 	},
 	&"magnetic_gun": {
-		"category": Category.WEAPON, "name": "磁力枪", "color": Color(0.68, 0.44, 1.0), "shortcut": "E",
-		"role": "战术 · 按住 E", "short_desc": "牵引磁体高速机动 · 3D 磁场聚怪",
+		"category": Category.WEAPON, "name": "磁力投射器", "color": Color(0.68, 0.44, 1.0), "shortcut": "E",
+		"role": "投掷/钩爪 · E", "short_desc": "点按 E 投掷粘附磁力球聚怪\n按住 E 探路者磁力钩爪 · 磁轨滑行刷CD",
 	},
 	&"sand_sculptor_gun": {
 		"category": Category.WEAPON, "name": "磁砂枪", "color": Color(0.96, 0.76, 0.30),
