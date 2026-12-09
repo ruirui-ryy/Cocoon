@@ -1,0 +1,439 @@
+extends CollisionShape3D
+
+enum Kind { RAMP, ARC_WALL }
+
+const BACK_DROP := 0.85
+const ARC_STEPS := 32
+
+var kind: int = Kind.RAMP
+var hardened := false
+var unstable := false
+var aabb := AABB()
+var origin_local := Vector3.ZERO
+var approx_volume := 12.0
+var approx_radius := 6.0
+
+var _visual: MeshInstance3D
+var _mesh: ArrayMesh
+var _arrays: Array
+var _terrain: StaticBody3D
+var _strip_bounds: Array[AABB] = []
+var _strip_index_count := 0
+var _erupt_elapsed := 0.0
+var _erupt_duration := 0.0
+var _erupt_base_y := 0.0
+
+var _spine := PackedVector2Array()
+var _laterals := PackedVector2Array()
+var _bases := PackedFloat32Array()
+var _length := 0.0
+var _rise := 0.0
+var _crest_start := 0.0
+var _crest_end := 0.0
+var _flat_width := 0.0
+var _outer_width := 0.0
+var _negative_width := 0.0
+var _positive_width := 0.0
+
+
+static func build_preview_mesh(spec: Dictionary, terrain: StaticBody3D) -> ArrayMesh:
+	var preview = new()
+	preview._configure(spec, terrain)
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, preview._build_arrays(true))
+	preview.free()
+	return mesh
+
+
+func build(spec: Dictionary, terrain: StaticBody3D, material: Material, render_visual: bool) -> void:
+	_configure(spec, terrain)
+	_arrays = _build_arrays(false)
+	var vertices: PackedVector3Array = _arrays[Mesh.ARRAY_VERTEX]
+	var indices: PackedInt32Array = _arrays[Mesh.ARRAY_INDEX]
+	var faces := PackedVector3Array()
+	faces.resize(indices.size())
+	for i in indices.size():
+		faces[i] = vertices[indices[i]]
+	var concave := ConcavePolygonShape3D.new()
+	concave.set_faces(faces)
+	concave.backface_collision = false
+	shape = concave
+	if render_visual:
+		_mesh = ArrayMesh.new()
+		_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
+		_visual = MeshInstance3D.new()
+		_visual.mesh = _mesh
+		_visual.material_override = material
+		add_child(_visual)
+	set_process(false)
+
+
+func _configure(spec: Dictionary, terrain: StaticBody3D) -> void:
+	_terrain = terrain
+	kind = spec.kind
+	if kind == Kind.RAMP:
+		var a: Vector2 = spec.a_xz
+		var b: Vector2 = spec.b_xz
+		var span := a.distance_to(b)
+		var direction := (b - a) / span
+		_crest_start = maxf(span - 0.35, span * 0.86)
+		_crest_end = span + 0.25
+		_length = _crest_end + BACK_DROP
+		_flat_width = spec.half_width * 0.78
+		_outer_width = spec.half_width + 0.65
+		_spine = PackedVector2Array([a, a + direction * _length])
+		_bases = PackedFloat32Array([spec.base_y, spec.base_y])
+		_rise = spec.top_y - spec.base_y
+	else:
+		var points: PackedVector2Array = spec.spine_xz
+		var base_heights: PackedFloat32Array = spec.spine_base_y
+		var distances := PackedFloat32Array([0.0])
+		for i in range(1, points.size()):
+			_length += points[i].distance_to(points[i - 1])
+			distances.append(_length)
+		var segment := 0
+		for i in ARC_STEPS + 1:
+			var distance := _length * i / ARC_STEPS
+			while segment < points.size() - 2 and distances[segment + 1] <= distance:
+				segment += 1
+			var t := inverse_lerp(distances[segment], distances[segment + 1], distance)
+			_spine.append(points[segment].lerp(points[segment + 1], t))
+			_bases.append(lerpf(base_heights[segment], base_heights[segment + 1], t))
+		_rise = spec.wall_height
+		_flat_width = maxf(spec.half_thickness * 0.65, 0.55)
+		_outer_width = _flat_width + maxf(_rise * 0.58, spec.half_thickness * 2.1)
+	for i in _spine.size():
+		var direction := (_spine[mini(i + 1, _spine.size() - 1)] - _spine[maxi(0, i - 1)]).normalized()
+		_laterals.append(Vector2(-direction.y, direction.x))
+	_negative_width = _outer_width
+	_positive_width = _outer_width
+	if kind == Kind.ARC_WALL:
+		# Keep the inside bank from folding across itself on tight curves.
+		for i in _spine.size() - 1:
+			var delta := _spine[i + 1] - _spine[i]
+			var turn := _laterals[i + 1] - _laterals[i]
+			var turn_rate := turn.cross(_laterals[i])
+			var run := minf(delta.cross(_laterals[i]), delta.cross(_laterals[i + 1]))
+			if absf(turn_rate) > 0.000001:
+				var limit := maxf(run * 0.9 / absf(turn_rate), 0.05)
+				if turn_rate > 0.0:
+					_negative_width = minf(_negative_width, limit)
+				else:
+					_positive_width = minf(_positive_width, limit)
+
+
+func eval_ramp_weight(u: float, v_abs: float) -> float:
+	if u <= 0.0 or u >= _length or v_abs >= _outer_width:
+		return 0.0
+	var long_w := 1.0
+	if u < _crest_start:
+		long_w = pow(clampf(u / maxf(_crest_start, 0.05), 0.0, 1.0), 1.35)
+	elif u > _crest_end:
+		long_w = 0.5 + 0.5 * cos((u - _crest_end) / BACK_DROP * PI)
+	var lat_w := 0.5 + 0.5 * cos(clampf((v_abs - _flat_width) / (_outer_width - _flat_width), 0.0, 1.0) * PI)
+	return long_w * lat_w
+
+
+func _weight(u: float, v: float) -> float:
+	var side := absf(v)
+	if kind == Kind.RAMP:
+		return eval_ramp_weight(u, side)
+	var end_w := 0.5 - 0.5 * cos(clampf(minf(u, _length - u) / 2.2, 0.0, 1.0) * PI)
+	if side <= _flat_width:
+		return end_w * (0.96 + 0.04 * cos(side / _flat_width * PI * 0.5))
+	# Match the dome at its shoulder so the bank has no height discontinuity.
+	return end_w * 0.96 * pow(clampf((_outer_width - side) / (_outer_width - _flat_width), 0.0, 1.0), 2.2)
+
+
+func _surface_y(base: float, ground: float, weight: float) -> float:
+	var ref_y := lerpf(ground, base, smoothstep(0.0, 0.18, weight))
+	var skirt := 0.15 if kind == Kind.RAMP else 0.25
+	return lerpf(ref_y, base + _rise, weight) - skirt * (1.0 - smoothstep(0.0, 0.08, weight))
+
+
+func _build_arrays(preview: bool) -> Array:
+	var u_steps := 28 if kind == Kind.RAMP else ARC_STEPS
+	var v_steps := 10 if kind == Kind.RAMP else 12
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	var rises := PackedFloat32Array()
+	var indices := PackedInt32Array()
+	for i in u_steps + 1:
+		var uf := float(i) / u_steps
+		var u := uf * _length
+		if kind == Kind.RAMP:
+			# Reserve rows for the crest and rounded back, even for very long ramps.
+			if i <= 20:
+				u = _crest_start * i / 20.0
+			elif i <= 22:
+				u = lerpf(_crest_start, _crest_end, (i - 20) / 2.0)
+			else:
+				u = lerpf(_crest_end, _length, (i - 22) / 6.0)
+			uf = u / _length
+		var center := _spine[i] if kind == Kind.ARC_WALL else _spine[0].lerp(_spine[1], uf)
+		var lateral := _laterals[i] if kind == Kind.ARC_WALL else _laterals[0]
+		var base := _bases[i] if kind == Kind.ARC_WALL else _bases[0]
+		for j in v_steps + 1:
+			var vf := float(j) / v_steps
+			var center_step := j - (v_steps >> 1)
+			var bank_step := absi(center_step)
+			var side := _flat_width * bank_step / 2.0
+			if bank_step > 2:
+				side = lerpf(_flat_width, _outer_width, float(bank_step - 2) / ((v_steps >> 1) - 2))
+			side *= signf(center_step)
+			var width := _negative_width if side < 0.0 else _positive_width
+			var xz := center + lateral * (side * width / _outer_width)
+			var weight := _weight(u, side)
+			var ground: float = _terrain._sample_base_height_local(xz)
+			var y := _surface_y(base, ground, weight)
+			vertices.append(Vector3(xz.x, y, xz.y))
+			var rise := maxf(y - ground, 0.0)
+			# The preview shader reads profile and rise in meters from UV.
+			uv.append(Vector2(weight, rise) if preview else Vector2(uf, vf))
+			uv2.append(Vector2.ZERO)
+			colors.append(Color(weight, clampf(rise / maxf(_rise, 0.001), 0.0, 1.0), 1.0, 0.0)
+				if preview else Color(1.0, 4.0 * weight * (1.0 - weight), 1.0, 0.0))
+			rises.append(rise)
+			if j == 0 or i == 0:
+				continue
+			var last := vertices.size() - 1
+			var stride := v_steps + 1
+			indices.append_array(PackedInt32Array([last - stride - 1, last - 1, last,
+				last - stride - 1, last, last - stride]))
+
+	normals.resize(vertices.size())
+	var volume := 0.0
+	for i in range(0, indices.size(), 3):
+		var a := indices[i]
+		var b := indices[i + 1]
+		var c := indices[i + 2]
+		var normal := (vertices[c] - vertices[a]).cross(vertices[b] - vertices[a])
+		# Godot's front faces are clockwise. Keep folded arc sections outward.
+		if normal.y < 0.0:
+			indices[i + 1] = c
+			indices[i + 2] = b
+			normal = -normal
+		normals[a] += normal
+		normals[b] += normal
+		normals[c] += normal
+		volume += normal.y * (rises[a] + rises[b] + rises[c]) / 6.0
+	for i in vertices.size():
+		normals[i] = normals[i].normalized()
+		if not preview:
+			colors[i].b = clampf(0.45 + normals[i].y * 0.55, 0.25, 1.0)
+	if not preview:
+		aabb = AABB(vertices[0], Vector3.ZERO)
+		for vertex in vertices:
+			aabb = aabb.expand(vertex)
+		origin_local = aabb.get_center()
+		position = origin_local
+		_erupt_base_y = _bases[0] - origin_local.y
+		approx_radius = Vector2(aabb.size.x, aabb.size.z).length() * 0.5
+		approx_volume = maxf(1.0, volume)
+		for i in vertices.size():
+			vertices[i] -= position
+		var stride := v_steps + 1
+		_strip_index_count = v_steps * 6
+		for i in u_steps:
+			var first := i * stride
+			var bounds := AABB(vertices[first], Vector3.ZERO)
+			for j in range(first + 1, first + stride * 2):
+				bounds = bounds.expand(vertices[j])
+			_strip_bounds.append(bounds)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2
+	arrays[Mesh.ARRAY_INDEX] = indices
+	return arrays
+
+
+func begin_erupt(duration: float) -> void:
+	_erupt_elapsed = 0.0
+	_erupt_duration = duration
+	if _visual != null and duration > 0.0:
+		_set_visual_height(0.08)
+		set_process(true)
+
+
+func _process(delta: float) -> void:
+	_erupt_elapsed += delta
+	var t := clampf(_erupt_elapsed / _erupt_duration, 0.0, 1.0)
+	_set_visual_height(lerpf(0.08, 1.0, 1.0 - pow(1.0 - t, 3.0)))
+	if t >= 1.0:
+		set_process(false)
+
+
+func _set_visual_height(factor: float) -> void:
+	_visual.scale.y = factor
+	_visual.position.y = _erupt_base_y * (1.0 - factor)
+
+
+func set_magnetic_state(is_hardened: bool, is_unstable: bool) -> void:
+	if hardened == is_hardened and unstable == is_unstable:
+		return
+	hardened = is_hardened
+	unstable = is_unstable
+	if _mesh == null:
+		return
+	var flags: PackedVector2Array = _arrays[Mesh.ARRAY_TEX_UV2]
+	flags.fill(Vector2(float(hardened), float(unstable)))
+	_arrays[Mesh.ARRAY_TEX_UV2] = flags
+	_mesh.clear_surfaces()
+	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
+
+
+func shift_local(offset: Vector3) -> void:
+	position += offset
+	origin_local += offset
+	aabb.position += offset
+	var xz := Vector2(offset.x, offset.z)
+	for i in _spine.size():
+		_spine[i] += xz
+		_bases[i] += offset.y
+
+
+func _in_bounds(xz: Vector2, pad: float) -> bool:
+	return xz.x >= aabb.position.x - pad and xz.x <= aabb.end.x + pad \
+		and xz.y >= aabb.position.z - pad and xz.y <= aabb.end.z + pad
+
+
+func _ramp_coords(xz: Vector2) -> Vector2:
+	var offset := xz - _spine[0]
+	var lateral := _laterals[0]
+	return Vector2(offset.dot(Vector2(lateral.y, -lateral.x)), offset.dot(lateral))
+
+
+func _arc_coords(xz: Vector2, index: int, pad: float) -> Vector2:
+	# Invert the strip between successive lateral frames.
+	var delta := _spine[index + 1] - _spine[index]
+	var lateral := _laterals[index]
+	var turn := _laterals[index + 1] - lateral
+	var offset := xz - _spine[index]
+	var a := -delta.cross(turn)
+	var b := offset.cross(turn) - delta.cross(lateral)
+	var c := offset.cross(lateral)
+	var roots: Array[float] = []
+	if absf(a) < 0.000001:
+		if absf(b) > 0.000001:
+			roots.append(-c / b)
+	else:
+		var discriminant := b * b - 4.0 * a * c
+		if discriminant >= 0.0:
+			var root := sqrt(discriminant)
+			roots.assign([(-b - root) / (2.0 * a), (-b + root) / (2.0 * a)])
+	var along_pad := (pad if index == 0 else 0.0) / maxf(delta.length(), 0.001)
+	var end_pad := (pad if index == _spine.size() - 2 else 0.0) / maxf(delta.length(), 0.001)
+	for t in roots:
+		if t < -along_pad - 0.0001 or t > 1.0001 + end_pad:
+			continue
+		var axis := lateral + turn * t
+		var side := (offset - delta * t).dot(axis) / maxf(axis.length_squared(), 0.000001)
+		var width := _negative_width if side < 0.0 else _positive_width
+		if absf(side) <= width + pad + 0.0001:
+			return Vector2(t, side * _outer_width / width)
+	return Vector2.INF
+
+
+func contains_local_xz(local_xz: Vector2, pad: float = 0.0) -> bool:
+	if not _in_bounds(local_xz, pad):
+		return false
+	if kind == Kind.RAMP:
+		var uv := _ramp_coords(local_xz)
+		return uv.x >= -pad and uv.x <= _length + pad and absf(uv.y) <= _outer_width + pad
+	for i in _spine.size() - 1:
+		if _arc_coords(local_xz, i, pad).is_finite():
+			return true
+	return false
+
+
+func sample_height_local(local_xz: Vector2) -> float:
+	if not _in_bounds(local_xz, 0.0001):
+		return -INF
+	if kind == Kind.RAMP:
+		var uv := _ramp_coords(local_xz)
+		if uv.x < -0.0001 or uv.x > _length + 0.0001 or absf(uv.y) > _outer_width + 0.0001:
+			return -INF
+		return _surface_y(_bases[0], _terrain._sample_base_height_local(local_xz), _weight(uv.x, uv.y))
+	var highest := -INF
+	for i in _spine.size() - 1:
+		var uv := _arc_coords(local_xz, i, 0.0)
+		if uv.is_finite():
+			var u := (i + uv.x) * _length / ARC_STEPS
+			var base := lerpf(_bases[i], _bases[i + 1], uv.x)
+			highest = maxf(highest, _surface_y(base, _terrain._sample_base_height_local(local_xz), _weight(u, uv.y)))
+	return highest
+
+
+func sample_normal_local(local_xz: Vector2) -> Vector3:
+	if not contains_local_xz(local_xz, 0.0001):
+		return Vector3.ZERO
+	const EPS := 0.18
+	var dx := Vector2(EPS, 0.0)
+	var dz := Vector2(0.0, EPS)
+	return Vector3(_normal_height(local_xz - dx) - _normal_height(local_xz + dx),
+		2.0 * EPS, _normal_height(local_xz - dz) - _normal_height(local_xz + dz)).normalized()
+
+
+func _normal_height(xz: Vector2) -> float:
+	var y := sample_height_local(xz)
+	if y == -INF:
+		var skirt := 0.15 if kind == Kind.RAMP else 0.25
+		return _terrain._sample_base_height_local(xz) - skirt
+	return y
+
+
+func closest_point_and_normal_local(local_pos: Vector3, max_dist: float = INF) -> Dictionary:
+	var best_sq := max_dist * max_dist
+	var point := Vector3.INF
+	var normal := Vector3.UP
+	if _in_bounds(Vector2(local_pos.x, local_pos.z), max_dist) \
+			and local_pos.y >= aabb.position.y - max_dist and local_pos.y <= aabb.end.y + max_dist:
+		var vertices: PackedVector3Array = _arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = _arrays[Mesh.ARRAY_INDEX]
+		var target := local_pos - position
+		var i := 0
+		while i < indices.size():
+			if i % _strip_index_count == 0 and best_sq < INF:
+				var bounds := _strip_bounds[int(i / float(_strip_index_count))]
+				var nearest := target.clamp(bounds.position, bounds.end)
+				if nearest.distance_squared_to(target) > best_sq:
+					i += _strip_index_count
+					continue
+			var a := vertices[indices[i]]
+			var b := vertices[indices[i + 1]]
+			var c := vertices[indices[i + 2]]
+			i += 3
+			var face_normal := (c - a).cross(b - a).normalized()
+			var plane_dist := (target - a).dot(face_normal)
+			if plane_dist * plane_dist > best_sq:
+				continue
+			var candidate := target - face_normal * plane_dist
+			if face_normal.is_zero_approx() or (candidate - a).cross(b - a).dot(face_normal) < 0.0 \
+					or (candidate - b).cross(c - b).dot(face_normal) < 0.0 \
+					or (candidate - c).cross(a - c).dot(face_normal) < 0.0:
+				var corners := [a, b, c]
+				for edge in [Vector2i(0, 1), Vector2i(1, 2), Vector2i(2, 0)]:
+					var on_edge := Geometry3D.get_closest_point_to_segment(target, corners[edge.x], corners[edge.y])
+					var edge_sq := on_edge.distance_squared_to(target)
+					if edge_sq <= best_sq:
+						best_sq = edge_sq
+						point = on_edge + position
+						normal = face_normal
+				continue
+			var dist_sq := candidate.distance_squared_to(target)
+			if dist_sq <= best_sq:
+				best_sq = dist_sq
+				point = candidate + position
+				normal = face_normal
+	if point.is_finite():
+		var smooth_normal := sample_normal_local(Vector2(point.x, point.z))
+		if not smooth_normal.is_zero_approx():
+			normal = smooth_normal
+	return {"hit": point.is_finite(), "dist_sq": best_sq, "point": point, "normal": normal}

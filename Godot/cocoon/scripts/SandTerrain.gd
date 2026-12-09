@@ -2,9 +2,12 @@ class_name SandTerrain
 extends StaticBody3D
 
 const MeshTile = preload("res://scripts/SandMeshTile.gd")
+const SculptedMagnetBody = preload("res://scripts/sculpt/SculptedMagnetBody.gd")
+const MAX_SCULPTED_MAGNETS: int = 24
 
 signal power_circuit_changed(is_powered: bool)
 
+@export var use_parametric_sculpt_meshes: bool = false
 @export var cell_size: float = 0.5
 @export_range(0, 128) var mesh_tile_size := 0
 var render_terrain := true
@@ -99,6 +102,9 @@ var _preview_min_z: int = 0
 var _preview_max_z: int = -1
 var _preview_mesh: ArrayMesh = ArrayMesh.new()
 var _preview_mat: ShaderMaterial
+var _sculpted_magnets: Array[SculptedMagnetBody] = []
+var _pending_parametric_spec: Dictionary = {}
+var _parametric_preview_inst: MeshInstance3D
 var _preview_mesh_inst: MeshInstance3D
 var _trajectory_mesh := ImmediateMesh.new()
 var _trajectory_inst: MeshInstance3D
@@ -433,6 +439,13 @@ func _setup_visuals_and_collision() -> void:
 	_preview_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_preview_mesh_inst.hide()
 	add_child(_preview_mesh_inst)
+	if use_parametric_sculpt_meshes:
+		_parametric_preview_inst = MeshInstance3D.new()
+		_parametric_preview_inst.name = "ParametricSculptPreview"
+		_parametric_preview_inst.material_override = _preview_mat
+		_parametric_preview_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_parametric_preview_inst.hide()
+		add_child(_parametric_preview_inst)
 	if render_terrain:
 		var trajectory_material := StandardMaterial3D.new()
 		trajectory_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -832,7 +845,9 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 			_active_min_z = clampi(nz0, 0, gs - 1)
 			_active_max_z = clampi(nz1, 0, gs - 1)
 
-	set_world_origin_offset(_world_origin_offset - Vector3(float(shift_x) * cell_size, dy_shift, float(shift_z) * cell_size))
+	var shift := Vector3(float(shift_x) * cell_size, dy_shift, float(shift_z) * cell_size)
+	apply_world_origin_shift(shift)
+	set_world_origin_offset(_world_origin_offset - shift)
 	# Only recompute normals & vertex colors on newly exposed edge strips (+1 seam cell), saving ~80% CPU!
 	if shift_z > 0:
 		_recompute_normals_and_colors_region(0, gs - 1, 0, mini(shift_z + 1, gs - 1))
@@ -849,6 +864,17 @@ func shift_window_2d(shift_x: int, shift_z: int, dy_shift: float, sample_cell: C
 	_collision_dirty = false
 	_clear_mesh_dirty_rect()
 	is_dirty = false
+
+
+func apply_world_origin_shift(offset: Vector3) -> void:
+	if not _pending_parametric_spec.is_empty():
+		clear_sculpt_preview()
+	var limit := _half_span + 30.0
+	for magnet: SculptedMagnetBody in _sculpted_magnets.duplicate():
+		magnet.shift_local(offset)
+		if magnet.aabb.position.x > limit or magnet.aabb.end.x < -limit \
+				or magnet.aabb.position.z > limit or magnet.aabb.end.z < -limit:
+			_remove_sculpted_magnet(magnet)
 
 
 func _recompute_normals_and_colors_region(min_x: int, max_x: int, min_z: int, max_z: int) -> void:
@@ -915,6 +941,8 @@ func restore_terrain_preset() -> void:
 
 
 func _finish_terrain_preset(recompute_power: bool, replace_baseline: bool = true) -> void:
+	for magnet: SculptedMagnetBody in _sculpted_magnets.duplicate():
+		_remove_sculpted_magnet(magnet)
 	for wall: VerticalMagneticWall in _vertical_walls.duplicate():
 		_remove_vertical_wall(wall)
 	hardened.fill(0.0)
@@ -958,9 +986,16 @@ func is_within_bounds(world_pos: Vector3) -> bool:
 
 
 func get_height_at_world_pos(world_pos: Vector3) -> float:
-	var local_pos: Vector3 = to_local(world_pos)
+	var xz := _vector_local_xz(world_pos)
+	var height := _sample_base_height_local(xz)
+	for magnet in _sculpted_magnets:
+		height = maxf(height, magnet.sample_height_local(xz))
+	return global_position.y + height
+
+
+func _sample_base_height_local(local_pos: Vector2) -> float:
 	var gx: float = clampf((local_pos.x + _half_span) / cell_size, 0.0, float(grid_size - 1))
-	var gz: float = clampf((local_pos.z + _half_span) / cell_size, 0.0, float(grid_size - 1))
+	var gz: float = clampf((local_pos.y + _half_span) / cell_size, 0.0, float(grid_size - 1))
 
 	var x0: int = int(floor(gx))
 	var z0: int = int(floor(gz))
@@ -977,7 +1012,7 @@ func get_height_at_world_pos(world_pos: Vector3) -> float:
 
 	var hx0: float = lerpf(h00, h10, fx)
 	var hx1: float = lerpf(h01, h11, fx)
-	return global_position.y + lerpf(hx0, hx1, fz)
+	return lerpf(hx0, hx1, fz)
 
 
 func get_normal_at_world_pos(world_pos: Vector3) -> Vector3:
@@ -1001,6 +1036,17 @@ func get_normal_at_world_pos(world_pos: Vector3) -> Vector3:
 
 
 func get_smooth_normal_at_world_pos(world_pos: Vector3, sample_radius: float = 0.55) -> Vector3:
+	if not _sculpted_magnets.is_empty():
+		var xz := _vector_local_xz(world_pos)
+		var best_y := _sample_base_height_local(xz) + 0.05
+		var best: SculptedMagnetBody
+		for magnet in _sculpted_magnets:
+			var y := magnet.sample_height_local(xz)
+			if y > best_y:
+				best_y = y
+				best = magnet
+		if best != null:
+			return (global_basis * best.sample_normal_local(xz)).normalized()
 	var x_offset: Vector3 = Vector3.RIGHT * sample_radius
 	var z_offset: Vector3 = Vector3.BACK * sample_radius
 	var normal: Vector3 = get_normal_at_world_pos(world_pos) * 2.0
@@ -1032,6 +1078,8 @@ func get_surface_velocity_at_world_pos(world_pos: Vector3) -> Vector3:
 
 
 func is_magnetized_at_world_pos(world_pos: Vector3) -> bool:
+	if _sculpted_magnet_at(world_pos, 0.85) != null:
+		return true
 	var local_pos: Vector3 = to_local(world_pos)
 	var gx: int = clampi(int(round((local_pos.x + _half_span) / cell_size)), 0, grid_size - 1)
 	var gz: int = clampi(int(round((local_pos.z + _half_span) / cell_size)), 0, grid_size - 1)
@@ -1184,10 +1232,33 @@ func _raise_hardened_cell(idx: int, rise: float) -> void:
 	_delta_heights[idx] = 0.0
 
 
+func _sculpted_magnet_at(world_pos: Vector3, search_radius: float) -> SculptedMagnetBody:
+	if _sculpted_magnets.is_empty():
+		return null
+	var local := to_local(world_pos)
+	var best: SculptedMagnetBody
+	var distance := search_radius
+	for magnet in _sculpted_magnets:
+		var contact := magnet.closest_point_and_normal_local(local, distance)
+		if contact.hit:
+			best = magnet
+			distance = sqrt(contact.dist_sq)
+	return best
+
+
+func _remove_sculpted_magnet(magnet: SculptedMagnetBody) -> void:
+	_sculpted_magnets.erase(magnet)
+	remove_child(magnet)
+	magnet.queue_free()
+
+
 func find_raised_magnet_pos(hit_pos: Vector3, search_radius: float = 2.6) -> Vector3:
 	var wall := _vertical_wall_at(hit_pos)
 	if wall != null:
 		return wall.closest_point(hit_pos)
+	var magnet := _sculpted_magnet_at(hit_pos, search_radius)
+	if magnet != null:
+		return to_global(magnet.closest_point_and_normal_local(to_local(hit_pos)).point)
 	var local_pos := to_local(hit_pos)
 	var center := Vector2(local_pos.x, local_pos.z)
 	var best := Vector3.INF
@@ -1208,6 +1279,9 @@ func is_magnet_within_boost_radius(hit_pos: Vector3, ref_world_pos: Vector3, rad
 	if wall != null:
 		var chest := ref_world_pos + Vector3.UP * 0.8
 		return wall.closest_point(chest).distance_squared_to(chest) <= radius * radius
+	var magnet := _sculpted_magnet_at(hit_pos, 2.6)
+	if magnet != null:
+		return magnet.closest_point_and_normal_local(to_local(ref_world_pos + Vector3.UP * 0.8), radius).hit
 	var wall_pos := find_raised_magnet_pos(hit_pos)
 	if not wall_pos.is_finite():
 		return false
@@ -1235,6 +1309,9 @@ func is_unstable_at_world_pos(world_pos: Vector3, search_radius: float = 2.4) ->
 	var wall := _vertical_wall_at(world_pos)
 	if wall != null:
 		return wall.unstable
+	var magnet := _sculpted_magnet_at(world_pos, search_radius)
+	if magnet != null:
+		return magnet.unstable
 	var local_pos := to_local(world_pos)
 	for idx in _cells_in_radius(Vector2(local_pos.x, local_pos.z), search_radius):
 		if unstable[idx] >= 0.5 and magnetized[idx] >= 0.4:
@@ -1285,6 +1362,9 @@ func is_hardened_at_world_pos(world_pos: Vector3, search_radius: float = 2.4) ->
 	var wall := _vertical_wall_at(world_pos)
 	if wall != null:
 		return wall.hardened
+	var magnet := _sculpted_magnet_at(world_pos, search_radius)
+	if magnet != null:
+		return magnet.hardened
 	var local := to_local(world_pos)
 	for idx in _cells_in_radius(Vector2(local.x, local.z), search_radius):
 		if hardened[idx] >= 0.5 and magnetized[idx] >= 0.4:
@@ -1296,6 +1376,9 @@ func is_hardened_magnet_cluster(world_pos: Vector3, max_radius: float = 14.0) ->
 	var wall := _vertical_wall_at(world_pos)
 	if wall != null:
 		return wall.hardened
+	var magnet := _sculpted_magnet_at(world_pos, minf(max_radius, 2.2))
+	if magnet != null:
+		return magnet.hardened
 	return _is_hardened_cluster(_collect_raised_magnet_cluster(world_pos, max_radius))
 
 
@@ -1319,6 +1402,11 @@ func set_magnetized_cluster_hardened(world_pos: Vector3, state: bool, max_radius
 			wall.unstable = false
 		wall.update_magnetic_finish()
 		return {"ok": true, "hardened": state, "cell_count": 1, "origin": wall.global_position, "radius": 3.0}
+	var magnet := _sculpted_magnet_at(world_pos, minf(max_radius, 2.2))
+	if magnet != null:
+		magnet.set_magnetic_state(state, magnet.unstable and not state)
+		return {"ok": true, "hardened": state, "cell_count": 1,
+			"origin": magnet.global_position, "radius": magnet.approx_radius}
 	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if cluster.is_empty():
 		return {"ok": false, "hardened": false, "cell_count": 0, "origin": world_pos, "radius": 0.0}
@@ -1342,6 +1430,12 @@ func mark_magnetized_cluster_unstable(world_pos: Vector3, max_radius: float = 14
 			return 0
 		wall.unstable = true
 		wall.update_magnetic_finish()
+		return 1
+	var magnet := _sculpted_magnet_at(world_pos, minf(max_radius, 2.4))
+	if magnet != null:
+		if magnet.hardened:
+			return 0
+		magnet.set_magnetic_state(false, true)
 		return 1
 	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if cluster.is_empty():
@@ -1367,6 +1461,18 @@ func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float =
 	var wall := _vertical_wall_at(world_pos)
 	if wall != null:
 		return shatter_vertical_magnetic_wall(wall, ref_world_pos)
+	var magnet := _sculpted_magnet_at(world_pos, minf(max_radius, 2.4))
+	if magnet != null:
+		if magnet.hardened:
+			return {"shattered": false, "blocked_by_hardened": true}
+		var reference := ref_world_pos + Vector3.UP * 0.8 if ref_world_pos.is_finite() else world_pos
+		var surface := magnet.closest_point_and_normal_local(to_local(reference))
+		var result := {"shattered": true, "origin": magnet.global_position,
+			"volume": magnet.approx_volume, "radius": magnet.approx_radius, "cell_count": 24,
+			"surface_normal": (global_basis * surface.normal).normalized(),
+			"closest_surface_pos": to_global(surface.point), "closest_surface_dist": sqrt(surface.dist_sq)}
+		_remove_sculpted_magnet(magnet)
+		return result
 	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if cluster.is_empty():
 		return {"shattered": false}
@@ -1601,6 +1707,17 @@ func find_em_target(from_pos: Vector3, max_radius: float) -> Dictionary:
 				best_score = score
 				best_height = h
 				best_world = to_global(Vector3(vx, h, vz))
+
+	for magnet in _sculpted_magnets:
+		var surface := magnet.closest_point_and_normal_local(local_from, max_radius)
+		if not surface.hit:
+			continue
+		var point: Vector3 = surface.point
+		var score := (1.0 + maxf(point.y, 0.0) * 0.65) / (2.0 + sqrt(surface.dist_sq))
+		if score > best_score:
+			best_score = score
+			best_height = point.y
+			best_world = to_global(point)
 
 	return {
 		"found": best_score > 0.0,
@@ -2687,6 +2804,7 @@ func clear_sculpt_trajectory() -> void:
 
 
 func clear_sculpt_preview() -> void:
+	_clear_parametric_preview()
 	clear_vertical_wall_preview()
 	clear_sculpt_trajectory()
 	set_sculpt_preview_tint(Color(0.32, 0.94, 1.0))
@@ -2696,6 +2814,13 @@ func clear_sculpt_preview() -> void:
 	if _preview_mesh_inst != null:
 		_preview_mesh_inst.hide()
 
+
+
+func _clear_parametric_preview() -> void:
+	_pending_parametric_spec.clear()
+	if _parametric_preview_inst != null:
+		_parametric_preview_inst.hide()
+		_parametric_preview_inst.mesh = null
 
 
 func get_preview_add_at_world_pos(world_pos: Vector3) -> float:
@@ -2750,6 +2875,22 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		total_len += Vector2(segment.x, segment.z).length()
 
 	var is_pillar: bool = total_len < 0.75
+	if use_parametric_sculpt_meshes:
+		if not is_pillar:
+			var spine := PackedVector2Array()
+			var bases := PackedFloat32Array()
+			for p in smooth_polyline_xz(points, 2):
+				var xz := _vector_local_xz(p)
+				if not spine.is_empty() and spine[-1].distance_squared_to(xz) < 0.000001:
+					continue
+				spine.append(xz)
+				bases.append(_sample_base_height_local(xz))
+			if spine.size() >= 2:
+				var rise := clampf(wall_height, 0.8, 15.0)
+				return _preview_parametric_sculpt({"kind": SculptedMagnetBody.Kind.ARC_WALL,
+					"spine_xz": spine, "spine_base_y": bases, "wall_height": rise,
+					"half_thickness": half_thickness, "peak_add": rise}, spine)
+		_clear_parametric_preview()
 	var gs: int = grid_size
 	var peak_add: float = 0.0
 	var touched: int = 0
@@ -2961,6 +3102,12 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 	var base_y: float = _vector_base_height(point_a)
 	var local_top_y: float = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
 	var hw: float = clampf(half_width, 0.8, 4.0)
+	if use_parametric_sculpt_meshes:
+		base_y = _sample_base_height_local(a_xz)
+		local_top_y = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
+		return _preview_parametric_sculpt({"kind": SculptedMagnetBody.Kind.RAMP,
+			"a_xz": a_xz, "b_xz": b_xz, "base_y": base_y, "top_y": local_top_y,
+			"half_width": hw, "peak_add": local_top_y - base_y}, PackedVector2Array([a_xz, b_xz]))
 	var outer_lat: float = hw + 0.55
 	var flat_lat: float = hw * 0.78
 	var crest_start: float = maxf(span - 0.35, span * 0.86)
@@ -3008,6 +3155,38 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 
 	_rebuild_sculpt_preview_mesh()
 	return {"ok": touched > 0, "peak_add": peak_add, "rise": local_top_y - base_y, "span": span, "cell_count": touched}
+
+
+func _preview_parametric_sculpt(spec: Dictionary, centerline: PackedVector2Array) -> Dictionary:
+	_clear_parametric_preview()
+	_preview_mesh_inst.hide()
+	if spec.peak_add <= 0.02:
+		return {"ok": false, "cell_count": 0, "peak_add": 0.0, "is_pillar": false}
+	# Keep placements that extend out of a hardened core available.
+	for i in centerline.size():
+		var xz := centerline[i]
+		var axis := (centerline[mini(i + 1, centerline.size() - 1)] - centerline[maxi(i - 1, 0)]).normalized()
+		var width: float = spec.get("half_width", spec.get("half_thickness", 1.0))
+		var side := Vector2(-axis.y, axis.x) * width
+		for probe: Vector2 in [xz, xz + side, xz - side]:
+			if not _inside_hardened_sculpt_core(probe):
+				_pending_parametric_spec = spec
+				_parametric_preview_inst.mesh = SculptedMagnetBody.build_preview_mesh(spec, self)
+				_parametric_preview_inst.show()
+				return {"ok": true, "cell_count": 1, "peak_add": spec.peak_add, "is_pillar": false}
+	return {"ok": false, "cell_count": 0, "peak_add": 0.0, "is_pillar": false}
+
+
+func _inside_hardened_sculpt_core(xz: Vector2) -> bool:
+	var x := clampi(roundi((xz.x + _half_span) / cell_size), 0, grid_size - 1)
+	var z := clampi(roundi((xz.y + _half_span) / cell_size), 0, grid_size - 1)
+	if hardened[z * grid_size + x] >= 0.5:
+		return true
+	var base := _sample_base_height_local(xz)
+	for magnet in _sculpted_magnets:
+		if magnet.hardened and magnet.sample_height_local(xz) > base + 0.15:
+			return true
+	return false
 
 
 func _rebuild_sculpt_preview_mesh() -> void:
@@ -3194,6 +3373,27 @@ func _sample_wall_stroke(points: PackedVector2Array, bases: PackedFloat32Array,
 
 
 func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
+	if use_parametric_sculpt_meshes and not _pending_parametric_spec.is_empty():
+		var evict: SculptedMagnetBody
+		if _sculpted_magnets.size() >= MAX_SCULPTED_MAGNETS:
+			for candidate in _sculpted_magnets:
+				if not candidate.hardened:
+					evict = candidate
+					break
+			if evict == null:
+				clear_sculpt_preview()
+				return {"ok": false, "cell_count": 0, "peak_add": 0.0}
+		var peak: float = _pending_parametric_spec.peak_add
+		var magnet := SculptedMagnetBody.new()
+		magnet.build(_pending_parametric_spec, self, terrain_mesh.material_override, render_terrain)
+		add_child(magnet)
+		_sculpted_magnets.append(magnet)
+		magnet.begin_erupt(0.0 if immediate else sculpt_erupt_duration)
+		if evict != null:
+			_remove_sculpted_magnet(evict)
+		clear_sculpt_preview()
+		return {"ok": true, "cell_count": 1, "peak_add": peak}
+
 	if not _preview_active or _preview_max_x < _preview_min_x:
 		clear_sculpt_preview()
 		return {"ok": false, "cell_count": 0, "peak_add": 0.0}

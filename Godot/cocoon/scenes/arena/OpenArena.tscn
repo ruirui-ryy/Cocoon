@@ -55,6 +55,7 @@ shadow_enabled = true
 process_mode = 1
 collision_layer = 2
 script = ExtResource("2_sand")
+use_parametric_sculpt_meshes = true
 grid_size = 160
 mesh_tile_size = 32
 cell_size = 1.65
