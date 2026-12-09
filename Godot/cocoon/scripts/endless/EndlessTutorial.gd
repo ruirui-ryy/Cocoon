@@ -1,5 +1,6 @@
 extends Node3D
 
+const SmartSculpt = preload("res://scripts/sculpt/SmartSculptSolver.gd")
 const EndlessCollectibleScript = preload("res://scripts/endless/EndlessCollectible.gd")
 const DesertMonolithScript = preload("res://scripts/endless/DesertMonolith.gd")
 const ScenePauseMenuScript = preload("res://scripts/ui/ScenePauseMenu.gd")
@@ -16,6 +17,10 @@ enum Stage {
 	FLY_CHASM,
 	PAUSE_SCULPT_WALL,
 	RIDE_TURN,
+	SMART_PRACTICE,
+	HARDEN_PRACTICE,
+	TETHER_PRACTICE,
+	TETHER_RELEASE,
 	COMPLETE,
 }
 
@@ -26,6 +31,21 @@ const BG_PANEL := Color(0.042, 0.077, 0.106, 0.93)
 const TEXT_COLOR := Color(0.90, 0.96, 0.98)
 const MUTED_COLOR := Color(0.66, 0.77, 0.82)
 const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
+const TOOL_START := Vector2(122.0, 96.0)
+const TOOL_PILLAR := Vector2(122.0, 81.0)
+const SMART_TITLES := ["点按放墙", "向上拖高正坡", "向下拖出反坡", "横向拖出磁弧墙"]
+const SMART_HINTS := [
+	"按 [~] 或 [0] 切到智能笔刷，瞄准前方砂地，轻点左键生成垂直磁墙。",
+	"按住左键向上拖，看到正坡预览后松手成形。",
+	"按住左键向下拖，直到预览显示「反坡接落」，再松手。",
+	"按住左键向左或向右拖，调整磁弧墙的弯向和弯度，再松手。",
+]
+const SMART_INTENTS := [
+	SmartSculpt.SmartIntent.VERTICAL_WALL,
+	SmartSculpt.SmartIntent.LAUNCH_RAMP,
+	SmartSculpt.SmartIntent.CATCH_RAMP,
+	SmartSculpt.SmartIntent.ARC_WALL,
+]
 
 const LANE_X: float = -32.0
 const SLOPE_K: float = 0.203
@@ -44,6 +64,8 @@ var _capture_before_pause: bool = true
 var _prev_player_pos: Vector3 = Vector3.ZERO
 var _saved_velocity: Vector3 = Vector3.ZERO
 var _snapped: bool = false
+var _smart_exercise := 0
+var _tool_anchor := Vector3.ZERO
 
 var _props_root: Node3D
 var _ghost_root: Node3D
@@ -62,6 +84,8 @@ var _speed_label: Label
 var _state_label: Label
 var _tools: Array[Label] = []
 var _toolbar: PanelContainer
+var _manual_tools: HBoxContainer
+var _tool_hint: Label
 var _crosshair: Label
 var _complete_overlay: ColorRect
 
@@ -84,6 +108,7 @@ func _ready() -> void:
 	_player.auto_slide = false
 	_player.enable_fall_respawn = false
 	_player.lift_enabled = false
+	_player.allow_weapon_fire = false
 	_player.ray_length = 80.0
 	_player.sculpt_ramp_half_width = 2.8
 	_player.sculpt_wall_height = 9.5
@@ -92,6 +117,7 @@ func _ready() -> void:
 	_player.sculpt_shape_changed.connect(_on_sculpt_shape_changed)
 	_player.sculpt_snap_state_changed.connect(_on_sculpt_snap_state_changed)
 	_player.sculpt_committed.connect(_on_sculpt_committed)
+	_player.smart_sculpt_committed.connect(_on_smart_sculpt_committed)
 	_player.reset_requested.connect(_restart_tutorial)
 
 	_pause_menu.resume_requested.connect(func() -> void: _set_pause_open(false))
@@ -145,8 +171,12 @@ func _physics_process(_delta: float) -> void:
 		_check_lesson_input()
 		return
 
+	if _stage in [Stage.HARDEN_PRACTICE, Stage.TETHER_PRACTICE, Stage.TETHER_RELEASE]:
+		_check_equipment_practice()
+		return
+
 	_check_collectibles()
-	if _stage == Stage.COMPLETE:
+	if _stage == Stage.SMART_PRACTICE:
 		return
 	_sound.set_avalanche_loop(_sand_terrain.active_collapse_intensity)
 
@@ -154,7 +184,7 @@ func _physics_process(_delta: float) -> void:
 		Stage.APPROACH_SLIDE:
 			if p.z <= 118.0:
 				_pause_lesson(Stage.PAUSE_SLIDE, _player.velocity)
-				_set_banner("1/5 · 滑铲加速", "按住 [Shift / Ctrl]，或按一下 [C] 切换滑铲", ACCENT_GOLD)
+				_set_banner("1/8 · 滑铲加速", "按住 [Shift / Ctrl]，或按一下 [C] 切换滑铲", ACCENT_GOLD)
 			elif _player.is_on_floor():
 				# Coast to the first prompt even without movement input.
 				_player.velocity = _downhill_velocity(7.0)
@@ -162,13 +192,13 @@ func _physics_process(_delta: float) -> void:
 			if p.z <= 60.0:
 				var speed: float = clampf(_horizontal_speed(), 23.5, 26.5)
 				_pause_lesson(Stage.PAUSE_STEER, _downhill_velocity(speed))
-				_set_banner("2/5 · 方向控制", "按 [A / W / D] 控制方向，沿金币弧线滑行", ACCENT_GOLD)
+				_set_banner("2/8 · 方向控制", "按 [A / W / D] 控制方向，沿金币弧线滑行", ACCENT_GOLD)
 		Stage.RUN_STEER:
 			if p.z <= 2.0:
 				var jump_velocity: Vector3 = _downhill_velocity(JUMP_SPEED)
 				jump_velocity.x = (LANE_X - p.x) * 0.6
 				_pause_lesson(Stage.PAUSE_JUMP, jump_velocity)
-				_set_banner("3/5 · 空格跳跃", "按 [Space] 起跳，飞跃前方红沙沟", ACCENT_GOLD)
+				_set_banner("3/8 · 空格跳跃", "按 [Space] 起跳，飞跃前方红沙沟", ACCENT_GOLD)
 		Stage.RUN_JUMP:
 			if p.z <= -38.0:
 				_enter_sculpt_ramp_lesson()
@@ -178,7 +208,7 @@ func _physics_process(_delta: float) -> void:
 		Stage.RIDE_TURN:
 			var exit_along: float = (Vector2(p.x, p.z) - EXIT_ORIGIN_XZ).dot(EXIT_DIR_XZ)
 			if exit_along >= FINISH_RING_ALONG + 12.0:
-				_enter_complete()
+				_enter_smart_practice()
 
 	_prev_player_pos = p
 	_check_lesson_input()
@@ -254,6 +284,15 @@ func _apply_stage_gates() -> void:
 			_player.allow_jump_input = true
 			_player.allow_vacuum_input = false
 			_player.brush_enabled = false
+		Stage.SMART_PRACTICE, Stage.HARDEN_PRACTICE, Stage.TETHER_PRACTICE, Stage.TETHER_RELEASE:
+			_player.allow_slide_input = false
+			_player.allow_steer_input = false
+			_player.allow_brake_input = false
+			_player.allow_jump_input = false
+			_player.allow_vacuum_input = false
+			_player.brush_enabled = _stage == Stage.SMART_PRACTICE
+			if _player.brush_enabled:
+				shapes.append(Player.SculptShape.SMART)
 		Stage.PAUSE_SCULPT_RAMP:
 			_player.allow_slide_input = true
 			_player.allow_steer_input = true
@@ -270,6 +309,8 @@ func _apply_stage_gates() -> void:
 			_player.allow_vacuum_input = false
 			_player.brush_enabled = true
 			shapes = [Player.SculptShape.WALL]
+	_player.kinetic_cannon_enabled = _stage in [Stage.HARDEN_PRACTICE, Stage.TETHER_PRACTICE, Stage.TETHER_RELEASE]
+	_player.smart_brush_enabled = _stage == Stage.SMART_PRACTICE
 	_player.allowed_sculpt_shapes = shapes
 	_refresh_toolbar_visuals()
 
@@ -293,6 +334,9 @@ func _restart_tutorial() -> void:
 	_stage = Stage.APPROACH_SLIDE
 	_saved_velocity = Vector3.ZERO
 	_snapped = false
+	_smart_exercise = 0
+	_manual_tools.show()
+	_tool_hint.text = "1–3 / 滚轮切换 · 左键塑形 · Shift/Ctrl 按住或 C 切换滑铲 · R 重来 · ESC 菜单"
 	_complete_overlay.visible = false
 	_hide_ghost()
 
@@ -393,21 +437,88 @@ func _on_sculpt_committed(shape: int, snapped: bool) -> void:
 func _refresh_lesson_banner() -> void:
 	if _stage == Stage.PAUSE_SCULPT_RAMP:
 		if _player.sculpt_shape != Player.SculptShape.RAMP:
-			_set_banner("4/5 · 磁坡跳台", "按 [2] 切换磁坡", ACCENT_GOLD)
+			_set_banner("4/8 · 磁坡跳台", "按 [2] 切换磁坡", ACCENT_GOLD)
 		elif _snapped:
 			_set_banner("✓ 已对齐", "松开左键生成磁坡", ACCENT_GREEN)
 		else:
-			_set_banner("4/5 · 磁坡跳台", "瞄准金圈按住左键上下拖，对齐虚影", ACCENT_CYAN)
+			_set_banner("4/8 · 磁坡跳台", "瞄准金圈按住左键上下拖，对齐虚影", ACCENT_CYAN)
 	elif _stage == Stage.PAUSE_SCULPT_WALL:
 		if _player.sculpt_shape != Player.SculptShape.WALL:
-			_set_banner("5/5 · 磁弧墙过弯", "按 [1] 切换磁弧墙", ACCENT_GOLD)
+			_set_banner("5/8 · 磁弧墙过弯", "按 [1] 切换磁弧墙", ACCENT_GOLD)
 		elif _snapped:
 			_set_banner("✓ 已对齐", "松开左键生成磁弧墙", ACCENT_GREEN)
 		else:
-			_set_banner("5/5 · 磁弧墙过弯", "瞄准金圈按住左键向右拖，对齐虚影", ACCENT_CYAN)
+			_set_banner("5/8 · 磁弧墙过弯", "瞄准金圈按住左键向右拖，对齐虚影", ACCENT_CYAN)
+
+
+func _enter_smart_practice() -> void:
+	_stage = Stage.SMART_PRACTICE
+	_smart_exercise = 0
+	_apply_stage_gates()
+	_toolbar.show()
+	_manual_tools.hide()
+	_player.set_movement_frozen(true)
+	_show_smart_exercise()
+
+
+func _show_smart_exercise() -> void:
+	# Space the stations apart so each gesture starts with fresh terrain.
+	_player.teleport_to(_surface_position(22.0 + 25.0 * _smart_exercise, 96.0, 0.2), 0.0)
+	if _smart_exercise == 0:
+		_player._pitch = -0.25
+		_player.head.rotation.x = -0.25
+	_set_banner(_smart_exercise_title(), SMART_HINTS[_smart_exercise], ACCENT_CYAN)
+
+
+func _smart_exercise_title() -> String:
+	return "6/8 · 智能笔刷 %d/4 · %s" % [_smart_exercise + 1, SMART_TITLES[_smart_exercise]]
+
+
+func _on_smart_sculpt_committed(intent: int, adjusted: bool) -> void:
+	if _stage != Stage.SMART_PRACTICE:
+		return
+	if intent != SMART_INTENTS[_smart_exercise] or adjusted != (_smart_exercise > 0):
+		_set_banner(_smart_exercise_title(), "再试一次。%s" % SMART_HINTS[_smart_exercise], ACCENT_GOLD)
+		return
+	_sound.play_collect(8)
+	_smart_exercise += 1
+	if _smart_exercise == SMART_INTENTS.size():
+		_enter_equipment_practice()
+	else:
+		_show_smart_exercise()
+
+
+func _enter_equipment_practice() -> void:
+	_stage = Stage.HARDEN_PRACTICE
+	_apply_stage_gates()
+	_player.set_sculpt_shape(Player.SculptShape.FINE_BRUSH)
+	_player.teleport_to(_surface_position(TOOL_START.x, TOOL_START.y, 0.12), 0.0)
+	_tool_anchor = _surface_position(TOOL_PILLAR.x, TOOL_PILLAR.y)
+	_sand_terrain.spawn_magnet_pillar(_tool_anchor, 4.0, 4.8)
+	_tool_anchor = _surface_position(TOOL_PILLAR.x, TOOL_PILLAR.y)
+	_anchor_beacon.position = _tool_anchor + Vector3.UP * 0.55
+	_anchor_beacon.show()
+	_tool_hint.text = "Q 钢化 / 解除钢化  ·  E 磁牵引  ·  R 重来  ·  Esc 菜单"
+	_set_banner("7/8 · Q 钢化", "转向前方金圈标记的磁砂柱，瞄准柱身按 [Q]。钢化后能保持形状，再按一次可解除。", ACCENT_CYAN)
+
+
+func _check_equipment_practice() -> void:
+	if _stage == Stage.HARDEN_PRACTICE:
+		if not _sand_terrain.is_hardened_magnet_cluster(_tool_anchor):
+			return
+		_stage = Stage.TETHER_PRACTICE
+		_player.set_movement_frozen(false)
+		_set_banner("8/8 · E 磁牵引", "继续瞄准磁砂柱，按住 [E] 拉向磁体并提速，松开即脱钩。", ACCENT_CYAN)
+	elif _stage == Stage.TETHER_PRACTICE and _player.is_mag_tethering() and _horizontal_speed() >= 5.0:
+		_stage = Stage.TETHER_RELEASE
+		_set_banner("8/8 · E 磁牵引", "已经提速。松开 [E] 脱钩，保留向前的速度。", ACCENT_GREEN)
+	elif _stage == Stage.TETHER_RELEASE and not Input.is_action_pressed("arena_magnetic"):
+		_enter_complete()
 
 
 func _enter_complete() -> void:
+	_hide_ghost()
+	_player.set_movement_frozen(true)
 	_stage = Stage.COMPLETE
 	_apply_stage_gates()
 	_player.set_controls_paused(true)
@@ -438,7 +549,9 @@ func _sample_height(x: float, z: float) -> float:
 
 	var dist_left: float = maxf(LANE_X - 26.0 - x, 0.0)
 	var dist_back: float = maxf(-156.0 - z, 0.0)
-	return base_y + maxf(dist_left, dist_back) * 0.26
+	var practice := smoothstep(1.0, 12.0, x) * (1.0 - smoothstep(131.0, 147.0, x))
+	practice *= smoothstep(48.0, 70.0, z) * (1.0 - smoothstep(103.0, 119.0, z))
+	return lerpf(base_y + maxf(dist_left, dist_back) * 0.26, 16.0, practice)
 
 
 func _sample_mag(x: float, z: float) -> bool:
@@ -508,8 +621,8 @@ func _check_collectibles() -> void:
 		if not is_instance_valid(item) or item.collected:
 			continue
 		if item.check_segment_pickup(prev_pos, curr_pos):
-			if item == _finish_ring:
-				_enter_complete()
+			if item == _finish_ring and _stage == Stage.RIDE_TURN:
+				_enter_smart_practice()
 				return
 			_sound.play_collect(4)
 			continue
@@ -665,18 +778,18 @@ func _build_hud() -> void:
 	b_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b_vbox.add_theme_constant_override("separation", 5)
 	_toolbar.add_child(b_vbox)
-	var tools := HBoxContainer.new()
-	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tools.alignment = BoxContainer.ALIGNMENT_CENTER
-	tools.add_theme_constant_override("separation", 8)
-	b_vbox.add_child(tools)
+	_manual_tools = HBoxContainer.new()
+	_manual_tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_manual_tools.alignment = BoxContainer.ALIGNMENT_CENTER
+	_manual_tools.add_theme_constant_override("separation", 8)
+	b_vbox.add_child(_manual_tools)
 	for t_lbl: String in SCULPT_LABELS:
 		var tile := PanelContainer.new()
 		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tools.add_child(tile)
+		_manual_tools.add_child(tile)
 		_tools.append(_label(tile, t_lbl, 17, TEXT_COLOR))
-	var hint := _label(b_vbox, "1–3 / 滚轮切换 · 左键塑形 · Shift/Ctrl 按住或 C 切换滑铲 · R 重来 · ESC 菜单", 14, MUTED_COLOR)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tool_hint = _label(b_vbox, "", 14, MUTED_COLOR)
+	_tool_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	# Completion overlay
 	_complete_overlay = ColorRect.new()
@@ -697,7 +810,7 @@ func _build_hud() -> void:
 	c_panel.add_child(cv)
 	var ct := _label(cv, "教学完成", 30, ACCENT_GREEN)
 	ct.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var cb := _label(cv, "你已完成滑铲、转向、跳跃、磁坡与磁弧墙五项练习。", 16, TEXT_COLOR)
+	var cb := _label(cv, "你已完成移动、塑形、钢化和磁牵引练习。", 16, TEXT_COLOR)
 	cb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var go_btn := Button.new()
@@ -725,6 +838,10 @@ func _set_banner(title: String, body: String, accent: Color) -> void:
 func _update_hud_telemetry() -> void:
 	if _player == null:
 		return
+	if _stage == Stage.SMART_PRACTICE:
+		var smart := _player.get_smart_brush_hud_state()
+		var status: String = smart.label if smart.active else "按 [~] 或 [0] 选择智能笔刷"
+		_tool_hint.text = "%s  ·  R 重来  ·  ESC 菜单" % status
 	var data: Dictionary = _player.get_movement_telemetry()
 	_speed_label.text = "%.1f m/s" % float(data.get("speed_3d", 0.0))
 	var st_text: String = "SLIDE" if data.get("is_sliding", false) else ("RUN" if data.get("on_floor", false) else "AIR")

@@ -1,5 +1,6 @@
 extends Node
 
+const Fighter = preload("res://scripts/pvp/PvPPlayer.gd")
 const Match = preload("res://scripts/pvp/PvPMatch.gd")
 const MatchScene = preload("res://scenes/pvp/PvPLobby.tscn")
 const Presets = preload("res://scripts/pvp/PvPMapPresets.gd")
@@ -9,8 +10,8 @@ const NetInput = preload("res://scripts/pvp/PvPInput.gd")
 var game: Match
 var _test_port: int
 var _mode: int
-var _opening_tolerance := 2.0
 var _reports := {}
+var _opening_sequences: Dictionary[int, int] = {}
 var _failures := 0
 var _fingerprints := {}
 
@@ -27,9 +28,6 @@ func _run() -> void:
 		return
 	_test_port = int(args[1])
 	_mode = int(args[2])
-	# Positions are sampled at a common wall-clock time. The separate geometry test
-	# checks symmetry at identical simulation ticks, without network timing skew.
-	_opening_tolerance += 2.0 * float(args[3]) / 1000.0 * 26.0
 	game = MatchScene.instantiate() as Match
 	add_child(game)
 	get_tree().create_timer(60.0).timeout.connect(_timeout)
@@ -58,13 +56,15 @@ func _server_scenario() -> void:
 	var first := game.fighters[0]
 	var enemy := game.fighters[team_size]
 	_send_stage("move", Vector3.ZERO, team_size)
-	await _wait(2.4)
+	await _until(_opening_inputs_applied, 8.0, "all peers completed and acknowledged the opening input")
+	await _wait(0.85)
+	# Compare directions after input acknowledgement. pvp_smoke checks geometric
+	# symmetry at equal simulation ticks, without network input-buffer skew.
 	for fighter in game.fighters:
 		var spawn := game.rules.preset.spawn(fighter.slot)
-		_check(absf(fighter.position.x - spawn.x) > 4.0, "slot %d authoritative movement (spawn %s now %s ack %d)" %
+		var toward_center := signf(spawn.x) * (spawn.x - fighter.position.x)
+		_check(toward_center > 4.0, "slot %d moved toward center on the server (spawn %s now %s ack %d)" %
 			[fighter.slot, spawn, fighter.position, game._slots[fighter.slot].ack])
-	_check(absf(first.position.x + enemy.position.x) < _opening_tolerance, "mirrored network opening (%.2f and %.2f m)" %
-		[first.position.x, enemy.position.x])
 	await _wait(0.3)
 	_place_fixture(0, -13.5, 30.0)
 	_place_fixture(team_size, 13.5, 30.0)
@@ -98,16 +98,29 @@ func _server_scenario() -> void:
 		_check(_matches_published(report), "terrain and wall state identical across processes at revision %s" % report[3])
 		_check((report[1] as Vector3).distance_to(game.fighters[report[2]].position) < 0.8, "prediction converged")
 
-	game._combat.shot.connect(func(slot: int, origin: Vector3, finish: Vector3, charge: float, hits: int) -> void:
-		print("[pvp_network] shot slot %d from %s to %s, %.2f charge, %d hit(s); target %s"
-			% [slot, origin, finish, charge, hits, enemy.view_origin()]))
-	_send_stage("fire", enemy.view_origin() - Vector3.UP * 0.35, 0)
-	await _until(func() -> bool: return enemy.health < 100, 4, "server applied real client cannon hit")
-	_check(enemy.velocity.x > 1.0, "server knockback")
+	var shot_lane := 26.0 if _mode == Presets.RING else 33.0
+	_place_fixture(0, -9.0, shot_lane)
+	_place_fixture(team_size, 7.0, shot_lane)
+	var shot_wall_at := Vector3(0, 0, shot_lane)
+	shot_wall_at.y = terrain.get_height_at_world_pos(shot_wall_at)
+	var shot_wall := terrain.deploy_wall(shot_wall_at, Vector3.BACK)
+	_check(shot_wall != null, "registered a destructible wall for the shot")
+	await _wait(0.45)
+	_send_stage("fire", enemy.global_position + Vector3.UP, 0)
+	await _until(func() -> bool: return enemy.shield < Fighter.MAX_SHIELD, 4, "server replicated wall shatter and pellet damage")
+	_check(not is_instance_valid(shot_wall) or shot_wall.is_queued_for_deletion(), "actual projectile shot shattered wall")
 	if team_size == 2:
-		_check(game.fighters[1].health == 100, "network friendly damage disabled")
+		_check(game.fighters[1].health == 100 and game.fighters[1].shield == Fighter.MAX_SHIELD, "network friendly damage disabled")
 
 	var old_peer: int = game._slots[team_size].peer
+	await _wait(0.3)
+	_reports.clear()
+	_fingerprint.rpc(terrain.revision)
+	await _until(func() -> bool: return _reports.size() == remote_count, 3, "clients received post-impact state")
+	if _reports.has(old_peer):
+		var victim_report: Array = _reports[old_peer]
+		_check(victim_report[4] == enemy.health and is_equal_approx(victim_report[5], enemy.shield)
+			and _matches_published(victim_report), "victim received matching shield, health and destroyed wall")
 	var old_health := enemy.health
 	_stage.rpc_id(old_peer, "drop", Vector3.ZERO, team_size)
 	await _until(func() -> bool: return not enemy.connected, 12, "server detected disconnected client")
@@ -154,12 +167,20 @@ func _send_stage(stage: String, point: Vector3, slot: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _stage(stage: String, point: Vector3, slot: int) -> void:
 	if stage == "move":
+		await _until(func() -> bool: return game.rules.phase == Rules.Phase.LIVE and not game._awaiting_initial_motion,
+			5.0, "opening starts after the client is ready")
 		Input.action_press("move_forward")
-		await _wait(0.54)
+		for tick in 32:
+			await get_tree().physics_frame
 		Input.action_press("slide_hold")
-		await _wait(0.90)
+		for tick in 54:
+			await get_tree().physics_frame
 		Input.action_release("move_forward")
 		Input.action_release("slide_hold")
+		if multiplayer.is_server():
+			_opening_sequences[game.local_slot] = game._seq
+		else:
+			_opening_done.rpc_id(1, game._seq)
 		return
 	if game.local_slot != slot:
 		return
@@ -182,6 +203,22 @@ func _stage(stage: String, point: Vector3, slot: int) -> void:
 			Input.action_press("sculpt_demagnetize")
 			await _wait(1.17)
 			Input.action_release("sculpt_demagnetize")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _opening_done(sequence: int) -> void:
+	var peer := multiplayer.get_remote_sender_id()
+	if multiplayer.is_server() and game._peer_slots.has(peer):
+		_opening_sequences[game._peer_slots[peer]] = sequence
+
+
+func _opening_inputs_applied() -> bool:
+	if _opening_sequences.size() != game.fighters.size():
+		return false
+	for slot: int in _opening_sequences:
+		if slot != game.local_slot and game._slots[slot].ack < _opening_sequences[slot]:
+			return false
+	return true
 
 
 func _terrain_fingerprint() -> Array:
@@ -224,7 +261,8 @@ func _fingerprint(version: int) -> void:
 		3.0, "client reached requested terrain revision")
 	if game.arena != null and game.local_slot >= 0:
 		var revision := Vector2i(game.rules.epoch, game.arena.terrain.revision)
-		_report.rpc_id(1, [_terrain_fingerprint(), game.fighters[game.local_slot].position, game.local_slot, revision])
+		var local := game.fighters[game.local_slot]
+		_report.rpc_id(1, [_terrain_fingerprint(), local.position, game.local_slot, revision, local.health, local.shield])
 
 
 @rpc("any_peer", "call_remote", "reliable")

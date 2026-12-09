@@ -8,7 +8,16 @@ const GRAVITY: float = 5.5
 const MAX_MISS_DISTANCE: float = 70.0
 const SHARD_ROLL_SPEED: float = 26.0
 
+signal manual_hit(collider: Object, point: Vector3, distance: float)
+
+const MANUAL_PELLETS := 12
+const MANUAL_SPREAD_DEG := 5.0
+const MANUAL_MAX_RANGE := 30.0
+const MANUAL_LIFETIME := 0.56
+
 var hit_sound: SoundManager
+var _manual := false
+var _manual_visuals := true
 var _player: Player
 var _terrain: SandTerrain
 var _ricochet_fx_cd := 0.0
@@ -58,6 +67,24 @@ static func burst(
 	return shot
 
 
+static func aimed_burst(parent: Node, terrain: SandTerrain, origin: Vector3, forward: Vector3,
+		charge: float, player: Player) -> ArenaShrapnelBurst:
+	var shot := ArenaShrapnelBurst.new()
+	shot.name = "AimedShrapnel"
+	shot._manual = true
+	shot._manual_visuals = DisplayServer.get_name() != "headless"
+	shot._player = player
+	shot._terrain = terrain
+	parent.add_child(shot)
+	shot.global_position = origin
+	shot._setup(forward, origin, 0.0, 0.0, 0.0, false, charge, 0)
+	return shot
+
+
+func manual_step(delta: float) -> void:
+	_physics_process(delta)
+
+
 func _setup(forward: Vector3, _aim_point: Vector3, volume: float, _radius: float, absorbed: float, powered: bool, charge: float, bonus_pellets: int) -> void:
 	_absorbed = clampf(absorbed, 0.0, 1.0)
 	_powered = powered
@@ -71,8 +98,21 @@ func _setup(forward: Vector3, _aim_point: Vector3, volume: float, _radius: float
 	)))
 	count += int(round(clampf(charge, 0.0, 1.0) * 2.0))
 	count += bonus_pellets
-	count = clampi(count, 5, 18)
+	count = MANUAL_PELLETS if _manual else clampi(count, 5, 18)
+	if _manual_visuals:
+		_build_shard_visuals()
+	_seed_pellets(forward, count, charge)
+	if not _manual_visuals:
+		return
+	_flash_light = OmniLight3D.new()
+	_flash_light.light_color = Color(0.80, 0.92, 1.0).lerp(_pellet_color(), 0.45)
+	_flash_light.light_energy = 4.2
+	_flash_light.omni_range = 4.5
+	add_child(_flash_light)
+	_flash_light.global_position = global_position + forward * 0.4
 
+
+func _build_shard_visuals() -> void:
 	# Warhead: a faceted lump of iron sand. It reads as a torn-off piece of the
 	# magnet wall it came from instead of a generic glowing cube.
 	_shard_mesh = SphereMesh.new()
@@ -92,31 +132,41 @@ func _setup(forward: Vector3, _aim_point: Vector3, volume: float, _radius: float
 	_core_mesh = _make_trail_mesh(_core_im, false)
 	_smoke_mesh = _make_trail_mesh(_smoke_im, true)
 
+
+func _seed_pellets(forward: Vector3, count: int, charge: float) -> void:
 	var origin := global_position
-	var targets := _find_lock_targets(origin)
+	var targets: Array[Node3D] = []
+	if not _manual:
+		targets = _find_lock_targets(origin)
 	var target_count := mini(targets.size(), 6)
 	var radial_phase := randf() * TAU
 	var speed: float = ArenaPhysicsConfig.shrapnel_speed * (1.0 + ArenaPhysicsConfig.shrapnel_charge_speed_bonus * clampf(charge, 0.0, 1.0))
+	if _manual:
+		speed = lerpf(58.0, 72.0, clampf(charge, 0.0, 1.0))
 	var spread: float = deg_to_rad(ArenaPhysicsConfig.shrapnel_spread_deg)
 	for i: int in range(count):
 		var target: Node3D = null
 		var angle := radial_phase + TAU * float(i) / float(count)
 		var dir := Vector3(cos(angle), 0.22, sin(angle)).normalized()
-		if target_count > 0:
+		if _manual:
+			dir = _manual_direction(forward, i)
+		elif target_count > 0:
 			target = targets[i % target_count]
 			var to_target := target.global_position + _enemy_aim_offset(target) - origin
 			if not to_target.is_zero_approx():
 				dir = _spread_direction(to_target.normalized(), spread * 0.5)
-		var shard: MeshInstance3D = MeshInstance3D.new()
-		shard.mesh = _shard_mesh
-		shard.material_override = _shard_material
-		shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(shard)
-		shard.global_position = global_position
+		var shard: MeshInstance3D
+		if _manual_visuals:
+			shard = MeshInstance3D.new()
+			shard.mesh = _shard_mesh
+			shard.material_override = _shard_material
+			shard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(shard)
+			shard.global_position = global_position
 		var points: Array[Vector3] = [global_position]
 		var pellet := {
 			"pos": global_position,
-			"vel": dir * speed * randf_range(0.86, 1.14),
+			"vel": dir * speed * (1.0 if _manual else randf_range(0.86, 1.14)),
 			"node": shard,
 			"traveled": 0.0,
 			"bounces": 0,
@@ -124,17 +174,22 @@ func _setup(forward: Vector3, _aim_point: Vector3, volume: float, _radius: float
 			"target": target,
 			"points": points,
 			"roll": randf() * TAU,
-			"life": ArenaPhysicsConfig.shrapnel_pellet_lifetime * randf_range(0.85, 1.15),
+			"life": MANUAL_LIFETIME if _manual else ArenaPhysicsConfig.shrapnel_pellet_lifetime * randf_range(0.85, 1.15),
 		}
 		_pellets.append(pellet)
 		_place_tracer(pellet)
 
-	_flash_light = OmniLight3D.new()
-	_flash_light.light_color = Color(0.80, 0.92, 1.0).lerp(_pellet_color(), 0.45)
-	_flash_light.light_energy = 4.2
-	_flash_light.omni_range = 4.5
-	add_child(_flash_light)
-	_flash_light.global_position = global_position + forward * 0.4
+
+static func _manual_direction(forward: Vector3, index: int) -> Vector3:
+	# A centered pellet plus an evenly spaced disk makes the pattern repeatable.
+	var right := forward.cross(Vector3.UP)
+	if right.length_squared() < 0.001:
+		right = forward.cross(Vector3.RIGHT)
+	right = right.normalized()
+	var up := right.cross(forward).normalized()
+	var angle := float(index) * (PI * (3.0 - sqrt(5.0)))
+	var radius := sqrt(float(index) / float(MANUAL_PELLETS - 1)) * tan(deg_to_rad(MANUAL_SPREAD_DEG))
+	return (forward + (right * cos(angle) + up * sin(angle)) * radius).normalized()
 
 
 func _pellet_color() -> Color:
@@ -376,9 +431,11 @@ func _physics_process(delta: float) -> void:
 		var vel: Vector3 = pellet["vel"]
 		vel.y -= GRAVITY * delta
 		var mask := 1 | 2 | 8
-		if pellet.bounces == 0 and float(pellet.traveled) < ArenaPhysicsConfig.shrapnel_muzzle_ignore_dist:
+		if _manual:
+			mask |= 4
+		elif pellet.bounces == 0 and float(pellet.traveled) < ArenaPhysicsConfig.shrapnel_muzzle_ignore_dist:
 			mask &= ~1
-		if ArenaPhysicsConfig.shrapnel_homing_enabled:
+		if not _manual and ArenaPhysicsConfig.shrapnel_homing_enabled:
 			var init_dir: Vector3 = pellet.init_dir
 			var target: Node3D = pellet.target if is_instance_valid(pellet.target) else null
 			var locked: bool = is_instance_valid(target) and not target.is_queued_for_deletion() and target.get("_dead") != true
@@ -393,6 +450,8 @@ func _physics_process(delta: float) -> void:
 						steered = _turn_toward(init_dir, steered, deg_to_rad(ArenaPhysicsConfig.shrapnel_homing_max_angle_deg))
 					vel = steered * vel.length()
 		var travel: Vector3 = vel * delta
+		if _manual:
+			travel = travel.limit_length(maxf(0.0, MANUAL_MAX_RANGE - float(pellet.traveled)))
 		var to: Vector3 = pos + travel
 		pellet["vel"] = vel
 
@@ -411,14 +470,19 @@ func _physics_process(delta: float) -> void:
 			if _try_ricochet(pellet, hit, vel):
 				alive.append(pellet)
 				continue
-			_impact(hit, vel.normalized())
+			if _manual:
+				manual_hit.emit(hit.get("collider"), end_pos, pellet.traveled)
+				if _manual_visuals:
+					_spawn_impact_flash(end_pos, vel.normalized(), (int(hit.collider.collision_layer) & 12) != 0)
+			else:
+				_impact(hit, vel.normalized())
 			_free_pellet(pellet, end_pos)
 			continue
 
 		pellet["pos"] = to
 		pellet["roll"] = float(pellet["roll"]) + SHARD_ROLL_SPEED * delta
 		_place_tracer(pellet)
-		if float(pellet.traveled) > MAX_MISS_DISTANCE:
+		if float(pellet.traveled) >= (MANUAL_MAX_RANGE if _manual else MAX_MISS_DISTANCE):
 			pellet["life"] = 0.0
 		pellet["life"] = float(pellet["life"]) - delta
 		if float(pellet["life"]) <= 0.0:
@@ -431,7 +495,8 @@ func _physics_process(delta: float) -> void:
 		entry.timer -= delta
 		if entry.timer <= 0.0 or _pellets.is_empty():
 			_flush_damage(id)
-	_rebuild_trails()
+	if _manual_visuals:
+		_rebuild_trails()
 	if _pellets.is_empty() and _fading_trails.is_empty() and _enemy_hit_accum.is_empty() and _flash_light == null:
 		queue_free()
 
@@ -440,11 +505,14 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 	if not is_instance_valid(_terrain) or hit.get("collider") != _terrain:
 		return false
 	var contact: Vector3 = hit.position
-	if int(pellet.bounces) >= ArenaPhysicsConfig.shrapnel_max_bounces or not _terrain.is_hardened_at_world_pos(contact, 1.4):
+	var bounce_limit := 1 if _manual else ArenaPhysicsConfig.shrapnel_max_bounces
+	if int(pellet.bounces) >= bounce_limit or not _terrain.is_hardened_at_world_pos(contact, 1.4):
 		return false
 	var normal: Vector3 = hit.normal
 	var origin := contact + normal * 0.28
-	var targets := _find_lock_targets(origin)
+	var targets: Array[Node3D] = []
+	if not _manual:
+		targets = _find_lock_targets(origin)
 	var target: Node3D = targets.front() if not targets.is_empty() else null
 	for candidate: Node3D in targets:
 		if (candidate.global_position - origin).dot(normal) > -0.15:
@@ -456,8 +524,11 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 		if not aim.is_zero_approx():
 			reflected = _spread_direction(aim, deg_to_rad(ArenaPhysicsConfig.shrapnel_spread_deg) * 0.5) * vel.length() * 1.05
 	pellet.bounces += 1
-	pellet.traveled = 0.0
-	pellet.life = ArenaPhysicsConfig.shrapnel_pellet_lifetime * 0.9
+	if _manual:
+		reflected *= 0.72
+	else:
+		pellet.traveled = 0.0
+		pellet.life = ArenaPhysicsConfig.shrapnel_pellet_lifetime * 0.9
 	pellet.init_dir = reflected.normalized()
 	pellet.target = target
 	pellet.pos = origin
@@ -466,7 +537,7 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 	if not points.back().is_equal_approx(contact):
 		points.append(contact)
 	_place_tracer(pellet)
-	if _ricochet_fx_cd <= 0.0:
+	if _manual_visuals and _ricochet_fx_cd <= 0.0:
 		_ricochet_fx_cd = 0.065
 		var gold := Color(1.0, 0.66, 0.23)
 		ArenaVFX.spawn_shockwave_ring(_effect_host(), contact, 1.1, gold, 0.22, normal)
@@ -477,7 +548,7 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 
 
 func _free_pellet(pellet: Dictionary, end_pos: Vector3) -> void:
-	if ArenaPhysicsConfig.shrapnel_persistent_trails:
+	if _manual_visuals and ArenaPhysicsConfig.shrapnel_persistent_trails:
 		var pts := _trail_points(pellet, end_pos)
 		_fading_trails.append({"points": pts, "length": _arc_length(pts), "age": 0.0,
 			"duration": maxf(ArenaPhysicsConfig.shrapnel_trail_fade_time, 0.05)})

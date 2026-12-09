@@ -30,6 +30,7 @@ func _run() -> void:
 		if mode == Presets.RING:
 			await _test_outer_lap(arena)
 			await _test_terrain_and_reversal(arena)
+			await _test_shrapnel_and_shields(arena)
 			await _test_rules_and_combat(arena)
 		remove_child(arena)
 		arena.queue_free()
@@ -182,6 +183,68 @@ func _test_outer_lap(arena: Arena) -> void:
 	fighter.queue_free()
 
 
+func _test_shrapnel_and_shields(arena: Arena) -> void:
+	var terrain := arena.terrain
+	var shooter_at := Vector3(-9, 0, 26)
+	var target_at := Vector3(7, 0, 26)
+	shooter_at.y = terrain.get_height_at_world_pos(shooter_at) + 0.08
+	target_at.y = terrain.get_height_at_world_pos(target_at) + 0.08
+	var shooter := _new_fighter(arena, shooter_at)
+	var target := _new_fighter(arena, target_at, 1)
+	var combat := Combat.new()
+	combat.terrain = terrain
+	await get_tree().physics_frame
+	var aim := shooter.view_origin().direction_to(target.global_position + Vector3.UP)
+	shooter.simulate([1, Vector2.ZERO, atan2(-aim.x, -aim.z), asin(aim.y), 0, 2], 1.0 / 60.0)
+	combat.fire(shooter, 1.0)
+	combat.advance_shrapnel(0.1)
+	_check(target.shield == Fighter.MAX_SHIELD, "pointing at a player without shattering causes no damage")
+
+	var at := Vector3(0, terrain.get_height_at_world_pos(Vector3(0, 0, 26)), 26)
+	var wall := terrain.deploy_wall(at, Vector3.BACK)
+	_check(is_instance_valid(wall), "valid shrapnel test wall")
+	if is_instance_valid(wall):
+		await get_tree().physics_frame
+		combat.fire(shooter, 1.0)
+		_check(target.shield == Fighter.MAX_SHIELD, "wall shatter takes travel time to hit")
+		var initial_velocity := Vector3.RIGHT * 20.0
+		target.velocity = initial_velocity
+		for tick in 30:
+			combat.advance_shrapnel(1.0 / 60.0)
+		_check(target.shield == 0.0 and target.health > 0 and target.health < Fighter.MAX_HEALTH,
+			"aimed full burst breaks the shield but cannot one-shot a full target")
+		_check(is_equal_approx(target.velocity.x, 15.0) and target.shield_break_remaining > 0.0,
+			"shield breaks apply exactly one 25 percent horizontal slowdown")
+		target.apply_shrapnel_damage(4)
+		_check(is_equal_approx(target.velocity.x, 15.0), "unshielded follow-up pellets do not slow again")
+
+	target.reset_round(target_at + Vector3.BACK * 4.0, PI / 2.0)
+	var friendly := _new_fighter(arena, target_at)
+	var miss_wall := terrain.deploy_wall(at, Vector3.BACK)
+	_check(is_instance_valid(miss_wall), "second wall for the off-axis and friendly tests")
+	if is_instance_valid(miss_wall):
+		await get_tree().physics_frame
+		combat.fire(shooter, 1.0)
+		for tick in 30:
+			combat.advance_shrapnel(1.0 / 60.0)
+		_check(target.shield == Fighter.MAX_SHIELD, "missed aim cannot lock onto a nearby opponent")
+		_check(friendly.shield == Fighter.MAX_SHIELD, "friendly pellets cause no damage")
+	friendly.queue_free()
+
+	target.reset_round(target_at, PI / 2.0)
+	target.velocity = Vector3(16, 4, 0)
+	target.apply_shrapnel_damage(40)
+	_check(target.health == Fighter.MAX_HEALTH and target.shield == 10.0 and target.velocity == Vector3(16, 4, 0)
+		and target.shield_break_remaining == 0.0, "intact shield absorbs damage without changing velocity")
+	target.advance_shield(Fighter.SHIELD_RECHARGE_DELAY - 0.5)
+	_check(target.shield == 10.0, "shield does not recharge early")
+	target.advance_shield(1.0)
+	_check(is_equal_approx(target.shield, 20.0), "shield recharges at the configured rate after delay")
+	combat.clear_shrapnel()
+	shooter.queue_free()
+	target.queue_free()
+
+
 func _test_terrain_and_reversal(arena: Arena) -> void:
 	var terrain := arena.terrain
 	var other := Maps[0].instantiate() as Arena
@@ -233,9 +296,11 @@ func _test_terrain_and_reversal(arena: Arena) -> void:
 	var combat := Combat.new()
 	combat.terrain = terrain
 	await get_tree().physics_frame
-	combat.fire(fighter, 0.25, [fighter])
+	combat.fire(fighter, 0.25)
 	_check(fighter.velocity.x < -17.0 and fighter.velocity.y > 6.0 and wall.is_queued_for_deletion(),
 		"cannon reverses high-speed approach and lifts player")
+	await get_tree().process_frame
+	await get_tree().process_frame
 	var removed := terrain.collect_changes()
 	other.terrain.apply_state(terrain.revision, removed.cells, removed.walls)
 	_check(removed.walls.is_empty(), "replica removes destroyed wall")
@@ -251,17 +316,7 @@ func _test_rules_and_combat(arena: Arena) -> void:
 	var friendly := _new_fighter(arena, Vector3(-1, 0.1, -6))
 	var b := _new_fighter(arena, Vector3(5, 0.1, -6), 1)
 	var fighters: Array[Fighter] = [a, b, friendly]
-	var combat := Combat.new()
-	combat.terrain = arena.terrain
 	await get_tree().physics_frame
-	combat.fire(a, 1.0, fighters)
-	_check(b.health < 65 and b.velocity.x > 10.0 and friendly.health == 100, "cannon damages and knocks back enemies only")
-	var health := b.health
-	a.position = Vector3(-10, 0, 3)
-	b.position = Vector3(10, 0, 3)
-	await get_tree().physics_frame
-	combat.fire(a, 1.0, fighters)
-	_check(b.health == health, "basalt blocks cannon")
 	var rules := Rules.new()
 	rules.preset = arena.preset
 	rules.start_round()
@@ -282,7 +337,7 @@ func _test_rules_and_combat(arena: Arena) -> void:
 	rules.step_live(1.0 / 60.0, fighters)
 	_check(rules.phase == Rules.Phase.FINISHED and rules.score.x == 4, "BO7 ends on four wins")
 	a.reset_round(arena.preset.spawn(0), arena.preset.spawn_yaw(0))
-	_check(a.health == 100 and a.wall_charges == 2 and is_zero_approx(a.cannon_charge), "round resets equipment and health")
+	_check(a.health == 100 and a.shield == Fighter.MAX_SHIELD and a.wall_charges == 2 and is_zero_approx(a.cannon_charge), "round resets equipment and health")
 	for fighter in fighters:
 		fighter.queue_free()
 

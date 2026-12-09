@@ -7,13 +7,14 @@ const Combat = preload("res://scripts/pvp/PvPCombat.gd")
 const Terrain = preload("res://scripts/pvp/PvPTerrainSync.gd")
 const NetInput = preload("res://scripts/pvp/PvPInput.gd")
 const Rules = preload("res://scripts/pvp/PvPRound.gd")
+const Bot = preload("res://scripts/pvp/PvPBot.gd")
 const HUD = preload("res://scripts/pvp/PvPHUD.gd")
 const UserSettings = preload("res://scripts/ui/UserSettings.gd")
 const PhysicsConfig = preload("res://scripts/arena/ArenaPhysicsConfig.gd")
 const MAPS := [preload("res://scenes/pvp/SeveredRing.tscn"), preload("res://scenes/pvp/BipolarFoundry.tscn")]
 const FIGHTER := preload("res://scenes/pvp/PvPPlayer.tscn")
 const DEFAULT_PORT := 24707
-const PROTOCOL := 2
+const PROTOCOL := 5
 const RECONNECT_SECONDS := 20.0
 const TIMEOUT_MS := 10000
 const PEER_MIN_TIMEOUT_MS := 4000
@@ -24,6 +25,10 @@ const MAX_PENDING := 36
 const MAX_REPLAY := 24
 const INPUT_BUFFER_TICKS := 3
 const INPUT_HOLD_TICKS := 9
+const PAD_BOOST := 10.0
+const FODDER_BOOST := 4.5
+const PAD_REUSE_SECONDS := 2.5
+const PAD_RADIUS := 2.3
 const ROOM_PHYSICS := {
 	"hardening_range": 52.0,
 	"mag_gun_range": 54.0,
@@ -57,6 +62,8 @@ var _hud: HUD
 var _combat: Combat
 var _slots: Array[Dictionary] = []
 var _peer_slots: Dictionary = {}
+var _bots: Dictionary[int, Bot] = {}
+var _pad_cooldowns := PackedFloat32Array()
 var _unregistered: Dictionary = {}
 var _enet: ENetMultiplayerPeer
 var _hosting := false
@@ -69,6 +76,9 @@ var _look_yaw := 0.0
 var _look_pitch := -0.14
 var _tool := 1
 var _edges := 0
+var _smart_dragging := false
+var _smart_drag := Vector2.ZERO
+var _queued_drag := Vector2i.ZERO
 var _seq := 0
 var _tick := 0
 var _last_snapshot_tick := -1
@@ -77,6 +87,8 @@ var _prediction: Array = []
 var _pending_snapshot: Array = []
 var _terrain_cells := PackedFloat32Array()
 var _terrain_queue: Array = []
+var _burst_queue: Array = []
+var _visual_bursts: Array[ArenaShrapnelBurst] = []
 var _awaiting_initial_motion := false
 var _sound: SoundManager
 var _show_game_ui := true
@@ -96,6 +108,7 @@ func _ready() -> void:
 	_hud.host_requested.connect(_create_room)
 	_hud.join_requested.connect(_join_room)
 	_hud.leave_requested.connect(_leave)
+	_hud.fill_bots_requested.connect(_fill_bots_and_start)
 	multiplayer.peer_connected.connect(_peer_connected)
 	multiplayer.peer_disconnected.connect(_peer_disconnected)
 	multiplayer.connected_to_server.connect(_connected_to_server)
@@ -141,9 +154,19 @@ func _create_room(map_mode: int, port: int, dedicated: bool = false) -> void:
 	_load_arena(map_mode)
 	if not dedicated:
 		_bind_slot(0, 1, "")
-		_set_local_slot(0)
+		_set_local_slot(0, false)
 	_hud.show_room(true)
 	print("PvP listening on UDP %d · %s" % [port, rules.preset.title])
+
+
+func _fill_bots_and_start() -> void:
+	if not _hosting or local_slot < 0 or rules.phase != Rules.Phase.WAITING:
+		return
+	for fighter in fighters:
+		if not fighter.connected:
+			fighter.is_bot = true
+			fighter.connected = true
+	_start_round()
 
 
 func _join_room(address: String, port: int) -> void:
@@ -210,6 +233,7 @@ func _return_to_lobby(message: String) -> void:
 	fighters.clear()
 	_slots.clear()
 	_peer_slots.clear()
+	_bots.clear()
 	_unregistered.clear()
 	rules = Rules.new()
 	_clear_prediction()
@@ -239,21 +263,25 @@ func _load_arena(map_mode: int) -> void:
 	if _hosting:
 		_combat = Combat.new()
 		_combat.terrain = arena.terrain
+		_combat.fodder_killed.connect(_on_fodder_killed)
 		_combat.shot.connect(_broadcast_shot)
+		_combat.shrapnel_spawned.connect(_queue_shrapnel)
+		_combat.hit_confirmed.connect(_confirm_shrapnel_hit)
 		_combat.tool_effect.connect(_broadcast_tool)
 
 
-func _set_local_slot(slot: int) -> void:
+func _set_local_slot(slot: int, capture: bool = true) -> void:
 	local_slot = slot
 	_look_yaw = rules.preset.spawn_yaw(slot)
 	_look_pitch = -0.14
 	fighters[slot].set_local_view(true)
-	_assign_capture(true)
+	_assign_capture(capture)
 
 
 func _assign_capture(captured: bool) -> void:
 	_captured = captured
 	_edges = 0
+	_cancel_smart_drag()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if captured else Input.MOUSE_MODE_VISIBLE
 	if _hud != null:
 		_hud.capture_changed(captured)
@@ -278,6 +306,8 @@ func _peer_disconnected(peer: int) -> void:
 	fighters[slot].connected = false
 	fighters[slot].cannon_held = false
 	fighters[slot].cannon_charge = 0.0
+	fighters[slot].reversal_fire_buffer = 0.0
+	fighters[slot].fire_locked = false
 	fighters[slot].restore_tether(Vector3.INF)
 	if rules.phase == Rules.Phase.WAITING:
 		_slots[slot].token = ""
@@ -362,6 +392,8 @@ func _initialize(map_mode: int, slot: int, state: Array) -> void:
 	_connection_deadline = 0
 	_load_arena(map_mode)
 	rules.apply_state(state)
+	if rules.epoch > 0:
+		arena.reset_fodder()
 	_set_local_slot(slot)
 	_awaiting_initial_motion = true
 	_hud.show_room(true)
@@ -388,14 +420,17 @@ func _physics_process(delta: float) -> void:
 			arena.overlook.make_current()
 	arena.set_core(rules.core_active(), rules.core_team)
 	var connected := 0
+	var bots := 0
 	for fighter in fighters:
 		connected += int(fighter.connected)
-	_hud.update_match(rules, local, connected, _port, _captured, _tool)
+		bots += int(fighter.is_bot)
+	_hud.update_match(rules, local, connected - bots, bots, _port, _captured, _tool, _hosting)
 
 
 func _process(delta: float) -> void:
 	if arena == null:
 		return
+	arena.render_fodder(delta)
 	for fighter in fighters:
 		if fighter.slot == local_slot:
 			fighter.render_local(delta, _look_pitch)
@@ -423,25 +458,34 @@ func _server_tick(delta: float) -> void:
 		Rules.Phase.LIVE:
 			var local := _sample_input() if local_slot >= 0 else []
 			arena.terrain.advance(delta)
+			arena.update_boost_points()
+			arena.advance_fodder(fighters, delta)
 			var commands: Array[Array] = []
 			for slot in fighters.size():
 				var fighter := fighters[slot]
-				var command := local if slot == local_slot else _consume_input(slot)
+				var command := local
+				if fighter.is_bot:
+					if fighter.health > 0:
+						command = _bots[slot].sample(fighter, fighters, arena.terrain, rules.core_active(), delta)
+				elif slot != local_slot:
+					command = _consume_input(slot)
 				commands.append(command)
 				if fighter.health <= 0:
 					continue
+				fighter.advance_shield(delta)
+				var from := fighter.global_position
 				fighter.update_tether(command)
 				fighter.simulate(command, delta)
+				_check_boost_point(fighter, from, delta)
 				if fighter.global_position.y < -17.0 or absf(fighter.global_position.x) > arena.preset.half_size.x + 4.0 \
 					or absf(fighter.global_position.z) > arena.preset.half_size.y + 4.0:
-					fighter.apply_hit(Fighter.MAX_HEALTH, Vector3.ZERO)
-			_combat.begin_tick()
+					fighter.eliminate()
 			for offset in fighters.size():
 				var slot := (_tick + offset) % fighters.size()
 				var fighter := fighters[slot]
 				if fighter.connected and fighter.health > 0:
-					_combat.tick_tools(fighter, commands[slot], delta, fighters)
-			_combat.flush_hits()
+					_combat.tick_tools(fighter, commands[slot], delta)
+			_combat.advance_shrapnel(delta)
 			rules.step_live(delta, fighters)
 			if rules.phase != Rules.Phase.LIVE:
 				_broadcast_phase()
@@ -454,8 +498,55 @@ func _server_tick(delta: float) -> void:
 		var changed := arena.terrain.collect_changes()
 		if not changed.is_empty():
 			_send_terrain(_remote_peers(), changed)
+		_flush_shrapnel_events()
 	if _tick % SNAPSHOT_INTERVAL == 0:
 		_send_snapshots()
+
+
+func _check_boost_point(fighter: Fighter, from: Vector3, delta: float) -> void:
+	var slot := fighter.slot
+	_pad_cooldowns[slot] = maxf(0.0, _pad_cooldowns[slot] - delta)
+	var travel := (fighter.global_position - from).slide(Vector3.UP)
+	if not fighter.connected or _pad_cooldowns[slot] > 0.0 or travel.length_squared() < 0.0001:
+		return
+	var start := from + Vector3.UP * 0.8
+	var end := fighter.global_position + Vector3.UP * 0.8
+	for center in arena.boost_centers:
+		if start.distance_squared_to(center) <= PAD_RADIUS * PAD_RADIUS:
+			continue
+		var near := Geometry3D.get_closest_point_to_segment(center, start, end)
+		if near.distance_squared_to(center) <= PAD_RADIUS * PAD_RADIUS:
+			_pad_cooldowns[slot] = PAD_REUSE_SECONDS
+			_grant_boost(fighter, PAD_BOOST, travel, true, center)
+			return
+
+
+func _on_fodder_killed(fighter: Fighter) -> void:
+	var forward := fighter.view_direction().slide(Vector3.UP)
+	_grant_boost(fighter, FODDER_BOOST, forward, false, fighter.global_position)
+
+
+func _grant_boost(fighter: Fighter, bonus: float, direction: Vector3, pad: bool, at: Vector3) -> void:
+	var before := fighter.velocity.slide(Vector3.UP).length()
+	fighter.add_speed_boost(bonus, direction)
+	var gain := fighter.velocity.slide(Vector3.UP).length() - before
+	if gain <= 0.0:
+		return
+	_play_boost(rules.epoch, fighter.slot, gain, pad, at)
+	for peer: int in _remote_peers():
+		_play_boost.rpc_id(peer, rules.epoch, fighter.slot, gain, pad, at)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _play_boost(epoch: int, slot: int, gain: float, pad: bool, at: Vector3) -> void:
+	if arena == null or epoch != rules.epoch or not _show_game_ui:
+		return
+	if pad:
+		ArenaVFX.spawn_shockwave_ring(arena, at, 3.2, Color(0.30, 1.0, 0.47), 0.32, Vector3.UP)
+	if slot == local_slot:
+		_hud.notify_boost(gain, pad)
+		if _sound != null:
+			_sound.play_ring_boost()
 
 
 func _update_absences(delta: float) -> void:
@@ -464,10 +555,13 @@ func _update_absences(delta: float) -> void:
 	var available := Vector2i.ZERO
 	for slot in _slots.size():
 		var state := _slots[slot]
+		if fighters[slot].is_bot:
+			available[fighters[slot].team] += 1
+			continue
 		if state.peer == 0 and state.grace > 0.0:
 			state.grace = maxf(0.0, state.grace - delta)
 			if state.grace <= 0.0 and fighters[slot].health > 0:
-				fighters[slot].apply_hit(Fighter.MAX_HEALTH, Vector3.ZERO)
+				fighters[slot].eliminate()
 		if state.peer != 0 or state.grace > 0.0:
 			available[fighters[slot].team] += 1
 	if available.x == 0 and available.y == 0:
@@ -488,14 +582,24 @@ func _start_round() -> void:
 		state.last = []
 		state.queue.clear()
 		state.gap = 0
-		if state.peer == 0 and state.grace <= 0.0:
-			fighters[slot].apply_hit(Fighter.MAX_HEALTH, Vector3.ZERO)
+		if fighters[slot].is_bot:
+			_bots[slot] = Bot.new()
+		elif state.peer == 0 and state.grace <= 0.0:
+			fighters[slot].eliminate()
+	if rules.epoch == 1 and local_slot >= 0:
+		_assign_capture(true)
 	_broadcast_phase()
 
 
 func _reset_round() -> void:
 	_clear_prediction()
+	if _hosting:
+		_combat.clear_shrapnel()
 	arena.terrain.restore_preset(_hosting)
+	arena.update_boost_points()
+	arena.reset_fodder()
+	_pad_cooldowns.resize(fighters.size())
+	_pad_cooldowns.fill(0.0)
 	for slot in fighters.size():
 		fighters[slot].reset_round(rules.preset.spawn(slot), rules.preset.spawn_yaw(slot))
 	if local_slot >= 0:
@@ -507,12 +611,24 @@ func _reset_round() -> void:
 func _clear_prediction() -> void:
 	_seq = 0
 	_edges = 0
+	_cancel_smart_drag()
 	_last_snapshot_tick = -1
 	_input_history.clear()
 	_prediction.clear()
 	_pending_snapshot.clear()
 	_terrain_cells.clear()
 	_terrain_queue.clear()
+	_clear_shrapnel_visuals()
+
+
+func _clear_shrapnel_visuals() -> void:
+	_burst_queue.clear()
+	for burst in _visual_bursts:
+		if is_instance_valid(burst):
+			burst.hide()
+			burst.set_physics_process(false)
+			burst.queue_free()
+	_visual_bursts.clear()
 
 
 func _remote_peers() -> Array:
@@ -522,6 +638,9 @@ func _remote_peers() -> Array:
 
 
 func _broadcast_phase() -> void:
+	if rules.phase in [Rules.Phase.INTERMISSION, Rules.Phase.FINISHED]:
+		_cancel_smart_drag()
+		_combat.clear_shrapnel()
 	if rules.phase == Rules.Phase.FINISHED:
 		_assign_capture(false)
 	for peer: int in _remote_peers():
@@ -536,6 +655,8 @@ func _sync_phase(state: Array) -> void:
 	rules.apply_state(state)
 	if previous_epoch != rules.epoch:
 		_reset_round()
+	elif rules.phase != Rules.Phase.LIVE:
+		_cancel_smart_drag()
 	if rules.phase == Rules.Phase.FINISHED:
 		_assign_capture(false)
 
@@ -606,11 +727,12 @@ func _send_snapshots() -> void:
 	for fighter in fighters:
 		rows.append([fighter.slot, fighter.global_position, fighter.velocity, fighter.rotation.y,
 			fighter.view_pitch(), fighter.health, fighter.connected, fighter.cannon_charge,
-			fighter.wall_charges, fighter.tether_anchor(), fighter.cannon_held])
+			fighter.wall_charges, fighter.tether_anchor(), fighter.cannon_held, fighter.is_bot, fighter.shield])
+	var mob_rows := arena.fodder_snapshot()
 	for peer: int in peers:
 		var slot: int = _peer_slots[peer]
 		var snapshot := [rules.epoch, _tick, arena.terrain.revision, _slots[slot].ack, rules.state(),
-			rows, fighters[slot].movement_state()]
+			rows, fighters[slot].movement_state(), mob_rows]
 		_receive_snapshot.rpc_id(peer, snapshot)
 
 
@@ -631,7 +753,9 @@ func _client_tick(delta: float) -> void:
 			cells.append_array(update[1])
 		var latest: Array = _terrain_queue.back()
 		arena.terrain.apply_state(latest[0], cells, latest[2])
+		arena.update_boost_points()
 		_terrain_queue.clear()
+	_show_shrapnel_events()
 	if not _pending_snapshot.is_empty() and _pending_snapshot[2] <= arena.terrain.revision:
 		_apply_snapshot(_pending_snapshot, delta)
 		_pending_snapshot = []
@@ -652,6 +776,8 @@ func _client_tick(delta: float) -> void:
 
 func _apply_snapshot(snapshot: Array, delta: float) -> void:
 	_last_snapshot_tick = snapshot[1]
+	if snapshot.size() > 7:
+		arena.apply_fodder_snapshot(snapshot[7])
 	var current_phase: int = rules.phase
 	if current_phase == snapshot[4][0]:
 		rules.apply_state(snapshot[4])
@@ -662,6 +788,8 @@ func _apply_snapshot(snapshot: Array, delta: float) -> void:
 		fighter.cannon_charge = row[7]
 		fighter.wall_charges = row[8]
 		fighter.cannon_held = row[10]
+		fighter.is_bot = row[11]
+		fighter.shield = row[12]
 		fighter.update_visibility()
 		if fighter.slot != local_slot:
 			fighter.set_remote_target(row)
@@ -722,12 +850,23 @@ func _sample_input() -> Array:
 			flags |= NetInput.FIRE
 		if Input.is_action_pressed("arena_magnetic"):
 			flags |= NetInput.TETHER
+	var drag := _queued_drag
+	_queued_drag = Vector2i.ZERO
 	_edges = 0
-	return [_seq, direction, _look_yaw, _look_pitch, flags, _tool]
+	return [_seq, direction, _look_yaw, _look_pitch, flags, _tool, drag]
+
+
+func _cancel_smart_drag() -> void:
+	_smart_dragging = false
+	_smart_drag = Vector2.ZERO
+	_queued_drag = Vector2i.ZERO
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if arena == null or local_slot < 0:
+	if event.is_action_pressed("sculpt_slowmo"):
+		get_viewport().set_input_as_handled()
+		return
+	if arena == null or local_slot < 0 or (_hosting and rules.phase == Rules.Phase.WAITING):
 		return
 	if event.is_action_pressed("ui_cancel"):
 		_assign_capture(not _captured)
@@ -738,7 +877,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 	if not _captured:
 		return
+	if event.is_action_pressed("sculpt_demagnetize") and not event.is_echo() and rules.phase == Rules.Phase.LIVE:
+		_edges |= NetInput.FIRE_PRESS
+		if _smart_dragging:
+			_cancel_smart_drag()
 	if event is InputEventMouseMotion:
+		if _smart_dragging:
+			var bound := Vector2.ONE * NetInput.MAX_DRAG_PIXELS
+			_smart_drag = (_smart_drag + event.relative).clamp(-bound, bound)
+			return
 		var sensitivity := UserSettings.mouse_sensitivity
 		var y_sign := -1.0 if UserSettings.invert_y else 1.0
 		_look_yaw = wrapf(_look_yaw - event.relative.x * sensitivity, -PI, PI)
@@ -746,37 +893,91 @@ func _unhandled_input(event: InputEvent) -> void:
 		fighters[local_slot].rotation.y = _look_yaw
 	if event.is_action_pressed("jump") and not event.is_echo():
 		_edges |= NetInput.JUMP
-	if event.is_action_pressed("sculpt_raise") and not event.is_echo() and rules.phase == Rules.Phase.LIVE:
-		_edges |= NetInput.SCULPT
+	if rules.phase == Rules.Phase.LIVE:
+		if event.is_action_pressed("sculpt_raise") and not event.is_echo():
+			if _tool == NetInput.SMART:
+				_smart_dragging = true
+				_smart_drag = Vector2.ZERO
+			else:
+				_edges |= NetInput.SCULPT
+		elif _smart_dragging and event.is_action_released("sculpt_raise"):
+			_queued_drag = Vector2i(_smart_drag.round())
+			_smart_dragging = false
+			_edges |= NetInput.SCULPT
+	if event.is_action_pressed("arena_hardening") and not event.is_echo():
+		_edges |= NetInput.HARDEN
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
-			KEY_1, KEY_2, KEY_3:
-				_tool = int(event.physical_keycode) - int(KEY_1)
-			KEY_Q:
-				_edges |= NetInput.HARDEN
+			KEY_1, KEY_2, KEY_3, KEY_0, KEY_QUOTELEFT:
+				_cancel_smart_drag()
+				_edges &= ~NetInput.SCULPT
+				_tool = NetInput.SMART if event.physical_keycode in [KEY_0, KEY_QUOTELEFT] else int(event.physical_keycode) - int(KEY_1)
 			KEY_F:
 				_edges |= NetInput.DEMAG
 
 
-func _broadcast_shot(slot: int, from: Vector3, to: Vector3, charge: float, hits: int) -> void:
-	_play_shot(slot, from, to, charge, hits)
+func _broadcast_shot(slot: int, from: Vector3, to: Vector3, charge: float) -> void:
+	_play_shot(slot, from, to, charge)
 	for peer: int in _remote_peers():
-		_play_shot.rpc_id(peer, slot, from, to, charge, hits if _peer_slots[peer] == slot else 0)
+		_play_shot.rpc_id(peer, slot, from, to, charge)
 
 
 @rpc("authority", "call_remote", "unreliable", 1)
-func _play_shot(slot: int, from: Vector3, to: Vector3, charge: float, hits: int) -> void:
-	if arena == null or DisplayServer.get_name() == "headless":
+func _play_shot(slot: int, from: Vector3, to: Vector3, charge: float) -> void:
+	if arena == null or not _show_game_ui:
 		return
 	ArenaVFX.spawn_detonation_beam(arena, from, to, Color(0.32, 0.91, 1.0))
 	ArenaVFX.spawn_shockwave_ring(arena, to, 1.3 + charge * 1.8, Color(0.32, 0.91, 1.0), 0.25)
 	if slot == local_slot:
 		fighters[slot].trigger_shoulder_recoil(maxf(0.25, charge))
-		_hud.notify_hit(hits)
 		if _sound != null:
 			_sound.play_throw()
-			if hits > 0:
-				_sound.play_hit_confirm(hits)
+
+
+func _queue_shrapnel(slot: int, at: Vector3, forward: Vector3, charge: float) -> void:
+	_burst_queue.append([slot, at, forward, charge])
+
+
+func _flush_shrapnel_events() -> void:
+	if _burst_queue.is_empty():
+		return
+	for peer: int in _remote_peers():
+		_receive_shrapnel.rpc_id(peer, rules.epoch, _burst_queue)
+	_burst_queue.clear()
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _receive_shrapnel(epoch: int, bursts: Array) -> void:
+	if arena != null and epoch == rules.epoch and _show_game_ui:
+		_burst_queue.append_array(bursts)
+
+
+func _show_shrapnel_events() -> void:
+	if _burst_queue.is_empty():
+		return
+	for index in range(_visual_bursts.size() - 1, -1, -1):
+		if not is_instance_valid(_visual_bursts[index]):
+			_visual_bursts.remove_at(index)
+	for event: Array in _burst_queue:
+		_visual_bursts.append(ArenaShrapnelBurst.aimed_burst(arena, arena.terrain, event[1], event[2], event[3], fighters[event[0]]))
+	_burst_queue.clear()
+
+
+func _confirm_shrapnel_hit(slot: int, hits: int) -> void:
+	if slot == local_slot:
+		_play_shrapnel_hit(rules.epoch, hits)
+	for peer: int in _remote_peers():
+		if _peer_slots[peer] == slot:
+			_play_shrapnel_hit.rpc_id(peer, rules.epoch, hits)
+			break
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _play_shrapnel_hit(epoch: int, hits: int) -> void:
+	if arena != null and epoch == rules.epoch and _show_game_ui:
+		_hud.notify_hit(hits)
+		if _sound != null:
+			_sound.play_hit_confirm(hits)
 
 
 func _broadcast_tool(at: Vector3, kind: int) -> void:
@@ -788,5 +989,9 @@ func _broadcast_tool(at: Vector3, kind: int) -> void:
 @rpc("authority", "call_remote", "unreliable", 1)
 func _play_tool(at: Vector3, kind: int) -> void:
 	if arena != null and DisplayServer.get_name() != "headless":
-		var tint := Color(0.93, 0.65, 0.32) if kind == 3 else Color(0.26, 0.90, 1.0)
+		if kind == 6:
+			ArenaVFX.spawn_shockwave_ring(arena, at, 2.2, Color(0.70, 0.92, 1.0), 0.25)
+			ArenaVFX.spawn_enemy_hit_sparks(arena, at, Vector3.UP, Color(0.54, 0.87, 1.0), 14)
+			return
+		var tint := Color(0.93, 0.65, 0.32) if kind in [3, 5] else Color(0.26, 0.90, 1.0)
 		ArenaVFX.spawn_shockwave_ring(arena, at + Vector3.UP * 0.12, 3.1, tint, 0.32, Vector3.UP)

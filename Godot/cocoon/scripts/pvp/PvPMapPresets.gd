@@ -60,9 +60,27 @@ func elevation(x: float, z: float) -> float:
 		var launch := smoothstep(21.0, 37.0, ax) * (1.0 - smoothstep(40.5, 44.0, ax))
 		h += 8.0 * launch * (1.0 - smoothstep(5.0, 14.0, az))
 
+	var branch := _side_route_weight(ax, az)
+	var branch_height := lerpf(4.0, 12.0, smoothstep(26.0, 57.0, ax)) if foundry \
+		else lerpf(2.0, 8.0, smoothstep(14.0, 37.0, ax))
+	h = lerpf(h, branch_height, branch)
 	var ring := _ring_distance(x, z)
 	h += smoothstep(0.0, 6.0, ring) * 3.2
 	return h
+
+
+func side_route_z(x: float) -> float:
+	var ax := absf(x)
+	if mode == FOUNDRY:
+		return lerpf(11.0, 16.0, 1.0 - smoothstep(26.0, 57.0, ax))
+	return lerpf(7.0, 13.0, 1.0 - smoothstep(14.0, 37.0, ax))
+
+
+func _side_route_weight(ax: float, az: float) -> float:
+	var width := 1.0 - smoothstep(2.0, 4.8, absf(az - side_route_z(ax)))
+	var approach := smoothstep(22.0, 29.0, ax) if mode == FOUNDRY else smoothstep(9.0, 16.0, ax)
+	var exit := 1.0 - smoothstep(57.0, 64.0, ax) if mode == FOUNDRY else 1.0 - smoothstep(37.0, 42.0, ax)
+	return width * approach * exit
 
 
 func _ring_distance(x: float, z: float) -> float:
@@ -77,7 +95,7 @@ func _lobe_edge(x: float, z: float) -> float:
 
 
 func magnetized(x: float, z: float) -> bool:
-	if _ring_distance(x, z) >= -5.0:
+	if _ring_distance(x, z) >= -5.0 or _side_route_weight(absf(x), absf(z)) > 0.20:
 		return true
 	if mode == FOUNDRY:
 		return absf(_lobe_edge(x, z)) <= 5.1 or (absf(z) < 8.0 and absf(x) > 16.0)
@@ -100,3 +118,21 @@ func protected_at(x: float, z: float) -> bool:
 	return ((ax > 33.0 and az < 9.0)
 		or (ax > 16.0 and ax < 29.0 and absf(z - 17.0) < 3.2)
 		or (ax < 26.0 and absf(z + 16.0) < 3.2))
+
+
+func boost_points() -> Array[Vector2]:
+	var points: Array[Vector2] = []
+	for side: float in [-1.0, 1.0]:
+		if mode == RING:
+			points.append_array([Vector2(side * 31, side * 18), Vector2(side * 15, 22)])
+		else:
+			points.append_array([Vector2(side * 50, -21), Vector2(side * 50, 21), Vector2(side * 28, 0)])
+	return points
+
+
+func fodder_points() -> Array[Vector2]:
+	var points: Array[Vector2] = []
+	for side: float in [-1.0, 1.0]:
+		points.append(Vector2(side * (23 if mode == RING else 37), 1))
+		points.append(Vector2(side * 14, 14 if mode == RING else -10))
+	return points

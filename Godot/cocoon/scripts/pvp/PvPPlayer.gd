@@ -4,11 +4,20 @@ const NetInput = preload("res://scripts/pvp/PvPInput.gd")
 const NetworkTerrain = preload("res://scripts/pvp/PvPTerrainSync.gd")
 const TEAM_COLORS := [Color(0.20, 0.83, 1.0), Color(1.0, 0.43, 0.16)]
 const MAX_HEALTH := 100
+const MAX_SHIELD := 50
+const SHIELD_RECHARGE_DELAY := 4.5
+const SHIELD_RECHARGE_RATE := 20.0
+const SHIELD_BREAK_SECONDS := 0.65
+const SHIELD_BREAK_MOVEMENT := 0.75
 
 var slot := 0
 var team := 0
 var health := MAX_HEALTH
+var shield: float = MAX_SHIELD
+var shield_break_remaining := 0.0
+var _shield_recharge_delay := 0.0
 var connected := false
+var is_bot := false
 var local_view := false
 var cannon_charge := 0.0
 var cannon_cooldown := 0.0
@@ -21,6 +30,8 @@ var demag_cooldown := 0.0
 var reversal_wall: VerticalMagneticWall
 var reversal_velocity := Vector3.ZERO
 var reversal_time := 0.0
+var reversal_fire_buffer := 0.0
+var fire_locked := false
 
 var _floor_normal := Vector3.ZERO
 var _move_axis := Vector2.ZERO
@@ -74,6 +85,9 @@ func reset_round(point: Vector3, yaw: float) -> void:
 	_pitch = -0.14
 	head.rotation.x = _pitch
 	health = MAX_HEALTH
+	shield = MAX_SHIELD
+	shield_break_remaining = 0.0
+	_shield_recharge_delay = 0.0
 	cannon_charge = 0.0
 	cannon_cooldown = 0.0
 	cannon_held = false
@@ -84,6 +98,8 @@ func reset_round(point: Vector3, yaw: float) -> void:
 	demag_cooldown = 0.0
 	reversal_wall = null
 	reversal_time = 0.0
+	reversal_fire_buffer = 0.0
+	fire_locked = false
 	_buttons = 0
 	_equipment_controller.detach(null)
 	_kinetic_meter = 0.0
@@ -104,7 +120,20 @@ func simulate(command: Array, delta: float) -> void:
 	rotation.y = command[2]
 	_pitch = command[3]
 	_buttons = command[4]
-	_handle_movement(delta)
+	if shield_break_remaining > 0.0:
+		shield_break_remaining = maxf(0.0, shield_break_remaining - delta)
+		var run_speed: float = movement_config.run_speed
+		var ground_accel: float = movement_config.ground_accel
+		var air_accel: float = movement_config.air_accel
+		movement_config.run_speed = run_speed * SHIELD_BREAK_MOVEMENT
+		movement_config.ground_accel = ground_accel * SHIELD_BREAK_MOVEMENT
+		movement_config.air_accel = air_accel * SHIELD_BREAK_MOVEMENT
+		_handle_movement(delta)
+		movement_config.run_speed = run_speed
+		movement_config.ground_accel = ground_accel
+		movement_config.air_accel = air_accel
+	else:
+		_handle_movement(delta)
 	_floor_normal = get_floor_normal() if _was_on_floor else Vector3.ZERO
 	_update_kinetic_meter(delta)
 
@@ -186,11 +215,60 @@ func restore_tether(anchor: Vector3) -> void:
 	_equipment_controller._magnetic_wall = weakref(wall) if wall != null else null
 
 
-func apply_hit(damage: int, impulse: Vector3) -> void:
-	health = maxi(0, health - damage)
-	velocity = (velocity + impulse).limit_length(movement_config.slide_max_speed_safety)
-	_floor_normal = Vector3.ZERO
-	_finish_explosion_boost(true)
+func commit_smart_stroke(at: Vector3, drag: Vector2i, strafe: float) -> bool:
+	_smart_aim_ground = at
+	_smart_default_intent = _get_smart_default_intent()
+	_smart_intent = _smart_default_intent
+	if absf(drag.x) > absf(drag.y) * SmartSculpt.AXIS_RATIO:
+		_smart_axis_lock = SmartSculpt.SmartAxisLock.HORIZONTAL_ARC
+		_smart_wall_curve = clampf(drag.x * SmartSculpt.WALL_DX_SENSITIVITY, -1.0, 1.0)
+	else:
+		_smart_axis_lock = SmartSculpt.SmartAxisLock.VERTICAL_RAMP
+		_smart_height_offset = clampf(-drag.y * RAMP_MOUSE_SENSITIVITY,
+			-RAMP_REVERSE_HEIGHT_MAX - RAMP_HEIGHT_MAX, RAMP_HEIGHT_MAX + RAMP_REVERSE_HEIGHT_MAX)
+	var solution := _solve_smart_brush(strafe)
+	_preview_smart_solution(solution)
+	var result := _sand_terrain.commit_sculpt_preview(solution.get("immediate", false))
+	_cancel_smart_brush()
+	return result.ok
+
+
+func can_wall_reverse() -> bool:
+	if not ArenaPhysicsConfig.explosion_boost_enabled or reversal_time <= 0.0 \
+			or not is_instance_valid(reversal_wall) or reversal_wall.is_queued_for_deletion() or reversal_wall.hardened:
+		return false
+	var chest := global_position + Vector3.UP * 0.8
+	var reach := ArenaPhysicsConfig.explosion_boost_radius
+	return reversal_wall.closest_point(chest).distance_squared_to(chest) <= reach * reach
+
+
+func advance_shield(delta: float) -> void:
+	var recharge_time := maxf(0.0, delta - _shield_recharge_delay)
+	_shield_recharge_delay = maxf(0.0, _shield_recharge_delay - delta)
+	shield = minf(MAX_SHIELD, shield + recharge_time * SHIELD_RECHARGE_RATE)
+
+
+func apply_shrapnel_damage(damage: int) -> bool:
+	if damage <= 0 or health <= 0:
+		return false
+	_shield_recharge_delay = SHIELD_RECHARGE_DELAY
+	var had_shield := shield > 0.0
+	var absorbed := minf(shield, damage)
+	shield -= absorbed
+	health = maxi(0, health - ceili(damage - absorbed))
+	var broke := had_shield and shield <= 0.0
+	if broke:
+		velocity.x *= SHIELD_BREAK_MOVEMENT
+		velocity.z *= SHIELD_BREAK_MOVEMENT
+		shield_break_remaining = SHIELD_BREAK_SECONDS
+	update_visibility()
+	return broke
+
+
+func eliminate() -> void:
+	health = 0
+	shield = 0.0
+	shield_break_remaining = 0.0
 	update_visibility()
 
 
@@ -199,7 +277,7 @@ func movement_state() -> Array:
 		| (int(_is_sliding) << 3) | (int(_is_crouching) << 4)
 	return [_floor_normal, _surface_contact_normal, _surface_contact_pos, _smoothed_normal,
 		PackedFloat32Array([flags, _coyote_remaining, _jump_buffer_remaining, _launch_grace_remaining,
-			_slide_kick_cooldown, _boost_control_remaining, _kinetic_meter, _buttons]),
+			_slide_kick_cooldown, _boost_control_remaining, _kinetic_meter, _buttons, shield_break_remaining]),
 		_surface_kind, tether_anchor()]
 
 
@@ -226,6 +304,7 @@ func restore_movement(row: Array, state: Array) -> void:
 	_boost_control_remaining = values[5]
 	_kinetic_meter = values[6]
 	_buttons = int(values[7])
+	shield_break_remaining = values[8]
 	_surface_kind = state[5]
 	restore_tether(state[6])
 

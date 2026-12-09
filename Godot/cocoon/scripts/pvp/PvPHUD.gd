@@ -7,9 +7,10 @@ const Fighter = preload("res://scripts/pvp/PvPPlayer.gd")
 signal host_requested(mode: int, port: int)
 signal join_requested(address: String, port: int)
 signal leave_requested
+signal fill_bots_requested
 
 const TEAM_NAMES := ["青蓝", "赤金"]
-const SCULPT_NAMES := ["沙墙", "磁坡", "磁墙"]
+const SCULPT_NAMES := ["沙墙", "磁坡", "磁墙", "智能笔刷"]
 
 var _lobby: PanelContainer
 var _room: Control
@@ -20,12 +21,16 @@ var _timer: Label
 var _notice: Label
 var _resources: Label
 var _hit: Label
+var _boost: Label
+var _boost_timer := 0.0
 var _crosshair: Label
 var _address: LineEdit
 var _port: SpinBox
 var _join: Button
 var _back: Button
+var _fill_bots: Button
 var _hit_timer := 0.0
+var _hit_count := 0
 
 
 func _ready() -> void:
@@ -95,10 +100,13 @@ func _build_match() -> void:
 	bottom.offset_left = -425
 	bottom.offset_right = 425
 	bottom.offset_top = -105
+	_boost = _label(bottom, "", 17)
+	_boost.add_theme_color_override("font_color", Color(0.48, 1.0, 0.59))
+	_boost.hide()
 	_resources = _label(bottom, "", 17)
-	_label(bottom, "WASD 移动  ·  Shift 滑铲  ·  空格 跳跃  ·  E 磁牵引", 15)
-	_label(bottom, "1 墙 / 2 坡 / 3 磁墙  ·  左键塑形  ·  右键蓄力松手开炮  ·  Q 钢化  ·  F 消磁", 15)
-	_label(bottom, "Esc 释放鼠标，点击恢复控制", 13)
+	_label(bottom, "WASD 移动  ·  Shift/Ctrl 滑铲  ·  空格 跳跃  ·  E 磁牵引  ·  Q 钢化", 15)
+	_label(bottom, "0/~ 智能笔刷（点按放墙 / 拖动塑形） · 1 墙 / 2 坡 / 3 磁墙 · F 消磁", 15)
+	_label(bottom, "右键蓄力碎墙发射霰弹  ·  高速放磁墙后点右键反跳  ·  Esc 释放鼠标", 13)
 	_crosshair = Label.new()
 	_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair.text = "+"
@@ -123,10 +131,20 @@ func _build_match() -> void:
 	_hit.offset_top = 18
 	_back = _button(_room, "退出房间", func() -> void: leave_requested.emit())
 	_back.position = Vector2(20, 20)
+	_fill_bots = _button(_room, "添加机器人并开局", func() -> void: fill_bots_requested.emit(), true)
+	_fill_bots.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_fill_bots.offset_left = -120
+	_fill_bots.offset_right = 120
+	_fill_bots.offset_top = -20
+	_fill_bots.offset_bottom = 20
+	_fill_bots.hide()
 	_room.hide()
 
 
 func _process(delta: float) -> void:
+	if _boost_timer > 0.0:
+		_boost_timer = maxf(0.0, _boost_timer - delta)
+		_boost.visible = _boost_timer > 0.0
 	if _hit_timer > 0.0:
 		_hit_timer = maxf(0.0, _hit_timer - delta)
 		_hit.visible = _hit_timer > 0.0
@@ -139,6 +157,11 @@ func show_message(message: String) -> void:
 func show_room(enabled: bool) -> void:
 	_lobby.visible = not enabled
 	_room.visible = enabled
+	_fill_bots.hide()
+	_boost.hide()
+	_boost_timer = 0.0
+	_hit_timer = 0.0
+	_hit.hide()
 	_join.disabled = false
 
 
@@ -146,25 +169,37 @@ func capture_changed(captured: bool) -> void:
 	_back.visible = not captured
 
 
+func notify_boost(gain: float, pad: bool) -> void:
+	_boost.text = "%s · +%.1f m/s" % ["加速点" if pad else "铁螨击毁", gain]
+	_boost_timer = 1.35
+	_boost.show()
+
+
 func notify_hit(hits: int) -> void:
 	if hits <= 0:
 		return
-	_hit.text = "命中 × %d" % hits
+	_hit_count = hits if _hit_timer <= 0.0 else _hit_count + hits
+	_hit.text = "霰弹命中 × %d" % _hit_count
 	_hit_timer = 0.52
 	_hit.show()
 
 
-func update_match(rules: Rules, local: Fighter, connected: int, port: int, captured: bool, tool: int) -> void:
+func update_match(rules: Rules, local: Fighter, humans: int, bots: int, port: int, captured: bool, tool: int, hosting: bool) -> void:
 	var waiting := rules.phase == Rules.Phase.WAITING
 	var required := rules.preset.team_size * 2
 	_score.text = "%s    %d : %d" % [rules.preset.title, rules.score.x, rules.score.y]
-	_roster.text = "%d / %d 已连接  ·  UDP %d" % [connected, required, port]
+	_roster.text = "%d / %d 真人已连接  ·  UDP %d" % [humans, required, port]
+	if bots > 0:
+		_roster.text += "  ·  %d 机器人" % bots
+	_fill_bots.visible = hosting and local != null and waiting and humans < required
 	_timer.text = "%02d:%02d" % [int(ceilf(rules.seconds)) / 60, int(ceilf(rules.seconds)) % 60]
 	_notice.text = ""
 	_timer.visible = not waiting
 	match rules.phase:
 		Rules.Phase.WAITING:
 			_notice.text = "等待玩家 · 房间满员后自动开局"
+			if hosting and local != null:
+				_notice.text += "，也可用机器人补齐空位"
 		Rules.Phase.COUNTDOWN:
 			_notice.text = "第 %d 回合准备" % rules.epoch
 		Rules.Phase.LIVE:
@@ -181,9 +216,11 @@ func update_match(rules: Rules, local: Fighter, connected: int, port: int, captu
 	if local == null:
 		_resources.text = ""
 	elif alive:
-		_resources.text = "%s队   生命 %d   塑形 %s   磁墙 %d/2   动能炮 %d%%   %.0f m/s" % [
-			TEAM_NAMES[local.team], local.health, SCULPT_NAMES[tool], local.wall_charges,
+		_resources.text = "%s队   生命 %d   护盾 %d/%d   塑形 %s   磁墙 %d/2   动能炮 %d%%   %.0f m/s" % [
+			TEAM_NAMES[local.team], local.health, ceili(local.shield), Fighter.MAX_SHIELD, SCULPT_NAMES[tool], local.wall_charges,
 			roundi(local.cannon_charge * 100.0), local.velocity.length()]
+		if local.shield_break_remaining > 0.0:
+			_resources.text += "   破盾减速"
 	else:
 		_resources.text = "已淘汰 · 观战中"
 
