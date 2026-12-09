@@ -87,6 +87,10 @@ var _console_anim_time := 0.0
 var _bug_max_count: int = BUG_MAX_COUNT
 var _bug_max_slider: HSlider
 var _bug_max_value_label: Label
+var _mag_friction_slider: HSlider
+var _mag_friction_value_label: Label
+var _loose_friction_slider: HSlider
+var _loose_friction_value_label: Label
 var _bug_rate_scale: float = BUG_DEFAULT_RATE_SCALE
 
 var _map_badge: Label
@@ -171,7 +175,7 @@ func _input(event: InputEvent) -> void:
 		_set_console_open(true)
 		get_viewport().set_input_as_handled()
 		return
-	if not _paused and interact_pressed and _is_near_console():
+	if not _paused and interact_pressed:
 		_select_console_tab(0)
 		_set_console_open(true)
 		get_viewport().set_input_as_handled()
@@ -914,6 +918,22 @@ func _build_console_panel() -> void:
 		_bug_max_count = int(value)
 		_refresh_console_labels()
 	)
+	battlefield.add_child(HSeparator.new())
+	_label(battlefield, "地形滑行摩擦", 16, CYAN)
+	_mag_friction_value_label = Label.new()
+	_mag_friction_slider = _add_console_slider(battlefield, "磁体滑行摩擦", _mag_friction_value_label, 0.0, 0.50, 0.01)
+	_mag_friction_slider.set_value_no_signal(_player.movement_config.slide_friction_magnetized)
+	_mag_friction_slider.value_changed.connect(func(value: float) -> void:
+		_player.movement_config.slide_friction_magnetized = value
+		_refresh_console_labels()
+	)
+	_loose_friction_value_label = Label.new()
+	_loose_friction_slider = _add_console_slider(battlefield, "沙地滑行摩擦", _loose_friction_value_label, 0.0, 0.80, 0.01)
+	_loose_friction_slider.set_value_no_signal(_player.movement_config.slide_friction_loose)
+	_loose_friction_slider.value_changed.connect(func(value: float) -> void:
+		_player.movement_config.slide_friction_loose = value
+		_refresh_console_labels()
+	)
 	_build_weapon_controls(_add_console_page(pages, true))
 	_build_equipment_controls(_add_console_page(pages, false))
 	_select_console_tab(0)
@@ -1083,6 +1103,10 @@ func _reset_console_defaults() -> void:
 	_bug_rate_slider.set_value_no_signal(_bug_rate_scale)
 	_bug_max_count = BUG_MAX_COUNT
 	_bug_max_slider.set_value_no_signal(_bug_max_count)
+	_player.movement_config.slide_friction_magnetized = _player.movement_config.DEFAULTS.slide_friction_magnetized
+	_player.movement_config.slide_friction_loose = _player.movement_config.DEFAULTS.slide_friction_loose
+	_mag_friction_slider.set_value_no_signal(_player.movement_config.slide_friction_magnetized)
+	_loose_friction_slider.set_value_no_signal(_player.movement_config.slide_friction_loose)
 	if _console_tab == 2:
 		_player.get_equipment_loadout().reset_defaults()
 	ArenaPhysicsConfig.reset_defaults()
@@ -1114,6 +1138,8 @@ func _refresh_console_labels() -> void:
 	else:
 		_bug_rate_value_label.text = "%.1fx · 每 %.2fs" % [_bug_rate_scale, BUG_RESPAWN_INTERVAL / _bug_rate_scale]
 	_bug_max_value_label.text = str(_bug_max_count)
+	_mag_friction_value_label.text = "%.2f" % _player.movement_config.slide_friction_magnetized
+	_loose_friction_value_label.text = "%.2f" % _player.movement_config.slide_friction_loose
 	_explosion_strength_label.text = "%.1f m/s" % ArenaPhysicsConfig.explosion_boost_strength
 	_explosion_radius_label.text = "%.1f m" % ArenaPhysicsConfig.explosion_boost_radius
 	_explosion_steer_label.text = "%.0f%%" % (ArenaPhysicsConfig.explosion_boost_steer_blend * 100.0)
