@@ -1,6 +1,10 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, unshaded;
 
+uniform vec4 tint_color : source_color = vec4(0.32, 0.94, 1.0, 1.0);
+
+uniform vec4 reference_tint : source_color = vec4(0.32, 0.94, 1.0, 1.0);
+
 varying float v_profile;
 varying float v_rise;
 varying vec3 v_world_n;
@@ -36,6 +40,9 @@ void fragment() {
 		+ plateau_rim * 0.25
 	);
 
-	ALBEDO = base_col + glow_col;
+	// Express the tint relative to the default cyan so manual previews keep their palette.
+	vec3 tint = tint_color.rgb / reference_tint.rgb;
+	ALBEDO = base_col * tint;
+	EMISSION = glow_col * tint;
 	ALPHA = fade_h * clamp(0.30 + fresnel * 0.34 + wave * 0.14 + contour_1m * 0.22 + seam * 0.28, 0.0, 0.86);
 }

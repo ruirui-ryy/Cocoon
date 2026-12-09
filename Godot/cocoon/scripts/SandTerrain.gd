@@ -100,6 +100,8 @@ var _preview_max_z: int = -1
 var _preview_mesh: ArrayMesh = ArrayMesh.new()
 var _preview_mat: ShaderMaterial
 var _preview_mesh_inst: MeshInstance3D
+var _trajectory_mesh := ImmediateMesh.new()
+var _trajectory_inst: MeshInstance3D
 var _vertical_walls: Array[VerticalMagneticWall] = []
 
 var _erupt_active: bool = false
@@ -418,6 +420,16 @@ func _setup_visuals_and_collision() -> void:
 	_preview_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_preview_mesh_inst.hide()
 	add_child(_preview_mesh_inst)
+	if render_terrain:
+		var trajectory_material := StandardMaterial3D.new()
+		trajectory_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		trajectory_material.vertex_color_use_as_albedo = true
+		_trajectory_inst = MeshInstance3D.new()
+		_trajectory_inst.name = "SculptTrajectory"
+		_trajectory_inst.mesh = _trajectory_mesh
+		_trajectory_inst.material_override = trajectory_material
+		_trajectory_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_trajectory_inst)
 
 	_vacuum_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_vacuum_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2640,7 +2652,29 @@ func begin_sculpt_preview() -> void:
 	_preview_active = true
 
 
+func set_sculpt_preview_tint(color: Color) -> void:
+	if _preview_mat != null:
+		_preview_mat.set_shader_parameter("tint_color", color)
+
+
+func update_sculpt_trajectory(points: PackedVector3Array, color: Color) -> void:
+	clear_sculpt_trajectory()
+	if _trajectory_inst == null or points.size() < 2:
+		return
+	_trajectory_mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for point in points:
+		_trajectory_mesh.surface_set_color(color)
+		_trajectory_mesh.surface_add_vertex(to_local(point))
+	_trajectory_mesh.surface_end()
+
+
+func clear_sculpt_trajectory() -> void:
+	_trajectory_mesh.clear_surfaces()
+
+
 func clear_sculpt_preview() -> void:
+	clear_sculpt_trajectory()
+	set_sculpt_preview_tint(Color(0.32, 0.94, 1.0))
 	_preview_active = false
 	_clear_preview_buffers_only()
 	_preview_mesh.clear_surfaces()
@@ -2720,6 +2754,8 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 			for x: int in range(bounds.position.x, bounds.end.x + 1):
 				var vx: float = float(x) * cell_size - _half_span
 				var idx: int = row + x
+				if hardened[idx] >= 0.5 or not _can_edit_cell(idx):
+					continue
 				var dist: float = Vector2(vx - loc.x, vz - loc.z).length()
 				if dist > r:
 					continue
@@ -2758,6 +2794,8 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 			var sample_row := (z - bounds.position.y) * sample_width - bounds.position.x
 			for x: int in range(bounds.position.x, bounds.end.x + 1):
 				var idx: int = row + x
+				if hardened[idx] >= 0.5 or not _can_edit_cell(idx):
+					continue
 				var db := samples[sample_row + x]
 				if not is_finite(db.x):
 					continue
@@ -2803,6 +2841,8 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 			var grid_row: int = (blur_z0 + z) * gs + blur_x0
 			for x: int in range(bw):
 				var idx: int = grid_row + x
+				if hardened[idx] >= 0.5 or not _can_edit_cell(idx):
+					continue
 				var add_h: float = clampf(blurred[z * bw + x], 0.0, maxf(maximum_height - heights[idx], 0.0))
 				_preview_add[idx] = add_h
 				_preview_target_h[idx] = heights[idx] + add_h
@@ -2903,6 +2943,8 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 		for x: int in range(bounds.position.x, bounds.end.x + 1):
 			var vx: float = float(x) * cell_size - _half_span
 			var idx: int = row + x
+			if hardened[idx] >= 0.5 or not _can_edit_cell(idx):
+				continue
 			var rel: Vector2 = Vector2(vx, vz) - a_xz
 			var u: float = rel.dot(dir)
 			var v: float = absf(rel.dot(perp))
@@ -3131,7 +3173,7 @@ func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
 	for z: int in range(_erupt_min_z, _erupt_max_z + 1):
 		for x: int in range(_erupt_min_x, _erupt_max_x + 1):
 			var idx: int = z * grid_size + x
-			if _preview_add[idx] <= 0.02 or not _can_edit_cell(idx):
+			if _preview_add[idx] <= 0.02 or hardened[idx] >= 0.5 or not _can_edit_cell(idx):
 				continue
 			var add: float = _preview_target_h[idx] - heights[idx]
 			if add <= 0.02:

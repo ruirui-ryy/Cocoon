@@ -5,7 +5,7 @@ signal active_weapon_changed(weapon_id: StringName)
 
 const Registry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const DEFAULT_WEAPONS: Array[StringName] = [&"kinetic_cannon", &"hardening_gun", &"magnetic_gun"]
-const DEFAULT_BRUSHES: Array[StringName] = [&"brush_wall", &"brush_ramp", &"brush_vertical_wall"]
+const DEFAULT_BRUSHES: Array[StringName] = [&"brush_smart", &"brush_wall", &"brush_ramp", &"brush_vertical_wall"]
 const MAX_MODIFIERS := 2
 
 var equipped_weapons: Array[StringName] = DEFAULT_WEAPONS.duplicate()

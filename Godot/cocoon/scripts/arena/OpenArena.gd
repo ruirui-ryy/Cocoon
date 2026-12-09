@@ -20,7 +20,7 @@ const CHAIN_RADIUS := 3.4
 const GOLD := Color(1.0, 0.74, 0.20)
 const CYAN := Color(0.47, 0.92, 1.0)
 const AMBER := Color(1.0, 0.28, 0.08)
-const BRUSH_NAMES := ["磁弧墙", "磁坡", "", "垂直磁墙"]
+const BRUSH_NAMES := ["磁弧墙", "磁坡", "", "垂直磁墙", "智能笔刷"]
 
 class Gate:
 	var root: Node3D
@@ -268,6 +268,9 @@ func _restart() -> void:
 
 func _load_map(id: Presets.MapId) -> void:
 	_player.kinetic_cannon_enabled = true
+	_player.smart_brush_enabled = true
+	if _preset == null and _player.is_sculpt_shape_allowed(Player.SculptShape.SMART):
+		_player.set_sculpt_shape(Player.SculptShape.SMART)
 	_player.reset_vertical_wall_charges()
 	_player.allow_vacuum_input = false
 	Engine.time_scale = 1.0
@@ -781,7 +784,7 @@ func _build_hud() -> void:
 	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
 	_boost_aim_hint.offset_top = 18.0
 	_boost_aim_hint.hide()
-	var hint := _label(root, "左键主武器 · Q 钢化 · 按住 E 磁牵引 · 右键塑形 · 1–3 / 滚轮选笔刷 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键主武器 · Q 钢化 · 按住 E 磁牵引 · 右键智能塑形(点按自动/拖拽调坡弯墙) · 1–3 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	_interact_prompt = _label(root, "", 18, CYAN)
@@ -1091,7 +1094,7 @@ func _label(parent: Control, caption: String, font_size: int, color: Color) -> L
 
 func _on_weapon_prompt(message: String) -> void:
 	match message:
-		"钢化完成 · 持久磁体", "钢化磁体 · 无法摧毁", "磁墙充能中":
+		"钢化完成 · 持久磁体", "钢化磁体 · 无法摧毁", "磁墙充能中", "钢化区域无法塑形":
 			_show_feedback(message, GOLD)
 		"解除钢化 · 恢复普通磁体", "反向爆跳":
 			_show_feedback(message, CYAN)
@@ -1121,7 +1124,10 @@ func _update_hud() -> void:
 	var slowmo := " · 慢放" if Engine.time_scale < 0.95 else ""
 	var shape := _player.sculpt_shape
 	var brush_name: String = BRUSH_NAMES[shape] if shape >= 0 and shape < BRUSH_NAMES.size() else "—"
-	if shape == Player.SculptShape.VERTICAL_WALL:
+	if shape == Player.SculptShape.SMART:
+		var smart := _player.get_smart_brush_hud_state()
+		brush_name = "智能笔刷 [%s]" % (smart.label if smart.dragging else smart.ready_text)
+	elif shape == Player.SculptShape.VERTICAL_WALL:
 		brush_name += " %d/%d" % [_player.get_vertical_wall_charges(), Player.MAX_VERTICAL_WALL_CHARGES]
 		var wall_recharge := _player.get_vertical_wall_recharge_remaining()
 		if wall_recharge > 0.0:
