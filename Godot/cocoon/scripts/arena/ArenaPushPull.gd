@@ -50,17 +50,10 @@ func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, 
 	kinetic = player.get_kinetic_meter()
 	var prompt := ""
 	var consuming_tool := trigger_held or trigger_just_pressed or is_charging
-	var fired_instantly := false
 	if trigger_just_pressed and _blast_cd <= 0.0 and not is_charging:
+		is_charging = true
 		charge_ratio = 0.0
 		_ready_notified = false
-		var instant_speed := ArenaPhysicsConfig.cannon_instant_shatter_speed
-		if instant_speed > 0.0 and player.velocity.length() >= instant_speed:
-			var shot := fire_blast(player, sand, sound, 1.0)
-			prompt = shot.prompt
-			fired_instantly = true
-		else:
-			is_charging = true
 
 	if is_charging and trigger_held:
 		charge_ratio = minf(1.0, charge_ratio + delta / maxf(charge_time, 0.01))
@@ -81,7 +74,7 @@ func step(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, 
 		_set_charge_audio(sound, false)
 		var shot := fire_blast(player, sand, sound, released)
 		prompt = shot.prompt
-	elif consuming_tool and _blast_cd > 0.0 and not fired_instantly:
+	elif consuming_tool and _blast_cd > 0.0:
 		prompt = "冷却 %.2fs" % _blast_cd
 
 	return {

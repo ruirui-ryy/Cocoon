@@ -60,11 +60,11 @@ var _has_console := false
 const EquipmentLoadout = preload("res://scripts/equipment/EquipmentLoadout.gd")
 const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const CANNON_TUNING := {
-	"cannon_instant_shatter_speed": ["瞬发爆破速度阈值", 0.0, 36.0, 1.0, "m/s"],
-	"cannon_cooldown": ["动能炮射击冷却", 0.15, 1.20, 0.05, "s"],
-	"charge_time_max": ["低速满蓄力时间", 0.20, 1.50, 0.05, "s"],
-	"charge_time_min": ["高速最短蓄力时间", 0.02, 0.50, 0.01, "s"],
+	"kinetic_max_speed": ["高速满代偿速度", 12.0, 36.0, 1.0, "m/s"],
+	"charge_time_min": ["高速满蓄时间", 0.01, 0.40, 0.01, "s"],
+	"charge_time_max": ["低速满蓄时间", 0.20, 1.50, 0.05, "s"],
 	"shatter_charge_threshold": ["碎磁蓄力阈值", 0.20, 1.00, 0.05, ""],
+	"cannon_cooldown": ["动能炮射击冷却", 0.15, 1.20, 0.05, "s"],
 }
 const MAG_TUNING := {
 	"mag_field_radius": ["磁场半径", 4.0, 36.0, 0.5, "m"],
@@ -1102,7 +1102,7 @@ func _refresh_console_labels() -> void:
 
 func _set_cannon_tuning(stat: String, value: float) -> void:
 	match stat:
-		"cannon_instant_shatter_speed": ArenaPhysicsConfig.cannon_instant_shatter_speed = value
+		"kinetic_max_speed": ArenaPhysicsConfig.kinetic_max_speed = value
 		"cannon_cooldown": ArenaPhysicsConfig.cannon_cooldown = value
 		"charge_time_max": ArenaPhysicsConfig.charge_time_max = value
 		"charge_time_min": ArenaPhysicsConfig.charge_time_min = value
@@ -1111,7 +1111,7 @@ func _set_cannon_tuning(stat: String, value: float) -> void:
 
 func _refresh_cannon_tuning() -> void:
 	var values := {
-		"cannon_instant_shatter_speed": ArenaPhysicsConfig.cannon_instant_shatter_speed,
+		"kinetic_max_speed": ArenaPhysicsConfig.kinetic_max_speed,
 		"cannon_cooldown": ArenaPhysicsConfig.cannon_cooldown,
 		"charge_time_max": ArenaPhysicsConfig.charge_time_max,
 		"charge_time_min": ArenaPhysicsConfig.charge_time_min,
