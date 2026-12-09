@@ -3,7 +3,7 @@ extends CollisionShape3D
 enum Kind { RAMP, ARC_WALL }
 
 const BACK_DROP := 0.85
-const ARC_STEPS := 32
+const ARC_STEPS := 40
 
 var kind: int = Kind.RAMP
 var hardened := false
@@ -138,11 +138,20 @@ func _weight(u: float, v: float) -> float:
 	var side := absf(v)
 	if kind == Kind.RAMP:
 		return eval_ramp_weight(u, side)
-	var end_w := 0.5 - 0.5 * cos(clampf(minf(u, _length - u) / 2.2, 0.0, 1.0) * PI)
-	if side <= _flat_width:
-		return end_w * (0.96 + 0.04 * cos(side / _flat_width * PI * 0.5))
+	var end_taper := clampf(_length * 0.22, 4.8, 7.2)
+	var end_t := clampf(minf(u, _length - u) / end_taper, 0.0, 1.0)
+	if end_t <= 0.0:
+		return 0.0
+	var end_h := pow(0.5 - 0.5 * cos(end_t * PI), 1.35)
+	var end_w := lerpf(0.22, 1.0, sqrt(end_t))
+	var eff_flat := _flat_width * end_w
+	var eff_outer := maxf(_outer_width * end_w, eff_flat + 0.25)
+	if side >= eff_outer:
+		return 0.0
+	if side <= eff_flat:
+		return end_h * (0.96 + 0.04 * cos(side / maxf(eff_flat, 0.01) * PI * 0.5))
 	# Match the dome at its shoulder so the bank has no height discontinuity.
-	return end_w * 0.96 * pow(clampf((_outer_width - side) / (_outer_width - _flat_width), 0.0, 1.0), 2.2)
+	return end_h * 0.96 * pow(clampf((eff_outer - side) / maxf(eff_outer - eff_flat, 0.05), 0.0, 1.0), 2.2)
 
 
 func _surface_y(base: float, ground: float, weight: float) -> float:
