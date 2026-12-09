@@ -2,18 +2,32 @@ extends RefCounted
 
 enum Category { WEAPON, BRUSH, MODIFIER }
 
+const PLACEHOLDER_MODIFIER_SLOTS := 3
 const CATALOG := {
-	&"kinetic_cannon": {"category": Category.WEAPON, "name": "动能炮", "color": Color(0.32, 0.92, 1.0), "short_desc": "蓄力霰弹爆破 · 碎磁推进与破甲"},
-	&"hardening_gun": {"category": Category.WEAPON, "name": "钢化枪", "color": Color(1.0, 0.62, 0.16), "shortcut": "Q", "short_desc": "Q 键钢化磁体 · 再按解除钢化"},
-	&"magnetic_gun": {"category": Category.WEAPON, "name": "磁力枪", "color": Color(0.28, 0.85, 1.0), "shortcut": "E", "short_desc": "按住 E 磁力牵引 · 松开保留切向动量"},
-	&"sand_sculptor_gun": {"category": Category.WEAPON, "name": "磁砂枪", "color": Color(0.95, 0.72, 0.28), "short_desc": "持续喷射并塑形磁化铁砂 · 精细造地形"},
-	&"brush_smart": {"category": Category.BRUSH, "shape": 4, "name": "智能笔刷", "short_desc": "右键点按自动适配接坡/起跳 · 按住十字拖拽调坡与弯墙"},
-	&"brush_wall": {"category": Category.BRUSH, "shape": 0, "name": "磁弧墙", "short_desc": "右键拖拽生成可贴壁磁弧墙"},
-	&"brush_ramp": {"category": Category.BRUSH, "shape": 1, "name": "磁坡", "short_desc": "按住右键上调正坡 · 下调反坡接住下落"},
-	&"brush_vertical_wall": {"category": Category.BRUSH, "shape": 3, "name": "垂直磁墙", "short_desc": "6×1×6 米 · 右键放墙 · 高速时接左键反向跳 · 存 2 次，每 10 秒恢复 1 次"},
-	&"mod_overclock_core": {"category": Category.MODIFIER, "name": "过载电容", "short_desc": "蓄力加速 +20% · 磁力牵引 +15%", "stats": {"charge_speed_mult": 1.20, "mag_pull_mult": 1.15}},
-	&"mod_field_amp": {"category": Category.MODIFIER, "name": "磁场增幅", "short_desc": "爆破推进范围 +25% · 磁力射程 +25%", "stats": {"boost_radius_mult": 1.25, "mag_range_mult": 1.25}},
-	&"mod_momentum_cap": {"category": Category.MODIFIER, "name": "动量回收", "short_desc": "爆后机动窗口 +25% · 牵引上限 +12%", "stats": {"control_duration_mult": 1.25, "mag_max_speed_mult": 1.12}},
+	&"kinetic_cannon": {
+		"category": Category.WEAPON, "name": "动能炮", "color": Color(0.30, 0.92, 1.0),
+		"role": "主武器 · 左键", "short_desc": "高速快蓄霰弹 · 碎磁推进与击飞",
+	},
+	&"hardening_gun": {
+		"category": Category.WEAPON, "name": "钢化枪", "color": Color(1.0, 0.62, 0.16), "shortcut": "Q",
+		"role": "战术 · Q", "short_desc": "锻造持久钢化磁体 · 弹片反射不毁",
+	},
+	&"magnetic_gun": {
+		"category": Category.WEAPON, "name": "磁力枪", "color": Color(0.68, 0.44, 1.0), "shortcut": "E",
+		"role": "战术 · 按住 E", "short_desc": "牵引磁体高速机动 · 3D 磁场聚怪",
+	},
+	&"sand_sculptor_gun": {
+		"category": Category.WEAPON, "name": "磁砂枪", "color": Color(0.96, 0.76, 0.30),
+		"role": "可选主武器 · 左键", "short_desc": "持续喷射磁化铁砂 · 精细自由塑形",
+	},
+	&"brush_smart": {
+		"category": Category.BRUSH, "name": "智能笔刷", "color": Color(0.32, 0.94, 1.0), "shapes": [4],
+		"role": "意图自适应 · 右键", "short_desc": "点按自动接坡 / 起跳\n按住十字拖拽调坡与 135° 弧墙",
+	},
+	&"brush_manual": {
+		"category": Category.BRUSH, "name": "手动笔刷组", "color": Color(1.0, 0.76, 0.28), "shapes": [0, 1, 3],
+		"role": "手动切换 · 1 / 2 / 3", "short_desc": "1 磁弧墙 · 2 正反坡 · 3 垂直墙\n完全手动精准控制",
+	},
 }
 
 

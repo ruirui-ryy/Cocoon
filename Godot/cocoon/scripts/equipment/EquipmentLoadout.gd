@@ -5,8 +5,8 @@ signal active_weapon_changed(weapon_id: StringName)
 
 const Registry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const DEFAULT_WEAPONS: Array[StringName] = [&"kinetic_cannon", &"hardening_gun", &"magnetic_gun"]
-const DEFAULT_BRUSHES: Array[StringName] = [&"brush_smart", &"brush_wall", &"brush_ramp", &"brush_vertical_wall"]
-const MAX_MODIFIERS := 2
+const DEFAULT_BRUSHES: Array[StringName] = [&"brush_smart"]
+const MAX_MODIFIERS := Registry.PLACEHOLDER_MODIFIER_SLOTS
 
 var equipped_weapons: Array[StringName] = DEFAULT_WEAPONS.duplicate()
 var active_weapon_index := 0
@@ -61,11 +61,20 @@ func set_weapon_equipped(id: StringName, equipped: bool) -> bool:
 	return true
 
 
-func set_brush_equipped(id: StringName, equipped: bool) -> bool:
-	if not _set_equipped(equipped_brushes, Registry.Category.BRUSH, id, equipped, 1, Registry.CATALOG.size()):
+func select_brush(id: StringName) -> bool:
+	if Registry.get_item(id).get("category", -1) != Registry.Category.BRUSH or equipped_brushes == [id]:
 		return false
+	equipped_brushes = [id]
 	loadout_changed.emit()
 	return true
+
+
+func set_brush_equipped(id: StringName, equipped: bool) -> bool:
+	return equipped and select_brush(id)
+
+
+func get_active_brush_id() -> StringName:
+	return equipped_brushes[0] if not equipped_brushes.is_empty() else &"brush_smart"
 
 
 func set_modifier_equipped(id: StringName, equipped: bool) -> bool:
@@ -78,14 +87,16 @@ func set_modifier_equipped(id: StringName, equipped: bool) -> bool:
 func get_allowed_sculpt_shapes() -> Array[int]:
 	var shapes: Array[int] = []
 	for id in equipped_brushes:
-		shapes.append(Registry.get_item(id).shape)
+		for shape: int in Registry.get_item(id).get("shapes", []):
+			shapes.append(shape)
 	return shapes
 
 
 func get_stat_mult(stat_key: String) -> float:
 	var multiplier := 1.0
 	for id in equipped_modifiers:
-		multiplier *= float(Registry.get_item(id).stats.get(stat_key, 1.0))
+		var stats: Dictionary = Registry.get_item(id).get("stats", {})
+		multiplier *= float(stats.get(stat_key, 1.0))
 	return multiplier
 
 

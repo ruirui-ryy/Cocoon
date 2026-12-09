@@ -57,7 +57,7 @@ var _chain_glow: StandardMaterial3D
 var _console_parts: Dictionary = {}
 var _console_pos := Vector3.ZERO
 var _has_console := false
-const EquipmentLoadout = preload("res://scripts/equipment/EquipmentLoadout.gd")
+const EquipmentPanel = preload("res://scripts/ui/EquipmentPanel.gd")
 const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const CANNON_TUNING := {
 	"kinetic_max_speed": ["高速满代偿速度", 12.0, 36.0, 1.0, "m/s"],
@@ -79,8 +79,6 @@ var _console_open := false
 var _console_tab_buttons: Array[Button] = []
 var _console_tab_pages: Array[Control] = []
 var _console_tab := 0
-var _equipment_checks: Dictionary = {}
-var _equipment_selectors: Dictionary = {}
 var _mag_tuning_controls: Dictionary = {}
 var _cannon_tuning_controls: Dictionary = {}
 var _weapon_labels: Array[Label] = []
@@ -142,10 +140,7 @@ func _ready() -> void:
 	_pause_menu.set_slowmo_option(true, _slowmo_enabled)
 	_build_hud()
 	_build_console_panel()
-	var loadout = _player.get_equipment_loadout()
-	loadout.loadout_changed.connect(_refresh_equipment_controls)
-	loadout.active_weapon_changed.connect(func(_id: StringName) -> void: _refresh_equipment_controls())
-	_refresh_equipment_controls()
+	_refresh_weapon_bar()
 	_load_map(Presets.MapId.CRATER_BOWL)
 
 
@@ -277,8 +272,7 @@ func _restart() -> void:
 func _load_map(id: Presets.MapId) -> void:
 	_player.kinetic_cannon_enabled = true
 	_player.smart_brush_enabled = true
-	if _preset == null and _player.is_sculpt_shape_allowed(Player.SculptShape.SMART):
-		_player.set_sculpt_shape(Player.SculptShape.SMART)
+	_player._sync_equipment_brushes()
 	_player.reset_vertical_wall_charges()
 	_player.allow_vacuum_input = false
 	Engine.time_scale = 1.0
@@ -861,20 +855,20 @@ func _build_console_panel() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 0)
+	panel.custom_minimum_size = Vector2(740, 0)
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.035, 0.052, 0.062, 0.94)
+	style.bg_color = Color(0.035, 0.052, 0.062, 0.98)
 	style.border_color = Color(CYAN, 0.55)
 	style.set_border_width_all(2)
 	style.set_corner_radius_all(10)
-	style.content_margin_left = 22
-	style.content_margin_right = 22
-	style.content_margin_top = 20
-	style.content_margin_bottom = 20
+	style.content_margin_left = 20
+	style.content_margin_right = 20
+	style.content_margin_top = 14
+	style.content_margin_bottom = 14
 	panel.add_theme_stylebox_override("panel", style)
 	center.add_child(panel)
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override("separation", 8)
+	rows.add_theme_constant_override("separation", 6)
 	panel.add_child(rows)
 	_label(rows, "战场控制台", 22, CYAN)
 	_console_hint = _label(rows, "", 13, Color(0.74, 0.84, 0.86))
@@ -882,6 +876,7 @@ func _build_console_panel() -> void:
 	rows.add_child(HSeparator.new())
 
 	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
 	rows.add_child(tabs)
 	var group := ButtonGroup.new()
 	for caption: String in ["战场", "武器", "装备"]:
@@ -892,12 +887,20 @@ func _build_console_panel() -> void:
 		button.toggle_mode = true
 		button.button_group = group
 		button.add_theme_color_override("font_pressed_color", CYAN)
+		button.add_theme_stylebox_override("normal", _console_tab_style(Color(0.068, 0.098, 0.120), Color(0.31, 0.41, 0.46)))
+		button.add_theme_stylebox_override("hover", _console_tab_style(Color(0.09, 0.15, 0.18), Color(CYAN, 0.55)))
+		button.add_theme_stylebox_override("pressed", _console_tab_style(Color(0.10, 0.19, 0.23), Color(CYAN, 0.85)))
+		button.add_theme_stylebox_override("hover_pressed", button.get_theme_stylebox("pressed"))
+		var focus := _console_tab_style(Color.TRANSPARENT, Color(CYAN, 0.9))
+		focus.draw_center = false
+		focus.border_width_bottom = 1
+		button.add_theme_stylebox_override("focus", focus)
 		button.pressed.connect(_select_console_tab.bind(_console_tab_buttons.size()))
 		tabs.add_child(button)
 		_console_tab_buttons.append(button)
 
 	var pages := MarginContainer.new()
-	pages.custom_minimum_size = Vector2(460, 360)
+	pages.custom_minimum_size = Vector2(700, 440)
 	rows.add_child(pages)
 	var battlefield := _add_console_page(pages, false)
 	_bug_rate_value_label = Label.new()
@@ -912,7 +915,7 @@ func _build_console_panel() -> void:
 		_refresh_console_labels()
 	)
 	_build_weapon_controls(_add_console_page(pages, true))
-	_build_equipment_controls(_add_console_page(pages, true))
+	_build_equipment_controls(_add_console_page(pages, false))
 	_select_console_tab(0)
 
 	rows.add_child(HSeparator.new())
@@ -923,14 +926,32 @@ func _build_console_panel() -> void:
 	rows.add_child(footer)
 	var reset := Button.new()
 	reset.text = "恢复默认"
+	reset.custom_minimum_size = Vector2(96, 32)
+	reset.add_theme_stylebox_override("normal", _console_tab_style(Color(0.06, 0.09, 0.11), Color(0.34, 0.48, 0.54, 0.65)))
+	reset.add_theme_stylebox_override("hover", _console_tab_style(Color(0.10, 0.15, 0.18), Color(GOLD, 0.75)))
+	reset.add_theme_stylebox_override("pressed", _console_tab_style(Color(0.14, 0.18, 0.20), Color(GOLD, 0.95)))
 	reset.pressed.connect(_reset_console_defaults)
 	footer.add_child(reset)
 	var close := Button.new()
 	close.text = "关闭"
+	close.custom_minimum_size = Vector2(84, 32)
+	close.add_theme_stylebox_override("normal", _console_tab_style(Color(0.08, 0.14, 0.18), Color(CYAN, 0.70)))
+	close.add_theme_stylebox_override("hover", _console_tab_style(Color(0.12, 0.21, 0.26), Color(CYAN, 0.95)))
+	close.add_theme_stylebox_override("pressed", _console_tab_style(Color(0.14, 0.25, 0.30), Color(CYAN, 1.0)))
+	close.add_theme_color_override("font_color", Color(0.90, 0.98, 1.0))
 	close.pressed.connect(_set_console_open.bind(false))
 	footer.add_child(close)
 	_refresh_console_labels()
 
+
+func _console_tab_style(surface: Color, border: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = surface
+	style.border_color = border
+	style.set_corner_radius_all(6)
+	style.set_border_width_all(1)
+	style.border_width_bottom = 2
+	return style
 
 
 func _add_console_page(pages: Control, scrollable: bool) -> VBoxContainer:
@@ -1221,74 +1242,18 @@ func _refresh_weapon_bar() -> void:
 			var binding: String = item.get("shortcut", "4" if loadout.equipped_weapons[slot] == &"kinetic_cannon" else "6")
 			label.text = "[%s] %s" % [binding + " / 左键" if active else binding, item.name]
 			label.add_theme_color_override("font_color", item.color if active or quick_slot else Color(0.63, 0.70, 0.74))
-	_equipment_shortcuts.text = "配件 %d/2  ·  [%s] 装备" % [
-		loadout.equipped_modifiers.size(), UserSettings.get_action_binding_text(&"equipment_menu"),
+	var brush_item := EquipmentRegistry.get_item(loadout.get_active_brush_id())
+	_equipment_shortcuts.text = "%s  ·  [%s] 装备" % [
+		brush_item.name, UserSettings.get_action_binding_text(&"equipment_menu"),
 	]
+	_equipment_shortcuts.add_theme_color_override("font_color", brush_item.color)
 
 
 func _build_equipment_controls(items: VBoxContainer) -> void:
-	var titles := ["武器", "笔刷", "配件 · 最多两件"]
-	for category in [EquipmentRegistry.Category.WEAPON, EquipmentRegistry.Category.BRUSH, EquipmentRegistry.Category.MODIFIER]:
-		items.add_child(HSeparator.new())
-		_label(items, titles[category], 16, CYAN)
-		for id in EquipmentRegistry.get_ids(category):
-			var entry := EquipmentRegistry.get_item(id)
-			var line := HBoxContainer.new()
-			items.add_child(line)
-			var check := CheckBox.new()
-			check.text = entry.name
-			line.add_child(check)
-			_equipment_checks[id] = check
-			check.toggled.connect(_toggle_equipment.bind(id))
-			var description := _label(line, entry.short_desc, 12, Color(0.74, 0.84, 0.86))
-			description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			if EquipmentLoadout.is_primary_weapon(id):
-				var pick := Button.new()
-				pick.pressed.connect(_select_equipment_weapon.bind(id))
-				line.add_child(pick)
-				_equipment_selectors[id] = pick
-
-
-func _toggle_equipment(equipped: bool, id: StringName) -> void:
-	var loadout = _player.get_equipment_loadout()
-	match EquipmentRegistry.get_item(id).category:
-		EquipmentRegistry.Category.WEAPON:
-			loadout.set_weapon_equipped(id, equipped)
-		EquipmentRegistry.Category.BRUSH:
-			loadout.set_brush_equipped(id, equipped)
-		EquipmentRegistry.Category.MODIFIER:
-			loadout.set_modifier_equipped(id, equipped)
-	_refresh_equipment_controls()
-
-
-func _select_equipment_weapon(id: StringName) -> void:
-	_player.select_weapon_by_id(id)
-
-
-func _refresh_equipment_controls() -> void:
-	var loadout = _player.get_equipment_loadout()
-	for id: StringName in _equipment_checks:
-		var check: CheckBox = _equipment_checks[id]
-		match EquipmentRegistry.get_item(id).category:
-			EquipmentRegistry.Category.WEAPON:
-				var equipped: bool = id in loadout.equipped_weapons
-				var active := id == _player.get_active_weapon_id()
-				check.set_pressed_no_signal(equipped)
-				check.disabled = equipped and not loadout.can_unequip_weapon(id)
-				var select: Button = _equipment_selectors.get(id)
-				if select != null:
-					select.disabled = not equipped or active
-					select.text = "使用中" if active else "设为左键"
-			EquipmentRegistry.Category.BRUSH:
-				var equipped: bool = id in loadout.equipped_brushes
-				check.set_pressed_no_signal(equipped)
-				check.disabled = equipped and loadout.equipped_brushes.size() == 1
-			EquipmentRegistry.Category.MODIFIER:
-				var equipped: bool = id in loadout.equipped_modifiers
-				check.set_pressed_no_signal(equipped)
-				check.disabled = not equipped and loadout.equipped_modifiers.size() >= 2
-	_refresh_weapon_bar()
+	var armory := EquipmentPanel.new()
+	armory.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	items.add_child(armory)
+	armory.bind_loadout(_player.get_equipment_loadout(), _refresh_weapon_bar)
 
 
 func _set_mag_tuning(stat: String, value: float) -> void:
