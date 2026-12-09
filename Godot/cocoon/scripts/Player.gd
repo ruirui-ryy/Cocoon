@@ -366,19 +366,22 @@ func _physics_process(delta: float) -> void:
 		_handle_movement(delta)
 	_update_kinetic_meter(delta)
 	_handle_interaction_and_sculpting(delta)
-	var hold_magnetic := _can_use_magnetic_orb() and Input.is_action_pressed(&"arena_magnetic")
-	_equipment_controller.step_magnetic_field(self, _sound_manager, delta, hold_magnetic)
+	_equipment_controller.step_magnetic_field(self, _sound_manager, delta)
 	_sync_cannon_state()
 	_ensure_weapon_rig()
 	if _weapon_rig != null:
 		_weapon_rig.sand_spraying = _equipment_controller.sand_spraying
 		var orb_state := _equipment_controller.orb_state
-		var storm_radius := 1.6 if orb_state == EquipmentController.OrbState.FLYING else _equipment_controller.effective_field_radius
+		var flying := orb_state == EquipmentController.OrbState.FLYING
+		var show_tether := is_mag_tethering() or flying
+		var tether_target := _equipment_controller.field_center if flying else _equipment_controller.anchor_pos
+		var tether_tension := 0.65 if flying else _equipment_controller.tension
+		var storm_radius := 1.6 if flying else _equipment_controller.effective_field_radius
 		_weapon_rig.update_storm(orb_state != EquipmentController.OrbState.INACTIVE, get_mag_field_center(),
 			storm_radius, _equipment_controller.pulled_enemy_positions, delta)
 		_weapon_rig.update_rig(delta, kinetic_cannon_enabled, _is_sliding, _charge_ratio,
-			_is_charging_cannon, is_mag_tethering(), _equipment_controller.tension)
-		_weapon_rig.update_tether(is_mag_tethering(), _equipment_controller.anchor_pos, _equipment_controller.tension)
+			_is_charging_cannon, show_tether, tether_tension)
+		_weapon_rig.update_tether(show_tether, tether_target, tether_tension)
 	_update_camera_feel(delta)
 	_update_slide_sparks()
 
@@ -2197,9 +2200,9 @@ func get_weapon_aim_hint() -> Dictionary:
 	if is_mag_tethering():
 		var hint: String
 		match ArenaPhysicsConfig.mag_gun_mode:
-			0: hint = "磁力变轨 · 松开 E 脱钩"
-			1: hint = "探路者钩爪 · 松开 E 脱钩"
-			_: hint = "磁力牵引 · 松开 E 脱钩"
+			0: hint = "磁力变轨 · 按 E 脱钩"
+			1: hint = "探路者钩爪 · 按 E 脱钩"
+			_: hint = "磁力牵引 · 按 E 脱钩"
 		return {"text": hint, "crosshair": "◇", "color": EquipmentController.CYAN}
 	if _equipment_controller.orb_state == EquipmentController.OrbState.FLYING:
 		return {"text": "磁力球飞行中", "crosshair": "◇", "color": EquipmentController.CYAN}
@@ -2256,11 +2259,11 @@ func _can_use_magnetic_orb() -> bool:
 func _handle_quick_weapons(delta: float, firing_primary: bool) -> void:
 	_hardening_display_time = maxf(_hardening_display_time - delta, 0.0)
 	var has_magnetic := _can_use_magnetic_orb()
-	var hold_magnetic := has_magnetic and Input.is_action_pressed(&"arena_magnetic")
 	if has_magnetic and Input.is_action_just_pressed(&"arena_magnetic"):
-		_equipment_controller.launch_magnetic_orb(self, _sound_manager)
-	if not hold_magnetic:
-		_equipment_controller.detach(_sound_manager)
+		if is_mag_tethering():
+			_equipment_controller.detach(_sound_manager)
+		else:
+			_equipment_controller.launch_magnetic_orb(self, _sound_manager)
 
 	if &"hardening_gun" in equipment_loadout.equipped_weapons and Input.is_action_just_pressed(&"arena_hardening"):
 		if _weapon_rig != null:
@@ -2277,7 +2280,7 @@ func _handle_quick_weapons(delta: float, firing_primary: bool) -> void:
 		if not firing_primary and not _is_charging_cannon:
 			if _hardening_display_time > 0.0:
 				shown_weapon = &"hardening_gun"
-			elif hold_magnetic or is_mag_tethering() or _equipment_controller.orb_state == EquipmentController.OrbState.FLYING:
+			elif is_mag_tethering() or _equipment_controller.orb_state == EquipmentController.OrbState.FLYING:
 				shown_weapon = &"magnetic_gun"
 		_weapon_rig.set_weapon(shown_weapon)
 
@@ -2298,7 +2301,7 @@ func _apply_magnetic_pull(delta: float, move_dir: Vector3) -> void:
 
 
 func _magnetic_pull_held() -> bool:
-	return Input.is_action_pressed(&"arena_magnetic")
+	return is_mag_tethering()
 
 
 func _clear_weapon_aim() -> void:

@@ -11,7 +11,7 @@ static var mag_gun_steer_accel: float = 14.0
 static var mag_gun_mode: int = 1
 static var mag_gun_capped_speed: float = 22.0
 static var mag_gun_swing_reel_accel: float = 10.0
-static var mag_orb_speed: float = 46.0
+static var mag_orb_speed: float = 96.0
 static var mag_orb_duration: float = 5.0
 
 static var shrapnel_max_bounces: int = 2
@@ -90,7 +90,7 @@ static func reset_defaults() -> void:
 	mag_gun_mode = 1
 	mag_gun_capped_speed = 22.0
 	mag_gun_swing_reel_accel = 10.0
-	mag_orb_speed = 46.0
+	mag_orb_speed = 96.0
 	mag_orb_duration = 5.0
 
 	shrapnel_max_bounces = 2

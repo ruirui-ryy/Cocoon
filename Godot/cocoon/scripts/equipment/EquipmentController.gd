@@ -122,7 +122,7 @@ func tick(delta: float) -> void:
 	_hardening_cooldown = maxf(_hardening_cooldown - delta, 0.0)
 
 
-func pull(player, sound: SoundManager, delta: float, move_dir: Vector3, held: bool) -> bool:
+func pull(player, sound: SoundManager, delta: float, move_dir: Vector3, _held: bool = true) -> bool:
 	if not tethering:
 		return false
 	anchor_pos = field_center
@@ -130,7 +130,7 @@ func pull(player, sound: SoundManager, delta: float, move_dir: Vector3, held: bo
 	var offset: Vector3 = anchor_pos - (player.global_position + Vector3.UP * 0.9)
 	var distance := offset.length()
 	var reach := get_range(&"magnetic_gun", loadout)
-	if (not held or orb_state != OrbState.STUCK
+	if (orb_state != OrbState.STUCK
 			or distance <= Config.mag_gun_detach_distance or distance > reach * 1.35):
 		_detach_tether(sound)
 		return false
@@ -189,11 +189,11 @@ func get_mag_field_center() -> Vector3:
 	return field_center
 
 
-func step_magnetic_field(player: Player, sound: SoundManager, delta: float, hold_e: bool = false) -> void:
+func step_magnetic_field(player: Player, sound: SoundManager, delta: float, _hold_e: bool = true) -> void:
 	if orb_state == OrbState.INACTIVE:
 		return
 	if orb_state == OrbState.FLYING:
-		orb_vel.y -= 14.0 * delta
+		orb_vel.y -= 4.0 * delta
 		var next_pos := orb_pos + orb_vel * delta
 		var mask := player.collision_mask | 2 | 4 | 8
 		var query := PhysicsRayQueryParameters3D.create(orb_pos, next_pos, mask, [player.get_rid()])
@@ -219,8 +219,7 @@ func step_magnetic_field(player: Player, sound: SoundManager, delta: float, hold
 		Effects.spawn_shockwave_ring(host, orb_pos, 2.4, Color(0.66, 0.30, 1.0, 0.58), 0.28, orb_normal)
 		if sound != null:
 			sound.play_mag_latch()
-		if hold_e:
-			_engage_tether(player, sound)
+		_engage_tether(player, sound)
 	else:
 		orb_remaining -= delta
 		if orb_remaining <= 0.0 or (_field_tracks_enemy and not _is_magnetic_enemy(field_enemy)):
