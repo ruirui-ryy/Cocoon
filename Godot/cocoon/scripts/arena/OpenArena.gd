@@ -8,7 +8,6 @@ const BUG_MAX_COUNT := 36
 const BUG_INITIAL_COUNT := 12
 const BUG_RESPAWN_INTERVAL := 1.4
 const BUG_DEFAULT_RATE_SCALE := 3.0
-const BUG_KILL_SPEED_BOOST := 4.5
 const MAGNET_PILLAR_RADIUS := 3.8
 const MAGNET_PILLAR_HEIGHT := 5.0
 const MAGNET_RESPAWN_SEC := 10.0
@@ -545,10 +544,9 @@ func _living_bug_count() -> int:
 
 func _on_bug_died(enemy: ArenaFodder, _world_pos: Vector3, kill_tag: String, _crystal_value: int, _sand_vol: float) -> void:
 	_kills += 1
-	_player.add_speed_boost(BUG_KILL_SPEED_BOOST)
 	_sound.play_collect()
 	var names := ["轻型铁螨", "重型铁甲虫", "飞行磁蜂"]
-	_show_feedback("%s · %s · +%.1f m/s" % [names[enemy.archetype], kill_tag, BUG_KILL_SPEED_BOOST], GOLD)
+	_show_feedback("%s · %s" % [names[enemy.archetype], kill_tag], GOLD)
 
 
 func _on_bug_hit_player(target: Player, _damage: float, knockback: Vector3) -> void:
