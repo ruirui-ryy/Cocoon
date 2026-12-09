@@ -1018,12 +1018,14 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			return
 
 	if _smart_brush_selected() and brush_enabled:
+		var smart_cancel_pressed: bool = fire_pressed if kinetic_cannon_enabled else Input.is_action_just_pressed("sculpt_demagnetize")
 		if _smart_state == SmartState.IDLE and primary_pressed and not _primary_lockout and not secondary:
 			_begin_smart_brush()
 		if _smart_state != SmartState.IDLE:
-			if fire_pressed or secondary:
+			if smart_cancel_pressed:
 				_cancel_smart_brush()
 				_primary_lockout = primary
+				_vacuum_lockout = true
 				_weapon_fire_lockout = true
 				return
 			_smart_aim_ground = hit_pos if on_sand else Vector3.INF

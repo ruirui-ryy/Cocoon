@@ -16,10 +16,11 @@ const CATCH_MAX_STEPS := 18
 const CATCH_STEP_DT := 0.125
 const CATCH_MIN_CLEARANCE := 2.2
 const CATCH_MIN_AIR_ELAPSED := 0.18
-const CATCH_S_TARGET := 0.60
-const CATCH_S_POW_HEIGHT := 0.5017
-const CATCH_S_SLOPE_COEFF := 0.0827
-const CATCH_SLOPE_FORGIVENESS_RAD := deg_to_rad(8.0)
+const CATCH_S_TARGET := 0.72
+const CATCH_S_POW_HEIGHT := 0.6416
+const CATCH_S_SLOPE_COEFF := 0.0882
+const CATCH_SLOPE_FORGIVENESS_RAD := deg_to_rad(10.0)
+const CATCH_AUTO_HEIGHT_CAP := 6.8
 const CATCH_MIN_HORIZ_SPEED := 2.5
 
 const LAUNCH_HEIGHT_BASE := 1.6
@@ -28,10 +29,10 @@ const LAUNCH_HEIGHT_AUTO_CAP := 6.2
 const LAUNCH_PITCH_BIAS_GAIN := 1.8
 const LAUNCH_LEAD_TIME := 0.22
 
-const WALL_CENTRIPETAL_BUDGET := 26.0
-const WALL_MAX_TURN_RAD := deg_to_rad(110.0)
+const WALL_CENTRIPETAL_BUDGET := 72.0
+const WALL_MAX_TURN_RAD := deg_to_rad(135.0)
 const WALL_MIN_ENGAGE_CURVE := 0.18
-const WALL_DX_SENSITIVITY := 0.0052
+const WALL_DX_SENSITIVITY := 0.0068
 
 
 static func should_use_catch_ramp(on_floor: bool, on_mag_curve: bool, tethering: bool, coyote: float, air_elapsed: float, clearance: float, vy: float) -> bool:
@@ -78,6 +79,7 @@ static func compute_catch_ramp(p0: Vector3, v0: Vector3, g_air: float, view_fwd:
 	var fwd := horizontal / v_h if moving else _flat_forward(view_fwd)
 	var theta := clampf(atan2(v_dn, v_h) - CATCH_SLOPE_FORGIVENESS_RAD, deg_to_rad(14.0), deg_to_rad(36.0))
 	var auto_height := tan(theta) / CATCH_S_SLOPE_COEFF if moving else clampf(5.5 + v_dn * 0.14, 5.5, max_h)
+	auto_height = clampf(auto_height, min_h, CATCH_AUTO_HEIGHT_CAP)
 	var height := clampf(auto_height + height_offset, min_h, max_h)
 	var t_land: float = landing.t_land
 	var half_w := clampf(base_half_w + 0.4 + clampf(t_land * 0.55, 0.0, 0.8), 2.6, 3.4)
@@ -99,6 +101,16 @@ static func compute_catch_ramp(p0: Vector3, v0: Vector3, g_air: float, view_fwd:
 	tip.y = terrain.get_height_at_world_pos(tip)
 	var base_y := maxf(start.y, tip.y)
 	height = minf(height, _height_room(base_y, terrain))
+	var dist_to_crest := Vector2(start.x - p0.x, start.z - p0.z).dot(Vector2(fwd.x, fwd.z))
+	var max_safe_h := p0.y - base_y - 0.85
+	if dist_to_crest > 0.0 and moving:
+		var dist_back := maxf(dist_to_crest - 0.75, 0.0)
+		var t_crest := dist_to_crest / maxf(v_h, 0.5)
+		var t_back := dist_back / maxf(v_h, 0.5)
+		# The concave-down path is lowest at one of the two ends of the back lip.
+		var player_y := minf(_ballistic_point(p0, v0, g_air, t_crest).y, _ballistic_point(p0, v0, g_air, t_back).y)
+		max_safe_h = player_y - base_y - 1.15
+	height = minf(height, max_safe_h)
 	if t_land < 0.28:
 		var clearance := p0.y - terrain.get_height_at_world_pos(p0)
 		height = minf(height, maxf((clearance - 0.35) / CATCH_S_POW_HEIGHT, 0.0))
@@ -115,7 +127,7 @@ static func compute_catch_ramp(p0: Vector3, v0: Vector3, g_air: float, view_fwd:
 	return {"valid": height >= 0.55 and terrain.is_within_bounds(start) and terrain.is_within_bounds(tip),
 		"blocked_by_hardened": blocked, "start": start, "tip": tip, "target_top_y": base_y + height,
 		"catch_height": height, "half_width": half_w, "t_land": t_land,
-		"immediate": t_land < terrain.sculpt_erupt_duration, "forward": fwd, "trajectory": trajectory}
+		"immediate": t_land < maxf(terrain.sculpt_erupt_duration + 0.12, 0.36), "forward": fwd, "trajectory": trajectory}
 
 
 static func compute_launch_ramp(p0: Vector3, v_h: float, fwd: Vector3, pitch_rad: float, height_offset: float, terrain: SandTerrain, base_half_w: float, ramp_len: float, min_h: float, max_h: float, aimed_ground: Vector3 = Vector3.INF) -> Dictionary:
@@ -149,7 +161,7 @@ static func launch_auto_height(v_h: float, pitch_rad: float, min_h: float) -> fl
 static func compute_adaptive_wall_params(p0: Vector3, v_h: float, fwd: Vector3, curve_input: float, strafe_x: float, wall_height: float, terrain: SandTerrain, half_thickness: float = 1.05, aimed_ground: Vector3 = Vector3.INF) -> Dictionary:
 	fwd = _flat_forward(fwd)
 	var wall_len := clampf(18.0 + v_h * 0.65, 24.0, 40.0)
-	var curve_max := clampf(WALL_CENTRIPETAL_BUDGET * wall_len / (maxf(v_h * v_h, 1.0) * WALL_MAX_TURN_RAD), 0.30, 1.0)
+	var curve_max := clampf(WALL_CENTRIPETAL_BUDGET * wall_len / (maxf(v_h * v_h, 1.0) * WALL_MAX_TURN_RAD), 0.75, 1.0)
 	var curve := clampf(curve_input, -curve_max, curve_max)
 	if absf(curve) < WALL_MIN_ENGAGE_CURVE:
 		var direction := signf(curve if not is_zero_approx(curve) else strafe_x)

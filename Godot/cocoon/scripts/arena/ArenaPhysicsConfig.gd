@@ -21,11 +21,12 @@ static var blast_cone_angle_deg: float = 26.0
 static var kinetic_min_speed: float = 8.0
 static var kinetic_max_speed: float = 26.0
 static var kinetic_decay_rate: float = 0.55
-static var charge_time_max: float = 1.0
-static var charge_time_min: float = 0.15
-static var shatter_charge_threshold: float = 0.75
+static var charge_time_max: float = 0.85
+static var charge_time_min: float = 0.08
+static var shatter_charge_threshold: float = 0.65
 static var sand_wave_charge_threshold: float = 0.75
-static var cannon_cooldown: float = 0.70
+static var cannon_cooldown: float = 0.45
+static var cannon_instant_shatter_speed: float = 18.0
 static var cannon_full_charge_impulse_scale: float = 1.55
 
 static var explosion_boost_enabled: bool = true
@@ -86,11 +87,12 @@ static func reset_defaults() -> void:
 	kinetic_min_speed = 8.0
 	kinetic_max_speed = 26.0
 	kinetic_decay_rate = 0.55
-	charge_time_max = 1.0
-	charge_time_min = 0.15
-	shatter_charge_threshold = 0.75
+	charge_time_max = 0.85
+	charge_time_min = 0.08
+	shatter_charge_threshold = 0.65
 	sand_wave_charge_threshold = 0.75
-	cannon_cooldown = 0.70
+	cannon_cooldown = 0.45
+	cannon_instant_shatter_speed = 18.0
 	cannon_full_charge_impulse_scale = 1.55
 
 	explosion_boost_enabled = true

@@ -59,6 +59,13 @@ var _console_pos := Vector3.ZERO
 var _has_console := false
 const EquipmentLoadout = preload("res://scripts/equipment/EquipmentLoadout.gd")
 const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
+const CANNON_TUNING := {
+	"cannon_instant_shatter_speed": ["瞬发爆破速度阈值", 0.0, 36.0, 1.0, "m/s"],
+	"cannon_cooldown": ["动能炮射击冷却", 0.15, 1.20, 0.05, "s"],
+	"charge_time_max": ["低速满蓄力时间", 0.20, 1.50, 0.05, "s"],
+	"charge_time_min": ["高速最短蓄力时间", 0.02, 0.50, 0.01, "s"],
+	"shatter_charge_threshold": ["碎磁蓄力阈值", 0.20, 1.00, 0.05, ""],
+}
 const MAG_TUNING := {
 	"mag_field_radius": ["磁场半径", 4.0, 36.0, 0.5, "m"],
 	"mag_field_pull_force": ["磁场拉力", 100.0, 1000.0, 10.0, "N"],
@@ -75,6 +82,7 @@ var _console_tab := 0
 var _equipment_checks: Dictionary = {}
 var _equipment_selectors: Dictionary = {}
 var _mag_tuning_controls: Dictionary = {}
+var _cannon_tuning_controls: Dictionary = {}
 var _weapon_labels: Array[Label] = []
 var _equipment_shortcuts: Label
 var _console_anim_time := 0.0
@@ -949,6 +957,17 @@ func _select_console_tab(tab_idx: int) -> void:
 
 
 func _build_weapon_controls(weapon_rows: VBoxContainer) -> void:
+	_label(weapon_rows, "动能炮", 16, CYAN)
+	for stat: String in CANNON_TUNING:
+		var spec: Array = CANNON_TUNING[stat]
+		var value_label := Label.new()
+		var slider := _add_console_slider(weapon_rows, spec[0], value_label, spec[1], spec[2], spec[3])
+		_cannon_tuning_controls[stat] = {"slider": slider, "value_label": value_label}
+		slider.value_changed.connect(func(value: float) -> void:
+			_set_cannon_tuning(stat, value)
+			_refresh_console_labels()
+		)
+	weapon_rows.add_child(HSeparator.new())
 	_label(weapon_rows, "爆破推进 (阈值型)", 16, CYAN)
 	_explosion_boost_toggle = CheckButton.new()
 	_explosion_boost_toggle.text = "启用爆破推进"
@@ -1068,6 +1087,7 @@ func _on_bug_rate_changed(value: float) -> void:
 
 
 func _refresh_console_labels() -> void:
+	_refresh_cannon_tuning()
 	if _bug_rate_scale <= 0.01:
 		_bug_rate_value_label.text = "暂停刷新"
 	else:
@@ -1078,6 +1098,33 @@ func _refresh_console_labels() -> void:
 	_explosion_steer_label.text = "%.0f%%" % (ArenaPhysicsConfig.explosion_boost_steer_blend * 100.0)
 	_explosion_control_dur_label.text = "%.2fs" % ArenaPhysicsConfig.explosion_boost_control_duration
 	_explosion_control_mult_label.text = "%.1fx" % ArenaPhysicsConfig.explosion_boost_control_mult
+
+
+func _set_cannon_tuning(stat: String, value: float) -> void:
+	match stat:
+		"cannon_instant_shatter_speed": ArenaPhysicsConfig.cannon_instant_shatter_speed = value
+		"cannon_cooldown": ArenaPhysicsConfig.cannon_cooldown = value
+		"charge_time_max": ArenaPhysicsConfig.charge_time_max = value
+		"charge_time_min": ArenaPhysicsConfig.charge_time_min = value
+		"shatter_charge_threshold": ArenaPhysicsConfig.shatter_charge_threshold = value
+
+
+func _refresh_cannon_tuning() -> void:
+	var values := {
+		"cannon_instant_shatter_speed": ArenaPhysicsConfig.cannon_instant_shatter_speed,
+		"cannon_cooldown": ArenaPhysicsConfig.cannon_cooldown,
+		"charge_time_max": ArenaPhysicsConfig.charge_time_max,
+		"charge_time_min": ArenaPhysicsConfig.charge_time_min,
+		"shatter_charge_threshold": ArenaPhysicsConfig.shatter_charge_threshold,
+	}
+	for stat: String in _cannon_tuning_controls:
+		var control: Dictionary = _cannon_tuning_controls[stat]
+		var value: float = values[stat]
+		control.slider.set_value_no_signal(value)
+		control.value_label.text = ("%.0f" if CANNON_TUNING[stat][3] == 1.0 else "%.2f") % value
+		var unit: String = CANNON_TUNING[stat][4]
+		if not unit.is_empty():
+			control.value_label.text += " " + unit
 
 
 func _label(parent: Control, caption: String, font_size: int, color: Color) -> Label:

@@ -11,8 +11,14 @@ const MUTED := Color(0.66, 0.77, 0.82)
 const AMBER := Color(0.96, 0.68, 0.24)
 const DANGER := Color(1.0, 0.28, 0.24)
 const COMBO_COLOR := Color(1.0, 0.84, 0.36)
-const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
+const SCULPT_LABELS := {
+	Player.SculptShape.SMART: "[~] 智能",
+	Player.SculptShape.WALL: "[1] 磁弧墙",
+	Player.SculptShape.RAMP: "[2] 磁坡",
+	Player.SculptShape.FINE_BRUSH: "[3] 细笔刷",
+}
 const CONTROLS_HINT := "LMB 航向塑形(左右调弧/上下调高) · P 慢放(默认开) · 1-3/滚轮 · RMB 吸砂 · Shift/Ctrl按住 或 C切换滑铲 · Space 跳 · R 重开 · ESC 菜单"
+const SMART_CONTROLS_HINT := "LMB 智能塑形(点按自动/拖拽调坡弯墙) · 1-3 手动 · ~ 智能 · RMB 取消/吸砂 · P 慢放 · Shift/Ctrl/C 滑铲 · Space 跳 · R 重开 · ESC 菜单"
 const TRICK_DURATION := 1.6
 const MAX_TRICKS := 3
 
@@ -45,7 +51,8 @@ var _trick_anchor: Control
 var _active_tricks: Array[Dictionary] = []
 
 # Bottom sculpt bar
-var _tools: Array[Label] = []
+var _tools: Dictionary = {}
+var _controls_hint: Label
 
 # Game Over overlay
 var _game_over_backdrop: ColorRect
@@ -77,6 +84,8 @@ func bind_player(player: Player) -> void:
 		_player.sculpt_shape_changed.connect(_set_active_tool)
 	if not _player.mouse_capture_changed.is_connected(_on_mouse_capture_changed):
 		_player.mouse_capture_changed.connect(_on_mouse_capture_changed)
+	_tools[Player.SculptShape.SMART].get_parent().visible = _player.smart_brush_enabled
+	_controls_hint.text = SMART_CONTROLS_HINT if _player.smart_brush_enabled else CONTROLS_HINT
 	_set_active_tool(_player.sculpt_shape)
 	_on_mouse_capture_changed(DisplayServer.mouse_get_mode() == DisplayServer.MOUSE_MODE_CAPTURED)
 
@@ -198,6 +207,10 @@ func _update_player_telemetry() -> void:
 	elif not on_floor and air_origin == "launch":
 		state_text = "LAUNCH"
 		state_color = ACCENT
+	if _player.smart_brush_enabled and _player.sculpt_shape == Player.SculptShape.SMART:
+		var smart := _player.get_smart_brush_hud_state()
+		state_text = "智能笔刷 [%s]" % smart.label
+		state_color = smart.color
 
 	_state_label.text = state_text
 	_state_label.add_theme_color_override("font_color", state_color)
@@ -401,16 +414,17 @@ func _build_sculpt_bar() -> void:
 	content.add_child(tools)
 
 	_tools.clear()
-	for tool_text: String in SCULPT_LABELS:
+	for shape: int in SCULPT_LABELS:
 		var tile := PanelContainer.new()
 		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tools.add_child(tile)
-		_tools.append(_label(tile, tool_text, 17))
+		_tools[shape] = _label(tile, SCULPT_LABELS[shape], 17)
+		tile.visible = shape != Player.SculptShape.SMART
 
-	var controls := _label(content, CONTROLS_HINT, 14, MUTED)
-	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_set_active_tool(0)
+	_controls_hint = _label(content, CONTROLS_HINT, 14, MUTED)
+	_controls_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_controls_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_set_active_tool(Player.SculptShape.WALL)
 
 
 func _build_game_over_overlay() -> void:
@@ -463,9 +477,9 @@ func _build_game_over_overlay() -> void:
 
 
 func _set_active_tool(shape: int) -> void:
-	for i: int in range(_tools.size()):
-		var active: bool = i == shape
-		var tool_lbl: Label = _tools[i]
+	for tool_shape: int in _tools:
+		var active: bool = tool_shape == shape
+		var tool_lbl: Label = _tools[tool_shape]
 		tool_lbl.add_theme_color_override("font_color", Color(0.05, 0.17, 0.21) if active else TEXT)
 		var parent_panel: PanelContainer = tool_lbl.get_parent() as PanelContainer
 		if parent_panel != null:

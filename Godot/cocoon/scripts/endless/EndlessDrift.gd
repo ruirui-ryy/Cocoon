@@ -77,6 +77,11 @@ func _ready() -> void:
 
 	_player.set_sand_terrain(_sand_terrain)
 	_player.set_sound_manager(_sound)
+	_player.smart_brush_enabled = true
+	_player.allowed_sculpt_shapes = [
+		Player.SculptShape.SMART, Player.SculptShape.WALL, Player.SculptShape.RAMP, Player.SculptShape.FINE_BRUSH,
+	]
+	_player.set_sculpt_shape(Player.SculptShape.SMART)
 	_player.auto_slide = false
 	_player.enable_fall_respawn = false
 	_player.lift_enabled = false
@@ -196,6 +201,8 @@ func _start_new_run() -> void:
 	var spawn_local := Vector3(0.0, 0.0, LEAD_OFFSET_METERS)
 	spawn_local.y = _sand_terrain.get_height_at_world_pos(spawn_local) + 0.9
 	_player.teleport_to(spawn_local, 0.0)
+	if not _player.is_sculpt_shape_allowed(_player.sculpt_shape):
+		_player.set_sculpt_shape(Player.SculptShape.SMART)
 	_player.reset_peak_speed()
 	_player.set_controls_paused(false)
 	_player.set_mouse_captured(true)
