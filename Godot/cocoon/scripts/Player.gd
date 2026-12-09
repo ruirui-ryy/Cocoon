@@ -16,6 +16,10 @@ const WALL_REVERSAL_LIFT: float = 7.5
 const RAMP_HEIGHT_MIN: float = 1.6
 const RAMP_HEIGHT_MAX: float = 8.5
 const RAMP_HEIGHT_DEFAULT: float = 3.2
+const RAMP_REVERSE_HEIGHT_MIN: float = 2.0
+const RAMP_REVERSE_HEIGHT_MAX: float = 9.5
+const RAMP_REVERSE_HALF_WIDTH_BONUS: float = 0.4
+const RAMP_MOUSE_SENSITIVITY: float = 0.022
 
 const LIFT_PROMPT := "[按住 E 上下拖动] 磁力拔高 / 压塌摊宽（质量守恒）"
 
@@ -283,8 +287,20 @@ func _handle_sculpt_mouse_motion(relative: Vector2) -> bool:
 		return false
 	if sculpt_shape == SculptShape.WALL:
 		_sculpt_wall_curve = clampf(_sculpt_wall_curve + relative.x * 0.0052, -1.0, 1.0)
-	else:
-		_sculpt_ramp_height = clampf(_sculpt_ramp_height - relative.y * 0.018, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+	elif sculpt_shape == SculptShape.RAMP:
+		var delta_h := -relative.y * RAMP_MOUSE_SENSITIVITY
+		var next_height := _sculpt_ramp_height + delta_h
+		if _sculpt_ramp_height > 0.0:
+			if next_height < RAMP_HEIGHT_MIN:
+				var overflow := next_height - RAMP_HEIGHT_MIN
+				_sculpt_ramp_height = clampf(-RAMP_REVERSE_HEIGHT_MIN + overflow, -RAMP_REVERSE_HEIGHT_MAX, -RAMP_REVERSE_HEIGHT_MIN)
+			else:
+				_sculpt_ramp_height = clampf(next_height, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+		elif next_height > -RAMP_REVERSE_HEIGHT_MIN:
+			var overflow := next_height + RAMP_REVERSE_HEIGHT_MIN
+			_sculpt_ramp_height = clampf(RAMP_HEIGHT_MIN + overflow, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+		else:
+			_sculpt_ramp_height = clampf(next_height, -RAMP_REVERSE_HEIGHT_MAX, -RAMP_REVERSE_HEIGHT_MIN)
 	_preview_dirty = true
 	return true
 
@@ -1228,6 +1244,22 @@ func _update_sculpt_tip(target: Vector3) -> void:
 	_preview_dirty = true
 
 
+func is_sculpting_ramp_preview() -> bool:
+	return _sculpt_dragging and sculpt_shape == SculptShape.RAMP
+
+
+func is_sculpting_reverse_ramp() -> bool:
+	return is_sculpting_ramp_preview() and _sculpt_ramp_height < 0.0
+
+
+func get_sculpt_ramp_height() -> float:
+	return _sculpt_ramp_height
+
+
+func get_sculpt_ramp_slope_deg() -> float:
+	return rad_to_deg(atan2(absf(_sculpt_ramp_height), SCULPT_RAMP_LENGTH))
+
+
 func _update_vector_preview() -> void:
 	if not _preview_dirty:
 		return
@@ -1249,7 +1281,7 @@ func _update_vector_preview() -> void:
 				elif sculpt_shape == SculptShape.RAMP:
 					var target_h: float = float(_sculpt_snap_guide.get("target_height", RAMP_HEIGHT_DEFAULT))
 					var tol_h: float = float(_sculpt_snap_guide.get("height_tol", 1.8))
-					if absf(_sculpt_ramp_height - target_h) <= tol_h:
+					if _sculpt_ramp_height > 0.0 and target_h > 0.0 and absf(_sculpt_ramp_height - target_h) <= tol_h:
 						use_height = target_h
 						now_snapped = true
 		if now_snapped != _sculpt_snapped:
@@ -1265,8 +1297,9 @@ func _update_vector_preview() -> void:
 			_sculpt_tip = pts[-1] if not pts.is_empty() else _sculpt_anchor
 			_sand_terrain.preview_sculpt_wall(pts, sculpt_wall_height, 1.05)
 		else:
-			use_height = clampf(use_height, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
-			var margin := sculpt_ramp_half_width + 1.1
+			var is_reverse := use_height < 0.0
+			var half_w := sculpt_ramp_half_width + (RAMP_REVERSE_HALF_WIDTH_BONUS if is_reverse else 0.0)
+			var margin := half_w + 1.1
 			var start := _sand_terrain.clamp_world_pos_to_bounds(_sculpt_anchor, margin)
 			var run := _sculpt_forward * SCULPT_RAMP_LENGTH
 			var tip := _sand_terrain.clamp_world_pos_to_bounds(start + run, margin)
@@ -1274,8 +1307,14 @@ func _update_vector_preview() -> void:
 			start = tip - run
 			tip.y = _sand_terrain.get_height_at_world_pos(tip)
 			_sculpt_tip = tip
-			var base_y := _sand_terrain.get_height_at_world_pos(start)
-			_sand_terrain.preview_sculpt_ramp(start, tip, base_y + use_height, sculpt_ramp_half_width)
+			if is_reverse:
+				var catch_height := clampf(-use_height, RAMP_REVERSE_HEIGHT_MIN, RAMP_REVERSE_HEIGHT_MAX)
+				var base_y := maxf(_sand_terrain.get_height_at_world_pos(start), tip.y)
+				_sand_terrain.preview_sculpt_ramp(tip, start, base_y + catch_height, half_w)
+			else:
+				use_height = clampf(use_height, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+				var base_y := _sand_terrain.get_height_at_world_pos(start)
+				_sand_terrain.preview_sculpt_ramp(start, tip, base_y + use_height, half_w)
 		return
 
 	var points: PackedVector3Array = _sculpt_points.duplicate()

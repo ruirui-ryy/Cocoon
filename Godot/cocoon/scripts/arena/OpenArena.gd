@@ -1127,7 +1127,15 @@ func _update_hud() -> void:
 		if wall_recharge > 0.0:
 			brush_name += " · %.1f 秒后恢复 1 次" % wall_recharge
 	elif shape == Player.SculptShape.RAMP:
-		brush_name += " %.0f m · 按住右键上下调坡度" % Player.SCULPT_RAMP_LENGTH
+		if _player.is_sculpting_ramp_preview():
+			var height := _player.get_sculpt_ramp_height()
+			var slope_deg := _player.get_sculpt_ramp_slope_deg()
+			if _player.is_sculpting_reverse_ramp():
+				brush_name = "反坡 %.1fm (%.0f°) · 接住高空下落" % [absf(height), slope_deg]
+			else:
+				brush_name = "正坡 %.1fm (%.0f°) · 起跳" % [height, slope_deg]
+		else:
+			brush_name = "磁坡 %.0f m · 按住右键上调正坡 / 下调反坡" % Player.SCULPT_RAMP_LENGTH
 	_speed.text = "%.1f m/s  %s  ·  %s%s" % [_player.velocity.length(), state, brush_name, slowmo]
 	if not _magnet_pads.is_empty():
 		var active_pads := 0
