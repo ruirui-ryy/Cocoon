@@ -68,6 +68,8 @@ const CANNON_TUNING := {
 const MAG_TUNING := {
 	"mag_field_radius": ["磁场半径", 4.0, 36.0, 0.5, "m"],
 	"mag_field_pull_force": ["磁场拉力", 100.0, 1000.0, 10.0, "N"],
+	"mag_gun_capped_speed": ["限速变轨上限", 12.0, 34.0, 0.5, "m/s"],
+	"mag_gun_swing_reel_accel": ["摆荡收绳拉力", 0.0, 24.0, 0.5, "m/s²"],
 	"mag_gun_pull_accel": ["牵引加速度", 10.0, 100.0, 1.0, "m/s²"],
 	"mag_gun_max_speed": ["径向速度上限", 10.0, 65.0, 1.0, "m/s"],
 	"mag_gun_range": ["锁定射程", 15.0, 100.0, 1.0, "m"],
@@ -88,6 +90,7 @@ const SLIDE_FRICTION_TUNING := {
 
 var _slide_friction_controls: Dictionary = {}
 var _mag_tuning_controls: Dictionary = {}
+var _mag_mode_button: Button
 var _cannon_tuning_controls: Dictionary = {}
 var _weapon_labels: Array[Label] = []
 var _equipment_shortcuts: Label
@@ -177,6 +180,10 @@ func _input(event: InputEvent) -> void:
 		if key == KEY_ESCAPE:
 			_pause_menu.close_settings()
 			get_viewport().set_input_as_handled()
+		return
+	if key == KEY_F7 and not _paused:
+		_cycle_mag_gun_mode()
+		get_viewport().set_input_as_handled()
 		return
 	if key == KEY_F8 and not _paused:
 		_run_tuning_action("toggle")
@@ -1131,6 +1138,9 @@ func _build_weapon_controls(weapon_rows: VBoxContainer) -> void:
 	_sync_explosion_boost_controls()
 	weapon_rows.add_child(HSeparator.new())
 	_label(weapon_rows, "磁力枪", 16, CYAN)
+	_mag_mode_button = Button.new()
+	_mag_mode_button.pressed.connect(_cycle_mag_gun_mode)
+	weapon_rows.add_child(_mag_mode_button)
 	for stat: String in MAG_TUNING:
 		var spec: Array = MAG_TUNING[stat]
 		var value_label := Label.new()
@@ -1413,10 +1423,19 @@ func _build_equipment_controls(items: VBoxContainer) -> void:
 	armory.bind_loadout(_player.get_equipment_loadout(), _refresh_weapon_bar)
 
 
+func _cycle_mag_gun_mode() -> void:
+	ArenaPhysicsConfig.mag_gun_mode = (ArenaPhysicsConfig.mag_gun_mode + 1) % 3
+	_refresh_mag_tuning()
+	_show_feedback("磁力枪模式：%s" % ArenaPhysicsConfig.get_mag_gun_mode_name(), CYAN)
+
+
+
 func _set_mag_tuning(stat: String, value: float) -> void:
 	match stat:
 		"mag_field_radius": ArenaPhysicsConfig.mag_field_radius = value
 		"mag_field_pull_force": ArenaPhysicsConfig.mag_field_pull_force = value
+		"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed = value
+		"mag_gun_swing_reel_accel": ArenaPhysicsConfig.mag_gun_swing_reel_accel = value
 		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel = value
 		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed = value
 		"mag_gun_range": ArenaPhysicsConfig.mag_gun_range = value
@@ -1424,9 +1443,12 @@ func _set_mag_tuning(stat: String, value: float) -> void:
 
 
 func _refresh_mag_tuning() -> void:
+	_mag_mode_button.text = ArenaPhysicsConfig.get_mag_gun_mode_name()
 	var values := {
 		"mag_field_radius": ArenaPhysicsConfig.mag_field_radius,
 		"mag_field_pull_force": ArenaPhysicsConfig.mag_field_pull_force,
+		"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed,
+		"mag_gun_swing_reel_accel": ArenaPhysicsConfig.mag_gun_swing_reel_accel,
 		"mag_gun_pull_accel": ArenaPhysicsConfig.mag_gun_pull_accel,
 		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed,
 		"mag_gun_range": ArenaPhysicsConfig.mag_gun_range,

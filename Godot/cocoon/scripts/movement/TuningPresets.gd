@@ -31,6 +31,9 @@ const ARENA_DEFAULTS := {
 	"mag_gun_max_speed": 36.0,
 	"mag_gun_range": 54.0,
 	"mag_gun_detach_distance": 3.2,
+	"mag_gun_mode": 0,
+	"mag_gun_capped_speed": 22.0,
+	"mag_gun_swing_reel_accel": 10.0,
 	"explosion_boost_enabled": true,
 	"explosion_boost_strength": 12.0,
 	"explosion_boost_radius": 8.0,
@@ -62,6 +65,9 @@ static func _capture_arena() -> Dictionary:
 		"mag_gun_max_speed": ArenaPhysicsConfig.mag_gun_max_speed,
 		"mag_gun_range": ArenaPhysicsConfig.mag_gun_range,
 		"mag_gun_detach_distance": ArenaPhysicsConfig.mag_gun_detach_distance,
+		"mag_gun_mode": ArenaPhysicsConfig.mag_gun_mode,
+		"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed,
+		"mag_gun_swing_reel_accel": ArenaPhysicsConfig.mag_gun_swing_reel_accel,
 		"explosion_boost_enabled": ArenaPhysicsConfig.explosion_boost_enabled,
 		"explosion_boost_strength": ArenaPhysicsConfig.explosion_boost_strength,
 		"explosion_boost_radius": ArenaPhysicsConfig.explosion_boost_radius,
@@ -79,6 +85,8 @@ static func _apply_arena(values: Variant) -> void:
 	var arena := _capture_arena()
 	for key: String in ARENA_DEFAULTS:
 		var value: Variant = values.get(key)
+		if key == "mag_gun_mode" and (not _is_valid_value(value, 0) or value < 0 or value > 2):
+			continue
 		if _is_valid_value(value, ARENA_DEFAULTS[key]):
 			arena[key] = value
 	ArenaPhysicsConfig.mag_field_radius = arena.mag_field_radius
@@ -87,6 +95,9 @@ static func _apply_arena(values: Variant) -> void:
 	ArenaPhysicsConfig.mag_gun_max_speed = arena.mag_gun_max_speed
 	ArenaPhysicsConfig.mag_gun_range = arena.mag_gun_range
 	ArenaPhysicsConfig.mag_gun_detach_distance = arena.mag_gun_detach_distance
+	ArenaPhysicsConfig.mag_gun_mode = int(arena.mag_gun_mode)
+	ArenaPhysicsConfig.mag_gun_capped_speed = arena.mag_gun_capped_speed
+	ArenaPhysicsConfig.mag_gun_swing_reel_accel = arena.mag_gun_swing_reel_accel
 	ArenaPhysicsConfig.explosion_boost_enabled = arena.explosion_boost_enabled
 	ArenaPhysicsConfig.explosion_boost_strength = arena.explosion_boost_strength
 	ArenaPhysicsConfig.explosion_boost_radius = arena.explosion_boost_radius
@@ -109,6 +120,9 @@ static func _apply_values(target: Object, values: Variant, defaults: Dictionary)
 static func _is_valid_value(value: Variant, default_value: Variant) -> bool:
 	if default_value is bool:
 		return value is bool
+	if default_value is int:
+		# JSON decodes saved integer values as floats.
+		return value is int or (value is float and is_finite(value) and value == floorf(value))
 	return (value is float or value is int) and is_finite(float(value))
 
 

@@ -41,6 +41,13 @@ const PARAMETERS := [
 	[&"jump_velocity", "跳跃初速 (m/s)", 5.0, 14.0, 0.1, 1],
 ]
 
+const MAG_GUN_PARAMETERS := [
+	[&"mag_gun_capped_speed", "限速变轨上限 (m/s)", 12.0, 34.0, 0.5, 1],
+	[&"mag_gun_swing_reel_accel", "摆荡收绳拉力 (m/s²)", 0.0, 24.0, 0.5, 1],
+]
+
+
+var _mag_mode_button: Button
 var _player: Player
 var _equipment_drawer: PanelContainer
 var _equipment: EquipmentPanel
@@ -147,7 +154,9 @@ func _update_force_strip(data: Dictionary) -> void:
 	var weapon := EquipmentRegistry.get_item(_player.get_active_weapon_id())
 	var brush := _player.get_smart_brush_hud_state()
 	var brush_status: String = brush.get("label", "已启用") if brush.get("active", false) else "未选中"
-	_equipment_status.text = "%s · 智能笔刷 %s" % [weapon.get("name", "无武器"), brush_status]
+	_equipment_status.text = "%s · 智能笔刷 %s\n磁力枪 · %s" % [
+		weapon.get("name", "无武器"), brush_status, ArenaPhysicsConfig.get_mag_gun_mode_name(),
+	]
 
 
 func _bind_kinetic_gauge() -> void:
@@ -193,6 +202,13 @@ func set_equipment_open(open: bool) -> void:
 	_equipment_drawer.visible = open
 
 
+func cycle_mag_gun_mode() -> void:
+	ArenaPhysicsConfig.mag_gun_mode = (ArenaPhysicsConfig.mag_gun_mode + 1) % 3
+	_sync_mag_gun_controls()
+	_show_feedback("磁力枪模式：%s" % ArenaPhysicsConfig.get_mag_gun_mode_name())
+
+
+
 func toggle_ab() -> void:
 	_run_tuning_action("toggle")
 
@@ -204,7 +220,11 @@ func _run_tuning_action(action: String) -> void:
 	_tuning_slot = result.slot
 	if result.ok:
 		_sync_parameters()
-	_feedback.text = result.message
+	_show_feedback(result.message)
+
+
+func _show_feedback(message: String) -> void:
+	_feedback.text = message
 	_feedback_remaining = 1.8
 	_feedback.show()
 
@@ -290,7 +310,7 @@ func _build_sculpt_bar() -> void:
 		tools.add_child(tile)
 		_tools.append(_label(tile, tool, 17))
 
-	var controls: Label = _label(content, "左键武器 · 右键智能笔刷 · Q 钢化 · E 磁力 · B 装备 · Tab/F 调参 · F8 切A/B · F1–F4 传区 · R 重置", 14, MUTED)
+	var controls: Label = _label(content, "左键武器 · 右键智能笔刷 · Q 钢化 · E 磁力 · B 装备 · Tab/F 调参 · F7 切磁力模式 · F8 切A/B · F1–F4 传区 · R 重置", 14, MUTED)
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -322,6 +342,12 @@ func _build_drawer() -> void:
 	TuningPresets.build_preset_buttons(content, _run_tuning_action)
 	_label(content, "宏观手感旋钮（联动派生）", 16, ACCENT)
 	for spec: Array in TuningPresets.MACRO_CONTROLS:
+		_add_parameter_slider(content, spec)
+	_label(content, "磁力枪模式", 16, ACCENT)
+	_mag_mode_button = Button.new()
+	_mag_mode_button.pressed.connect(cycle_mag_gun_mode)
+	content.add_child(_mag_mode_button)
+	for spec: Array in MAG_GUN_PARAMETERS:
 		_add_parameter_slider(content, spec)
 	var diagnostics := CheckBox.new()
 	diagnostics.text = "实时受力诊断条"
@@ -385,7 +411,11 @@ func _add_parameter_slider(parent: VBoxContainer, parameter: Array) -> void:
 
 
 func _set_parameter(value: float, key: StringName, decimals: int) -> void:
-	if _player != null:
+	if key == &"mag_gun_capped_speed":
+		ArenaPhysicsConfig.mag_gun_capped_speed = value
+	elif key == &"mag_gun_swing_reel_accel":
+		ArenaPhysicsConfig.mag_gun_swing_reel_accel = value
+	elif _player != null:
 		_player.movement_config.set(key, value)
 		if String(key).begins_with("macro_"):
 			_player.movement_config.apply_macro_tuning(true)
@@ -416,6 +446,7 @@ func _set_magnetic_curve(enabled: bool) -> void:
 
 
 func _sync_parameters() -> void:
+	_sync_mag_gun_controls()
 	_mag_curve_toggle.set_pressed_no_signal(_player.movement_config.enable_magnetic_curve)
 	_landing_toggle.set_pressed_no_signal(_player.movement_config.enable_landing_conversion)
 	_launch_toggle.set_pressed_no_signal(_player.movement_config.enable_natural_launch)
@@ -427,6 +458,19 @@ func _sync_parameters() -> void:
 		var label: Label = _values[key]
 		slider.set_value_no_signal(value)
 		label.text = String.num(value, parameter[5]).pad_decimals(parameter[5])
+
+
+func _sync_mag_gun_controls() -> void:
+	_mag_mode_button.text = ArenaPhysicsConfig.get_mag_gun_mode_name()
+	var values := {
+		&"mag_gun_capped_speed": ArenaPhysicsConfig.mag_gun_capped_speed,
+		&"mag_gun_swing_reel_accel": ArenaPhysicsConfig.mag_gun_swing_reel_accel,
+	}
+	for spec: Array in MAG_GUN_PARAMETERS:
+		var key: StringName = spec[0]
+		_sliders[key].set_value_no_signal(values[key])
+		_values[key].text = String.num(values[key], spec[5]).pad_decimals(spec[5])
+
 
 
 func _reset_defaults() -> void:

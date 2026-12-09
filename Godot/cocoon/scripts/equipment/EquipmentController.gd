@@ -6,6 +6,7 @@ const GOLD := Color(1.0, 0.56, 0.14)
 const CYAN := Color(0.24, 0.88, 1.0)
 
 var tethering := false
+var _swing_rope_length: float = 0.0
 var anchor_pos := Vector3.ZERO
 var tension := 0.0
 var field_active := false
@@ -76,6 +77,10 @@ func engage_magnetic(player: Player, sound: SoundManager, hit: Dictionary) -> vo
 	tethering = hit.kind == &"magnet"
 	if tethering:
 		anchor_pos = hit.position
+		_swing_rope_length = maxf(
+			(anchor_pos - (player.global_position + Vector3.UP * 0.9)).length(),
+			Config.mag_gun_detach_distance + 1.5
+		)
 		tension = 0.5
 	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
 	Effects.spawn_shockwave_ring(host, field_center, 2.4, Color(0.66, 0.30, 1.0, 0.58), 0.28, hit.normal)
@@ -129,14 +134,38 @@ func pull(player, sand: SandTerrain, sound: SoundManager, delta: float, move_dir
 		return false
 	var direction := offset / distance
 	var velocity: Vector3 = player.velocity
+	var pre_speed := velocity.length()
 	var radial := velocity.dot(direction)
 	var tangent := velocity - direction * radial
 	var taper := smoothstep(0.0, 2.5, distance - Config.mag_gun_detach_distance)
-	var max_radial: float = Config.mag_gun_max_speed * loadout.get_stat_mult("mag_max_speed_mult")
-	var acceleration: float = Config.mag_gun_pull_accel * loadout.get_stat_mult("mag_pull_mult")
-	radial = move_toward(radial, maxf(radial, max_radial), acceleration * taper * delta)
-	tangent += move_dir.slide(direction) * Config.mag_gun_steer_accel * delta
-	player.velocity = (direction * radial + tangent).limit_length(player.movement_config.slide_max_speed_safety)
+	var safety_speed: float = player.movement_config.slide_max_speed_safety
+	match Config.mag_gun_mode:
+		0:
+			var cap_speed: float = Config.mag_gun_capped_speed * loadout.get_stat_mult("mag_max_speed_mult")
+			var acceleration: float = Config.mag_gun_pull_accel * loadout.get_stat_mult("mag_pull_mult")
+			radial = move_toward(radial, maxf(radial, cap_speed), acceleration * taper * delta)
+			tangent += move_dir.slide(direction) * Config.mag_gun_steer_accel * delta
+			var next_vel := direction * radial + tangent
+			var speed_ceiling := minf(maxf(pre_speed, cap_speed), safety_speed)
+			player.velocity = next_vel.limit_length(speed_ceiling)
+		1:
+			_swing_rope_length = clampf(minf(_swing_rope_length, distance),
+				Config.mag_gun_detach_distance + 1.5, reach * 1.35)
+			if distance >= _swing_rope_length - 0.6 and radial < 0.0:
+				radial = 0.0
+			var tangent_speed := tangent.length()
+			var centripetal := minf(tangent_speed * tangent_speed / maxf(distance, 2.8), 42.0)
+			radial += (centripetal * 0.65 + Config.mag_gun_swing_reel_accel * taper) * delta
+			radial = minf(radial, maxf(velocity.dot(direction), 14.0))
+			tangent += move_dir.slide(direction) * (Config.mag_gun_steer_accel * 1.35) * delta
+			var next_vel := (direction * radial + tangent).limit_length(maxf(pre_speed, 14.0))
+			player.velocity = next_vel.limit_length(safety_speed)
+		_:
+			var max_radial: float = Config.mag_gun_max_speed * loadout.get_stat_mult("mag_max_speed_mult")
+			var acceleration: float = Config.mag_gun_pull_accel * loadout.get_stat_mult("mag_pull_mult")
+			radial = move_toward(radial, maxf(radial, max_radial), acceleration * taper * delta)
+			tangent += move_dir.slide(direction) * Config.mag_gun_steer_accel * delta
+			player.velocity = (direction * radial + tangent).limit_length(safety_speed)
 	tension = clampf(distance / maxf(reach, 0.1), 0.15, 1.0)
 	if sound != null:
 		sound.set_mag_tether_loop(true, tension)

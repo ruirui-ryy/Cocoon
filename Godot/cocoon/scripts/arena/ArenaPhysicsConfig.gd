@@ -8,6 +8,9 @@ static var mag_gun_pull_accel: float = 56.0
 static var mag_gun_max_speed: float = 36.0
 static var mag_gun_detach_distance: float = 3.2
 static var mag_gun_steer_accel: float = 14.0
+static var mag_gun_mode: int = 0
+static var mag_gun_capped_speed: float = 22.0
+static var mag_gun_swing_reel_accel: float = 10.0
 
 static var shrapnel_max_bounces: int = 2
 static var mag_field_radius: float = 18.0
@@ -65,6 +68,15 @@ static var fodder_stiffness: float = 0.75
 static var fodder_vulnerability: float = 1.15
 
 
+static func get_mag_gun_mode_name(mode: int = -1) -> String:
+	if mode == -1:
+		mode = mag_gun_mode
+	match mode:
+		1: return "方案4·磁力摆荡"
+		2: return "原版·火箭牵引"
+		_: return "方案1·径向限速变轨"
+
+
 static func reset_defaults() -> void:
 	hardening_range = 52.0
 	hardening_cooldown = 0.3
@@ -73,6 +85,9 @@ static func reset_defaults() -> void:
 	mag_gun_max_speed = 36.0
 	mag_gun_detach_distance = 3.2
 	mag_gun_steer_accel = 14.0
+	mag_gun_mode = 0
+	mag_gun_capped_speed = 22.0
+	mag_gun_swing_reel_accel = 10.0
 
 	shrapnel_max_bounces = 2
 	mag_field_radius = 18.0

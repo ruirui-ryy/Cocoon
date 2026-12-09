@@ -2190,7 +2190,12 @@ func get_weapon_aim_hint() -> Dictionary:
 	if _can_reverse_off_wall():
 		return {"text": "左键 · 碎墙反跳", "crosshair": "◎", "color": EquipmentController.GOLD}
 	if is_mag_tethering():
-		return {"text": "磁力牵引 · 松开 E 脱离", "crosshair": "◇", "color": EquipmentController.CYAN}
+		var hint: String
+		match ArenaPhysicsConfig.mag_gun_mode:
+			0: hint = "磁力变轨 · 松开 E 脱离"
+			1: hint = "磁力摆荡 · 松开 E 脱离"
+			_: hint = "磁力牵引 · 松开 E 脱离"
+		return {"text": hint, "crosshair": "◇", "color": EquipmentController.CYAN}
 	if is_mag_field_active():
 		return {"text": "移动磁心 · 松开 E 脱离", "crosshair": "◈", "color": EquipmentController.CYAN}
 	if _hardening_display_time > 0.0 and not _hardening_feedback.is_empty():

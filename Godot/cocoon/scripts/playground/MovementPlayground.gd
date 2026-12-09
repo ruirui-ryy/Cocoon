@@ -71,6 +71,8 @@ func _input(event: InputEvent) -> void:
 		match key:
 			KEY_TAB, KEY_F:
 				_set_drawer_open(not _hud.is_drawer_open(), false)
+			KEY_F7:
+				_hud.cycle_mag_gun_mode()
 			KEY_F8:
 				_hud.toggle_ab()
 			KEY_ESCAPE:
