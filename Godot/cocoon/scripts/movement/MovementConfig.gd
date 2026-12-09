@@ -13,7 +13,7 @@ const DEFAULTS := {
 	"ground_accel": 42.0,
 	"ground_friction": 28.0,
 	"overspeed_run_friction": 6.0,
-	"slide_friction_loose": 0.25,
+	"slide_friction_loose": 0.15,
 	"slide_friction_magnetized": 0.0,
 	"slide_air_drag_quad": 0.0045,
 	"slide_max_speed_safety": 42.0,
@@ -42,7 +42,7 @@ const DEFAULTS := {
 	"mag_curve_gravity_scale": 0.85,
 	"mag_curve_camera_roll_deg": 10.0,
 	"mag_ramp_uphill_boost": 14.0,
-	"mag_ramp_downhill_boost": 8.0,
+	"mag_ramp_downhill_boost": 11.0,
 	"mag_curve_boost": 11.0,
 	"mag_boost_soft_cap": 29.0,
 }

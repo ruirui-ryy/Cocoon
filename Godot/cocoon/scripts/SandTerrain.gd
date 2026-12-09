@@ -156,6 +156,7 @@ var _last_brush_radius: float = -1.0
 var _last_brush_mode: int = -1
 var _last_brush_mesh_version: int = -1
 var _world_origin_offset: Vector3 = Vector3.ZERO
+var _vertical_wall_preview: MeshInstance3D
 
 @onready var terrain_mesh: MeshInstance3D = get_node_or_null("TerrainMesh")
 @onready var terrain_collision: CollisionShape3D = get_node_or_null("TerrainCollision")
@@ -178,6 +179,18 @@ func _ready() -> void:
 
 	_allocate_buffers()
 	_setup_visuals_and_collision()
+	if render_terrain:
+		var box := BoxMesh.new()
+		box.size = VerticalMagneticWall.SIZE
+		var material := StandardMaterial3D.new()
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.emission_enabled = true
+		_vertical_wall_preview = MeshInstance3D.new()
+		_vertical_wall_preview.mesh = box
+		_vertical_wall_preview.material_override = material
+		_vertical_wall_preview.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_vertical_wall_preview.hide()
+		add_child(_vertical_wall_preview)
 	if render_terrain and mesh_tile_size >= 2:
 		_setup_mesh_tiles()
 	_setup_particles()
@@ -878,6 +891,7 @@ func _recompute_normals_and_colors_region(min_x: int, max_x: int, min_z: int, ma
 
 
 func reset_terrain() -> void:
+	clear_vertical_wall_preview()
 	heights.fill(0.0)
 	magnetized.fill(0.0)
 	_finish_terrain_preset(false)
@@ -2673,6 +2687,7 @@ func clear_sculpt_trajectory() -> void:
 
 
 func clear_sculpt_preview() -> void:
+	clear_vertical_wall_preview()
 	clear_sculpt_trajectory()
 	set_sculpt_preview_tint(Color(0.32, 0.94, 1.0))
 	_preview_active = false
@@ -2855,13 +2870,35 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 	return {"ok": touched > 0, "peak_add": peak_add, "is_pillar": is_pillar, "cell_count": touched}
 
 
+func update_vertical_wall_preview(active: bool, center: Vector3 = Vector3.ZERO, direction: Vector3 = Vector3.RIGHT, tint: Color = Color(0.32, 0.94, 1.0)) -> void:
+	if _vertical_wall_preview == null:
+		return
+	if not active or not is_within_bounds(center) or direction.length_squared() < 0.001:
+		clear_vertical_wall_preview()
+		return
+	_position_vertical_wall(_vertical_wall_preview, center, direction)
+	var material := _vertical_wall_preview.material_override as StandardMaterial3D
+	material.albedo_color = Color(tint, 0.32)
+	material.emission = tint
+	_vertical_wall_preview.show()
+
+
+func clear_vertical_wall_preview() -> void:
+	if _vertical_wall_preview != null:
+		_vertical_wall_preview.hide()
+
+
+func _position_vertical_wall(wall: Node3D, center: Vector3, direction: Vector3) -> void:
+	var axis := to_local(center + direction) - to_local(center)
+	wall.rotation.y = -atan2(axis.z, axis.x)
+	wall.position = to_local(center + Vector3.UP * (VerticalMagneticWall.SIZE.y * 0.5 - 0.10))
+
+
 func place_vertical_magnetic_wall(center: Vector3, direction: Vector3) -> VerticalMagneticWall:
 	if not is_within_bounds(center) or direction.length_squared() < 0.001:
 		return null
 	var wall := VerticalMagneticWall.new()
-	var axis := to_local(center + direction) - to_local(center)
-	wall.rotation.y = -atan2(axis.z, axis.x)
-	wall.position = to_local(center + Vector3.UP * (VerticalMagneticWall.SIZE.y * 0.5 - 0.10))
+	_position_vertical_wall(wall, center, direction)
 	add_child(wall)
 	_vertical_walls.append(wall)
 	if render_terrain:

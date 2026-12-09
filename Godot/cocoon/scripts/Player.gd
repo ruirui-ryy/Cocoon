@@ -44,6 +44,7 @@ signal sand_demagnetized(at_position: Vector3)
 signal sand_lifted(anchor: Vector3, peak_height: float)
 signal sculpt_shape_changed(new_shape: int)
 signal sculpt_preview_changed(active: bool)
+signal hardened_wall_reflected(contact_pos: Vector3, normal: Vector3, impact_speed: float)
 signal sculpt_snap_state_changed(snapped: bool)
 signal smart_sculpt_committed(intent: int, adjusted: bool)
 signal sculpt_committed(shape: int, snapped: bool)
@@ -110,6 +111,7 @@ var _last_air_time: float = 0.0
 var _last_air_kind: String = ""
 var _was_sliding: bool = false
 var _on_mag_curve: bool = false
+var _hardened_bounce_cooldown: float = 0.0
 var _surface_contact_normal: Vector3 = Vector3.UP
 var _surface_contact_pos: Vector3 = Vector3.ZERO
 var _smoothed_normal: Vector3 = Vector3.UP
@@ -144,6 +146,7 @@ var _smart_base_height: float = 0.0
 var _smart_wall_curve: float = 0.0
 var _smart_last_solution: Dictionary = {}
 var _smart_aim_ground := Vector3.INF
+var _smart_preview_active := false
 var _smart_preview_msec: int = 0
 
 var _sculpt_dragging: bool = false
@@ -347,6 +350,7 @@ func _handle_sculpt_mouse_motion(relative: Vector2) -> bool:
 	return true
 
 func _physics_process(delta: float) -> void:
+	_hardened_bounce_cooldown = maxf(_hardened_bounce_cooldown - delta, 0.0)
 	_tick_vertical_wall_recharge(delta)
 	_equipment_controller.tick(delta)
 	if _demag_sfx_cooldown > 0.0:
@@ -790,8 +794,9 @@ func _handle_movement(delta: float) -> void:
 		floor_snap_length = 0.0
 		velocity -= n * (cfg.mag_curve_adhesion * delta)
 	move_and_slide()
+	var reflected := _try_hardened_wall_reflection(pre_move_velocity, cfg)
 	var mag_contact: Dictionary = {"active": false}
-	if not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
+	if not reflected and not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
 		mag_contact = _find_mag_curve_contact(slide_held, cfg, pre_move_velocity)
 	if on_surface_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor() and not mag_contact.active:
 		floor_snap_length = maxf(floor_snap_length, 0.25)
@@ -806,9 +811,9 @@ func _handle_movement(delta: float) -> void:
 		var new_floor_normal: Vector3 = get_floor_normal()
 		var new_sand_floor: bool = _has_sand_floor()
 		var new_on_magnetized: bool = new_sand_floor and _sand_terrain.is_magnetized_at_world_pos(global_position)
-		if not on_surface_now:
+		if not reflected and not on_surface_now:
 			_resolve_surface_landing(pre_move_velocity, new_floor_normal, new_sand_floor, slide_held, new_on_magnetized, cfg)
-		elif not is_on_wall() and not _just_jumped:
+		elif not reflected and not is_on_wall() and not _just_jumped:
 			var pre_tangent_speed: float = pre_move_velocity.length()
 			# CharacterBody3D can zero Y after a floor collision. Reconstruct the
 			# tangent from the remaining XZ motion before measuring seam losses.
@@ -849,6 +854,48 @@ func _handle_movement(delta: float) -> void:
 
 	_was_sliding = _is_sliding
 	_was_on_floor = grounded
+
+
+func _try_hardened_wall_reflection(pre_move_velocity: Vector3, cfg) -> bool:
+	if _sand_terrain == null or _hardened_bounce_cooldown > 0.0:
+		return false
+	var incoming_direction := pre_move_velocity.normalized()
+	var best_impact := 5.0
+	var best_pos := Vector3.ZERO
+	var best_normal := Vector3.ZERO
+	for i in range(get_slide_collision_count()):
+		var contact := get_slide_collision(i)
+		for j in range(contact.get_collision_count()):
+			if contact.get_collider(j) != _sand_terrain:
+				continue
+			var normal := contact.get_normal(j).normalized()
+			var impact := -pre_move_velocity.dot(normal)
+			if impact <= best_impact:
+				continue
+			var pos := contact.get_position(j)
+			var wall := _sand_terrain.get_vertical_magnetic_wall(contact.get_collider_shape_index(j))
+			if wall == null or not wall.hardened:
+				var slope := MovementSolverScript.slope_angle_deg(normal)
+				if slope <= cfg.floor_max_angle_deg or not _sand_terrain.is_hardened_at_world_pos(pos, 1.4):
+					continue
+				var direct_impact := not _on_mag_curve and -incoming_direction.dot(normal) >= 0.45 and impact >= 6.0
+				if slope <= cfg.mag_curve_max_angle_deg and not direct_impact:
+					continue
+			best_impact = impact
+			best_pos = pos
+			best_normal = normal
+	var result := MovementSolverScript.reflect_hardened_wall_velocity(pre_move_velocity, best_normal)
+	if not result.reflected:
+		return false
+	velocity = result.velocity
+	_hardened_bounce_cooldown = 0.12
+	_on_mag_curve = false
+	if velocity.y > 1.0 or not is_on_floor():
+		_launch_grace_remaining = maxf(_launch_grace_remaining, 0.10)
+	if _sound_manager != null:
+		_sound_manager.play_harden_ricochet()
+	hardened_wall_reflected.emit(best_pos, result.normal, result.impact_speed)
+	return true
 
 
 func _resolve_surface_landing(incoming: Vector3, contact_normal: Vector3, sand_surface: bool, slide_held: bool, magnetized: bool, cfg, sample_pos: Vector3 = Vector3(INF, INF, INF)) -> void:
@@ -1037,6 +1084,12 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	var hit_pos: Vector3 = hit.get("position", Vector3.ZERO)
 	var on_sand: bool = collider == _sand_terrain
 	var fire_pressed := Input.is_action_just_pressed(secondary_action)
+	if brush_enabled and sculpt_shape == SculptShape.VERTICAL_WALL and is_sculpt_shape_allowed(sculpt_shape) \
+			and on_sand and not _sculpt_dragging and not primary and not primary_pressed \
+			and not secondary and not fire_pressed and not _is_magnetic_lifting and not Input.is_action_pressed("interact"):
+		_update_vertical_wall_preview(hit_pos)
+	elif _smart_state != SmartState.PENDING:
+		_sand_terrain.clear_vertical_wall_preview()
 	if kinetic_cannon_enabled:
 		_handle_quick_weapons(delta, secondary)
 		_reversal_remaining = maxf(_reversal_remaining - delta, 0.0)
@@ -1098,6 +1151,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			else:
 				shot = _equipment_controller.step_sand_spray(self, _sand_terrain, _sound_manager, secondary, fire_pressed, equipment_hit, delta)
 			if shot.consuming_tool:
+				_sand_terrain.clear_vertical_wall_preview()
 				_end_magnetic_lift()
 				if not _equipment_controller.sand_spraying:
 					_stop_brush_effects()
@@ -1227,10 +1281,7 @@ func _tick_vertical_wall_recharge(delta: float) -> void:
 		_vertical_wall_recharge_remaining = 0.0
 
 
-func _place_vertical_wall(aimed_ground: Vector3, smart_tap: bool = false) -> bool:
-	if _vertical_wall_charges == 0:
-		_set_prompt("磁墙充能中")
-		return false
+func _compute_vertical_wall_placement(aimed_ground: Vector3, smart_tap: bool = false) -> Dictionary:
 	var incoming := Vector3(velocity.x, 0.0, velocity.z)
 	var moving_fast := incoming.length_squared() >= WALL_REVERSAL_MIN_SPEED * WALL_REVERSAL_MIN_SPEED
 	var forward := _sculpt_view_forward()
@@ -1241,26 +1292,44 @@ func _place_vertical_wall(aimed_ground: Vector3, smart_tap: bool = false) -> boo
 		var lead := clampf(incoming.length() * 0.20, 3.8, 7.2) if moving_fast else SMART_WALL_FALLBACK_DISTANCE
 		center = _sand_terrain.clamp_world_pos_to_bounds(global_position + forward * lead, 3.2)
 		center.y = _sand_terrain.get_height_at_world_pos(center)
-	if not center.is_finite():
-		return false
 	var offset := Vector2(center.x - global_position.x, center.z - global_position.z)
-	if offset.length_squared() < 1.5 * 1.5 or (moving_fast and Vector3(offset.x, 0.0, offset.y).dot(forward) < 1.5):
+	var valid := center.is_finite() and offset.length_squared() >= 1.5 * 1.5 \
+		and (not moving_fast or Vector3(offset.x, 0.0, offset.y).dot(forward) >= 1.5)
+	return {"valid": valid, "center": center, "direction": forward.cross(Vector3.UP),
+		"forward": forward, "incoming": incoming, "moving_fast": moving_fast}
+
+
+func _place_vertical_wall(aimed_ground: Vector3, smart_tap: bool = false) -> bool:
+	if _vertical_wall_charges == 0:
+		_set_prompt("磁墙充能中")
 		return false
-	var wall := _sand_terrain.place_vertical_magnetic_wall(center, forward.cross(Vector3.UP))
+	var placement := _compute_vertical_wall_placement(aimed_ground, smart_tap)
+	if not placement.valid:
+		return false
+	var wall := _sand_terrain.place_vertical_magnetic_wall(placement.center, placement.direction)
 	if wall == null:
 		return false
 	if _vertical_wall_charges == MAX_VERTICAL_WALL_CHARGES:
 		_vertical_wall_recharge_remaining = VERTICAL_WALL_RECHARGE_TIME
 	_vertical_wall_charges -= 1
-	if moving_fast and kinetic_cannon_enabled:
+	if placement.moving_fast and kinetic_cannon_enabled:
 		_reversal_wall = wall
-		_reversal_incoming_velocity = incoming
+		_reversal_incoming_velocity = placement.incoming
 		_reversal_remaining = WALL_REVERSAL_WINDOW
-	sand_raised.emit(center)
+	sand_raised.emit(placement.center)
 	sculpt_committed.emit(SculptShape.VERTICAL_WALL, false)
 	if _sound_manager != null:
 		_sound_manager.play_deploy()
 	return true
+
+
+func _update_vertical_wall_preview(aimed_ground: Vector3, smart_tap: bool = false) -> bool:
+	var placement := _compute_vertical_wall_placement(aimed_ground, smart_tap)
+	var direction: Vector3 = placement.direction
+	var valid: bool = placement.valid and _sand_terrain.is_within_bounds(placement.center) and direction.length_squared() >= 0.001
+	var tint := Color(0.32, 0.94, 1.0) if _vertical_wall_charges > 0 else Color(0.75, 0.40, 0.24)
+	_sand_terrain.update_vertical_wall_preview(valid, placement.center, direction, tint)
+	return valid and _sand_terrain.render_terrain
 
 
 func _can_reverse_off_wall() -> bool:
@@ -1306,6 +1375,7 @@ func _get_smart_default_intent() -> SmartSculpt.SmartIntent:
 
 
 func _begin_smart_brush() -> void:
+	_sand_terrain.clear_vertical_wall_preview()
 	_end_magnetic_lift()
 	_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 	if _push_pull != null:
@@ -1319,18 +1389,16 @@ func _begin_smart_brush() -> void:
 
 func _step_smart_brush(held: bool) -> void:
 	if _smart_state == SmartState.PENDING:
-		if _smart_accum_px.length() < SmartSculpt.DEADZONE_PX:
-			if not held:
-				var aim := _smart_aim_ground
-				_cancel_smart_brush()
-				if _place_vertical_wall(aim, true):
-					smart_sculpt_committed.emit(SmartSculpt.SmartIntent.VERTICAL_WALL, false)
-			return
-		_smart_state = SmartState.DRAGGING
-		sculpt_preview_changed.emit(true)
-		var motion := _smart_accum_px
-		_smart_accum_px = Vector2.ZERO
-		_handle_smart_mouse_motion(motion)
+		if held:
+			if _update_vertical_wall_preview(_smart_aim_ground, true) and not _smart_preview_active:
+				_smart_preview_active = true
+				sculpt_preview_changed.emit(true)
+		else:
+			var aim := _smart_aim_ground
+			_cancel_smart_brush()
+			if _place_vertical_wall(aim, true):
+				smart_sculpt_committed.emit(SmartSculpt.SmartIntent.VERTICAL_WALL, false)
+		return
 	if held:
 		_update_smart_preview()
 	else:
@@ -1342,7 +1410,15 @@ func _handle_smart_mouse_motion(relative: Vector2) -> bool:
 		return false
 	if _smart_state == SmartState.PENDING:
 		_smart_accum_px += relative
-		return true
+		if _smart_accum_px.length() < SmartSculpt.DEADZONE_PX:
+			return true
+		_sand_terrain.clear_vertical_wall_preview()
+		_smart_state = SmartState.DRAGGING
+		if not _smart_preview_active:
+			_smart_preview_active = true
+			sculpt_preview_changed.emit(true)
+		relative = _smart_accum_px
+		_smart_accum_px = Vector2.ZERO
 	var now := Time.get_ticks_msec()
 	if _smart_axis_lock == SmartSculpt.SmartAxisLock.NONE:
 		_smart_accum_px += relative
@@ -1493,9 +1569,11 @@ func _commit_smart_brush() -> void:
 
 
 func _cancel_smart_brush() -> void:
-	var was_dragging := _smart_state == SmartState.DRAGGING
-	if was_dragging and _sand_terrain != null:
-		_sand_terrain.clear_sculpt_preview()
+	if _sand_terrain != null:
+		if _smart_state == SmartState.DRAGGING:
+			_sand_terrain.clear_sculpt_preview()
+		else:
+			_sand_terrain.clear_vertical_wall_preview()
 	_smart_state = SmartState.IDLE
 	_smart_accum_px = Vector2.ZERO
 	_smart_cross_px = 0.0
@@ -1509,7 +1587,8 @@ func _cancel_smart_brush() -> void:
 	_smart_last_solution.clear()
 	_smart_aim_ground = Vector3.INF
 	_smart_preview_msec = 0
-	if was_dragging:
+	if _smart_preview_active:
+		_smart_preview_active = false
 		sculpt_preview_changed.emit(false)
 
 
@@ -1526,7 +1605,10 @@ func get_smart_brush_hud_state() -> Dictionary:
 	var active := _smart_brush_selected()
 	var dragging := active and _smart_state == SmartState.DRAGGING
 	var intent := _smart_intent if dragging else SmartSculpt.SmartIntent.VERTICAL_WALL
+	var pending := active and _smart_state == SmartState.PENDING
 	var ready_text := "点按放磁墙"
+	if pending:
+		ready_text = "垂直磁墙" if _vertical_wall_charges > 0 else "磁墙充能中"
 	var label := ready_text
 	var icon := "▥"
 	var sol := _smart_last_solution
@@ -2068,6 +2150,9 @@ func get_mag_field_center() -> Vector3:
 
 
 func get_weapon_aim_hint() -> Dictionary:
+	if _smart_brush_selected() and _smart_state == SmartState.PENDING:
+		var smart := get_smart_brush_hud_state()
+		return {"text": smart.icon + " " + smart.label, "crosshair": "+", "color": smart.color}
 	if _smart_brush_selected() and _smart_state == SmartState.DRAGGING and not _can_reverse_off_wall():
 		var smart := get_smart_brush_hud_state()
 		return {"text": smart.icon + " " + smart.label, "crosshair": "+", "color": smart.color}

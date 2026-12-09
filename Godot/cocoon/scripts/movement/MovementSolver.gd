@@ -1,6 +1,15 @@
 extends RefCounted
 
 
+static func reflect_hardened_wall_velocity(incoming_velocity: Vector3, wall_normal: Vector3, min_impact_speed: float = 5.0, max_speed: float = 42.0) -> Dictionary:
+	var n := wall_normal.normalized()
+	var vn := incoming_velocity.dot(n)
+	if vn < -min_impact_speed:
+		var reflected_velocity := (incoming_velocity - 2.0 * vn * n).limit_length(max_speed)
+		return {"reflected": true, "velocity": reflected_velocity, "impact_speed": -vn, "normal": n}
+	return {"reflected": false, "velocity": incoming_velocity, "impact_speed": maxf(-vn, 0.0), "normal": n}
+
+
 static func project_onto_plane(v: Vector3, n: Vector3) -> Vector3:
 	var normal_length_squared: float = n.length_squared()
 	if normal_length_squared <= 0.000001:

@@ -4,7 +4,7 @@ extends RefCounted
 static var hardening_range: float = 52.0
 static var hardening_cooldown: float = 0.3
 static var mag_gun_range: float = 54.0
-static var mag_gun_pull_accel: float = 42.0
+static var mag_gun_pull_accel: float = 56.0
 static var mag_gun_max_speed: float = 36.0
 static var mag_gun_detach_distance: float = 3.2
 static var mag_gun_steer_accel: float = 14.0
@@ -69,7 +69,7 @@ static func reset_defaults() -> void:
 	hardening_range = 52.0
 	hardening_cooldown = 0.3
 	mag_gun_range = 54.0
-	mag_gun_pull_accel = 42.0
+	mag_gun_pull_accel = 56.0
 	mag_gun_max_speed = 36.0
 	mag_gun_detach_distance = 3.2
 	mag_gun_steer_accel = 14.0
