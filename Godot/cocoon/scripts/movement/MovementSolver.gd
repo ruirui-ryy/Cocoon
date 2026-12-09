@@ -80,10 +80,16 @@ static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_
 	var effective_g: float = cfg.gravity * (cfg.mag_curve_gravity_scale if on_mag_curve else 1.0)
 	var gravity: Vector3 = Vector3.DOWN * effective_g
 	var normal_load: float = maxf(-gravity.dot(n), 0.0) + (cfg.mag_curve_adhesion if on_mag_curve else 0.0)
-	tangent += project_onto_plane(gravity, n) * delta
+	var slope_gravity: Vector3 = project_onto_plane(gravity, n)
+	var travel_dir: Vector3 = tangent.normalized()
+	tangent += slope_gravity * delta
+	if travel_dir.is_zero_approx():
+		travel_dir = tangent.normalized()
 
 	var mu: float = cfg.slide_friction_magnetized if on_magnetized else cfg.slide_friction_loose
-	var decel: float = mu * normal_load + cfg.slide_air_drag_quad * tangent.length_squared()
+	var friction_decel: float = mu * normal_load
+	var drag_decel: float = cfg.slide_air_drag_quad * tangent.length_squared()
+	var decel: float = friction_decel + drag_decel
 	tangent = tangent.move_toward(Vector3.ZERO, decel * delta)
 
 	var speed: float = tangent.length()
@@ -101,6 +107,7 @@ static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_
 	var slope_deg: float = slope_angle_deg(n)
 	var mag_boost_kind: String = ""
 	var mag_boost_active: bool = false
+	var rail_accel: float = 0.0
 	if on_magnetized and tangent.length() > 0.35:
 		var cur_speed: float = tangent.length()
 		var fwd: Vector3 = tangent / cur_speed
@@ -121,7 +128,8 @@ static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_
 		if not mag_boost_kind.is_empty():
 			var headroom: float = clampf((soft_cap - cur_speed) / 6.0, 0.0, 1.0)
 			if headroom > 0.01:
-				tangent += fwd * (boost_accel * headroom * delta)
+				rail_accel = boost_accel * headroom
+				tangent += fwd * (rail_accel * delta)
 				mag_boost_active = true
 
 	tangent = tangent.limit_length(cfg.slide_max_speed_safety)
@@ -131,6 +139,10 @@ static func step_gravity_slide(velocity: Vector3, surface_normal: Vector3, move_
 		"slope_angle_deg": slope_deg,
 		"accel_signed": (tangent.length() - initial_speed) / maxf(delta, 0.0001),
 		"friction_decel": decel,
+		"force_gravity_accel": slope_gravity.dot(travel_dir),
+		"force_mag_rail_accel": rail_accel,
+		"force_friction_decel": friction_decel,
+		"force_drag_decel": drag_decel,
 		"mag_boost_kind": mag_boost_kind,
 		"mag_boost_active": mag_boost_active,
 	}

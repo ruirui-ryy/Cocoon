@@ -118,6 +118,12 @@ var _smoothed_normal: Vector3 = Vector3.UP
 var _slide_kick_cooldown: float = 0.0
 var _slope_deg: float = 0.0
 var _surface_kind: String = "air"
+var _diag_gravity_accel: float = 0.0
+var _diag_mag_rail_accel: float = 0.0
+var _diag_friction_decel: float = 0.0
+var _diag_drag_decel: float = 0.0
+var _last_hardened_bounce_speed: float = 0.0
+var _last_hardened_bounce_time: float = 0.0
 var _accel_signed: float = 0.0
 var _mag_boost_kind: String = ""
 var _mag_boost_active: bool = false
@@ -484,6 +490,10 @@ func teleport_to(pos: Vector3, yaw_rad: float) -> void:
 	_slope_deg = 0.0
 	_surface_kind = "air"
 	_accel_signed = 0.0
+	_diag_gravity_accel = 0.0
+	_diag_mag_rail_accel = 0.0
+	_diag_friction_decel = 0.0
+	_diag_drag_decel = 0.0
 	_mag_boost_kind = ""
 	_mag_boost_active = false
 	_carve_roll = 0.0
@@ -514,8 +524,16 @@ func trigger_buffered_jump() -> void:
 
 
 func get_movement_telemetry() -> Dictionary:
+	var speed_3d := velocity.length()
 	return {
-		"speed_3d": velocity.length(),
+		"speed_3d": speed_3d,
+		"speed_tier": movement_config.get_speed_tier(speed_3d),
+		"force_gravity_accel": _diag_gravity_accel,
+		"force_mag_rail_accel": _diag_mag_rail_accel,
+		"force_friction_decel": _diag_friction_decel,
+		"force_drag_decel": _diag_drag_decel,
+		"last_hardened_bounce_speed": _last_hardened_bounce_speed,
+		"last_hardened_bounce_time": _last_hardened_bounce_time,
 		"horiz_speed": Vector2(velocity.x, velocity.z).length(),
 		"vert_speed": velocity.y,
 		"peak_speed": _peak_speed,
@@ -691,6 +709,10 @@ func _handle_movement(delta: float) -> void:
 	if _boost_control_remaining > 0.0 and ArenaPhysicsConfig.explosion_boost_control_enabled:
 		control_mult = maxf(ArenaPhysicsConfig.explosion_boost_control_mult, 1.0)
 
+	_diag_gravity_accel = 0.0
+	_diag_mag_rail_accel = 0.0
+	_diag_friction_decel = 0.0
+	_diag_drag_decel = 0.0
 	if _is_sliding:
 		var steer: Vector3 = MovementSolverScript.project_onto_plane(move_dir, n)
 		if not _was_sliding and _slide_kick_cooldown <= 0.0:
@@ -707,6 +729,10 @@ func _handle_movement(delta: float) -> void:
 		cfg.slide_carve_rate = original_carve_rate
 		velocity = slide.velocity
 		_accel_signed = slide.accel_signed
+		_diag_gravity_accel = slide.force_gravity_accel
+		_diag_mag_rail_accel = slide.force_mag_rail_accel
+		_diag_friction_decel = slide.force_friction_decel
+		_diag_drag_decel = slide.force_drag_decel
 		_mag_boost_kind = str(slide.get("mag_boost_kind", ""))
 		_mag_boost_active = bool(slide.get("mag_boost_active", false))
 		var right: Vector3 = velocity.normalized().cross(n)
@@ -721,6 +747,9 @@ func _handle_movement(delta: float) -> void:
 	else:
 		var original_air_accel: float = cfg.air_accel
 		cfg.air_accel *= control_mult
+		_diag_gravity_accel = (Vector3.DOWN * cfg.gravity * cfg.air_gravity_scale).dot(velocity.normalized())
+		if Vector2(move_dir.x, move_dir.z).is_zero_approx():
+			_diag_drag_decel = minf(cfg.air_drag, Vector2(velocity.x, velocity.z).length() / maxf(delta, 0.0001))
 		velocity = MovementSolverScript.step_air(velocity, move_dir, cfg, delta, run_speed_override)
 		cfg.air_accel = original_air_accel
 		_accel_signed = 0.0
@@ -888,6 +917,8 @@ func _try_hardened_wall_reflection(pre_move_velocity: Vector3, cfg) -> bool:
 	if not result.reflected:
 		return false
 	velocity = result.velocity
+	_last_hardened_bounce_speed = velocity.length()
+	_last_hardened_bounce_time = Time.get_ticks_msec() / 1000.0
 	_hardened_bounce_cooldown = 0.12
 	_on_mag_curve = false
 	if velocity.y > 1.0 or not is_on_floor():

@@ -3,6 +3,11 @@ extends CanvasLayer
 signal terrain_reset_requested
 signal zone_requested(zone: int)
 
+const TuningPresets = preload("res://scripts/movement/TuningPresets.gd")
+const EquipmentPanel = preload("res://scripts/ui/EquipmentPanel.gd")
+const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
+
+const TIER_COLORS := [Color(0.78, 0.87, 0.92), Color(0.45, 0.93, 1.0), Color(1.0, 0.76, 0.31), Color(1.0, 0.42, 0.33)]
 const ACCENT := Color(0.45, 0.93, 1.0)
 const TEXT := Color(0.89, 0.95, 0.97)
 const MUTED := Color(0.66, 0.77, 0.82)
@@ -12,12 +17,12 @@ const SURFACES := {
 	"ground": "普通地面",
 	"air": "腾空",
 }
-const SCULPT_LABELS := ["[1] 磁弧墙", "[2] 磁坡", "[3] 细笔刷"]
-const ZONES := ["斜坡实验区", "波浪丘", "磁化碗池", "自由塑形区"]
+const SCULPT_LABELS := ["磁弧墙", "磁坡", "细笔刷", "垂直磁墙", "智能笔刷"]
+const ZONES := ["斜坡弹射区", "磁化波浪丘", "碗池与钢化反射区", "自由塑形与靶场区"]
 const PARAMETERS := [
 	[&"mag_curve_max_angle_deg", "磁附最大倾角 (°)", 55.0, 86.0, 1.0, 0],
 	[&"mag_curve_min_speed", "磁附最低速度 (m/s)", 2.0, 16.0, 0.5, 1],
-	[&"mag_curve_adhesion", "磁力吸附强度", 5.0, 45.0, 1.0, 0],
+	[&"mag_curve_adhesion", "磁力吸附强度", 5.0, 48.0, 1.0, 0],
 	[&"mag_curve_camera_roll_deg", "曲面视角倾斜 (°)", 0.0, 18.0, 1.0, 0],
 	[&"landing_redirect_efficiency", "坡面转化效率", 0.0, 0.80, 0.05, 2],
 	[&"landing_standing_scrub", "站立着陆阻力", 0.0, 0.80, 0.05, 2],
@@ -37,6 +42,17 @@ const PARAMETERS := [
 ]
 
 var _player: Player
+var _equipment_drawer: PanelContainer
+var _equipment: EquipmentPanel
+var _force_strip: VBoxContainer
+var _tier: Label
+var _forces: Label
+var _equipment_status: Label
+var _bounce: Label
+var _feedback: Label
+var _feedback_remaining := 0.0
+var _tuning_slot := ""
+const ALL_PARAMETERS := TuningPresets.MACRO_CONTROLS + PARAMETERS
 var _root: Control
 var _drawer: PanelContainer
 var _crosshair: Label
@@ -63,11 +79,14 @@ func _ready() -> void:
 	_build_crosshair()
 	_build_sculpt_bar()
 	_build_drawer()
+	_build_equipment()
 	set_drawer_open(false)
 
 
 func bind_player(player: Player) -> void:
 	_player = player
+	_equipment.bind_loadout(_player.get_equipment_loadout())
+	_bind_kinetic_gauge()
 	_player.sculpt_shape_changed.connect(_set_active_tool)
 	_player.mouse_capture_changed.connect(_on_mouse_capture_changed)
 	_set_active_tool(_player.sculpt_shape)
@@ -75,10 +94,14 @@ func bind_player(player: Player) -> void:
 	_sync_parameters()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _player == null:
 		return
+	_feedback_remaining = maxf(0.0, _feedback_remaining - delta)
+	_feedback.visible = _feedback_remaining > 0.0
 	var data: Dictionary = _player.get_movement_telemetry()
+	if _force_strip.visible:
+		_update_force_strip(data)
 	_speed.text = "%.1f m/s" % data.speed_3d
 	_speed_bar.max_value = _player.movement_config.slide_max_speed_safety
 	_speed_bar.value = data.speed_3d
@@ -109,6 +132,81 @@ func _process(_delta: float) -> void:
 		_readout.text += "\n落地留速 %d%% (%.1f → %.1f m/s)" % [
 			int(round(data.last_landing_retention * 100.0)), data.last_landing_speed_in, data.last_landing_speed_out,
 		]
+
+
+func _update_force_strip(data: Dictionary) -> void:
+	var tier: String = data.speed_tier
+	_tier.text = tier
+	_tier.add_theme_color_override("font_color", TIER_COLORS[tier.substr(1, 1).to_int() - 1])
+	_forces.text = "重力 %+.1f | 磁轨 %+.1f | 摩擦 −%.1f | 风阻 −%.1f m/s²" % [
+		data.force_gravity_accel, data.force_mag_rail_accel, data.force_friction_decel, data.force_drag_decel,
+	]
+	_bounce.visible = data.last_hardened_bounce_speed > 0.0
+	if _bounce.visible:
+		_bounce.text = "上次钢化反弹 %.1f m/s" % data.last_hardened_bounce_speed
+	var weapon := EquipmentRegistry.get_item(_player.get_active_weapon_id())
+	var brush := _player.get_smart_brush_hud_state()
+	var brush_status: String = brush.get("label", "已启用") if brush.get("active", false) else "未选中"
+	_equipment_status.text = "%s · 智能笔刷 %s" % [weapon.get("name", "无武器"), brush_status]
+
+
+func _bind_kinetic_gauge() -> void:
+	var gauge := KineticGauge.new()
+	_root.add_child(gauge)
+	gauge.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	gauge.offset_left = -250.0
+	gauge.offset_right = 250.0
+	gauge.offset_top = -144.0
+	gauge.offset_bottom = -80.0
+	_player.kinetic_state_changed.connect(
+		func(kinetic: float, charge: float, charging: bool, ready: bool, cooldown: float, charge_time: float) -> void:
+			gauge.kinetic = kinetic
+			gauge.charge = charge
+			gauge.charging = charging
+			gauge.wave_ready = ready
+			gauge.cooldown = cooldown
+			gauge.charge_time = charge_time
+	)
+
+
+func _build_equipment() -> void:
+	_equipment_drawer = _panel()
+	_equipment_drawer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_equipment_drawer.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_equipment_drawer.offset_left = -350.0
+	_equipment_drawer.offset_right = 350.0
+	_equipment_drawer.offset_top = -225.0
+	_equipment_drawer.offset_bottom = 225.0
+	var scroll := ScrollContainer.new()
+	_equipment_drawer.add_child(scroll)
+	_equipment = EquipmentPanel.new()
+	_equipment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_equipment)
+	_equipment_drawer.hide()
+
+
+func is_equipment_open() -> bool:
+	return _equipment_drawer.visible
+
+
+func set_equipment_open(open: bool) -> void:
+	_equipment_drawer.visible = open
+
+
+func toggle_ab() -> void:
+	_run_tuning_action("toggle")
+
+
+func _run_tuning_action(action: String) -> void:
+	if _player == null:
+		return
+	var result := TuningPresets.run_preset_action(_player.movement_config, action, _tuning_slot)
+	_tuning_slot = result.slot
+	if result.ok:
+		_sync_parameters()
+	_feedback.text = result.message
+	_feedback_remaining = 1.8
+	_feedback.show()
 
 
 func is_drawer_open() -> bool:
@@ -147,6 +245,15 @@ func _build_telemetry() -> void:
 	_readout = _label(content, "", 16)
 	_readout.add_theme_constant_override("line_spacing", 5)
 	_label(content, "F1–F4 传区  ·  Backspace 清峰值", 13, MUTED)
+	_force_strip = VBoxContainer.new()
+	_force_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(_force_strip)
+	_tier = _label(_force_strip, "T1 基础", 18, TEXT)
+	_forces = _label(_force_strip, "", 14)
+	_bounce = _label(_force_strip, "", 14, MUTED)
+	_equipment_status = _label(_force_strip, "", 14, MUTED)
+	_feedback = _label(content, "", 16, ACCENT)
+	_feedback.hide()
 
 
 func _build_crosshair() -> void:
@@ -183,7 +290,7 @@ func _build_sculpt_bar() -> void:
 		tools.add_child(tile)
 		_tools.append(_label(tile, tool, 17))
 
-	var controls: Label = _label(content, "LMB 预览/塑形 · 滚轮/1–3 切换 · RMB 吸砂消磁 · C/Ctrl/Shift 滑行 · Space 跳 · F1–F4 传区 · Tab 调参", 14, MUTED)
+	var controls: Label = _label(content, "左键武器 · 右键智能笔刷 · Q 钢化 · E 磁力 · B 装备 · Tab/F 调参 · F8 切A/B · F1–F4 传区 · R 重置", 14, MUTED)
 	controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -210,6 +317,18 @@ func _build_drawer() -> void:
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 8)
 	scroll.add_child(content)
+
+	_label(content, "预设与 A/B 对比", 16, ACCENT)
+	TuningPresets.build_preset_buttons(content, _run_tuning_action)
+	_label(content, "宏观手感旋钮（联动派生）", 16, ACCENT)
+	for spec: Array in TuningPresets.MACRO_CONTROLS:
+		_add_parameter_slider(content, spec)
+	var diagnostics := CheckBox.new()
+	diagnostics.text = "实时受力诊断条"
+	diagnostics.button_pressed = true
+	diagnostics.toggled.connect(_force_strip.set_visible)
+	content.add_child(diagnostics)
+	content.add_child(HSeparator.new())
 
 	_slide_toggle = CheckBox.new()
 	_slide_toggle.text = "Layer 1 · 重力滑行 Gravity Slide"
@@ -268,6 +387,10 @@ func _add_parameter_slider(parent: VBoxContainer, parameter: Array) -> void:
 func _set_parameter(value: float, key: StringName, decimals: int) -> void:
 	if _player != null:
 		_player.movement_config.set(key, value)
+		if String(key).begins_with("macro_"):
+			_player.movement_config.apply_macro_tuning(true)
+			_sync_parameters()
+			return
 	var label: Label = _values[key]
 	label.text = String.num(value, decimals).pad_decimals(decimals)
 
@@ -297,7 +420,7 @@ func _sync_parameters() -> void:
 	_landing_toggle.set_pressed_no_signal(_player.movement_config.enable_landing_conversion)
 	_launch_toggle.set_pressed_no_signal(_player.movement_config.enable_natural_launch)
 	_slide_toggle.set_pressed_no_signal(_player.movement_config.enable_gravity_slide)
-	for parameter: Array in PARAMETERS:
+	for parameter: Array in ALL_PARAMETERS:
 		var key: StringName = parameter[0]
 		var value: float = _player.movement_config.get(key)
 		var slider: HSlider = _sliders[key]
@@ -307,9 +430,7 @@ func _sync_parameters() -> void:
 
 
 func _reset_defaults() -> void:
-	if _player != null:
-		_player.movement_config.reset_defaults()
-		_sync_parameters()
+	_run_tuning_action("default")
 
 
 func _set_active_tool(shape: int) -> void:
@@ -321,7 +442,7 @@ func _set_active_tool(shape: int) -> void:
 
 
 func _on_mouse_capture_changed(captured: bool) -> void:
-	_crosshair.visible = captured and not is_drawer_open()
+	_crosshair.visible = captured and not is_drawer_open() and not is_equipment_open()
 
 
 func _panel() -> PanelContainer:

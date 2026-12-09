@@ -1,7 +1,7 @@
 extends Node3D
 
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
-const MovementConfigScript = preload("res://scripts/movement/MovementConfig.gd")
+const TuningPresets = preload("res://scripts/movement/TuningPresets.gd")
 const UserSettings = preload("res://scripts/ui/UserSettings.gd")
 const SPEED_LINES_SHADER = preload("res://shaders/speed_lines.gdshader")
 const BUG_MAX_COUNT := 36
@@ -75,6 +75,9 @@ const MAG_TUNING := {
 }
 
 var _console_open := false
+var _tuning_slot := ""
+var _macro_controls: Dictionary = {}
+var _tuning_feedback: Label
 var _console_tab_buttons: Array[Button] = []
 var _console_tab_pages: Array[Control] = []
 var _console_tab := 0
@@ -175,6 +178,10 @@ func _input(event: InputEvent) -> void:
 			_pause_menu.close_settings()
 			get_viewport().set_input_as_handled()
 		return
+	if key == KEY_F8 and not _paused:
+		_run_tuning_action("toggle")
+		get_viewport().set_input_as_handled()
+		return
 	var equipment_pressed := event.is_action_pressed("equipment_menu")
 	var console_pressed := event.is_action_pressed("arena_console")
 	if _console_open:
@@ -234,6 +241,7 @@ func _process(delta: float) -> void:
 		Engine.time_scale = target
 	_feedback_time = maxf(0.0, _feedback_time - real_delta)
 	_feedback.visible = _feedback_time > 0.0
+	_tuning_feedback.visible = _feedback_time > 0.0 and not _tuning_feedback.text.is_empty()
 	if not _console_parts.is_empty():
 		_console_anim_time += real_delta
 		var outer_ring: Node3D = _console_parts["outer_ring"]
@@ -899,6 +907,8 @@ func _build_console_panel() -> void:
 	panel.add_child(rows)
 	_label(rows, "战场控制台", 22, CYAN)
 	_console_hint = _label(rows, "", 13, Color(0.74, 0.84, 0.86))
+	_tuning_feedback = _label(rows, "", 14, CYAN)
+	_tuning_feedback.hide()
 	_refresh_console_shortcuts()
 	rows.add_child(HSeparator.new())
 
@@ -941,6 +951,15 @@ func _build_console_panel() -> void:
 		_bug_max_count = int(value)
 		_refresh_console_labels()
 	)
+	battlefield.add_child(HSeparator.new())
+	_label(battlefield, "预设与 A/B 对比", 16, CYAN)
+	TuningPresets.build_preset_buttons(battlefield, _run_tuning_action)
+	_label(battlefield, "宏观手感旋钮（联动派生）", 16, CYAN)
+	for spec: Array in TuningPresets.MACRO_CONTROLS:
+		var value_label := Label.new()
+		var slider := _add_console_slider(battlefield, spec[1], value_label, spec[2], spec[3], spec[4])
+		_macro_controls[spec[0]] = {"slider": slider, "value_label": value_label}
+		slider.value_changed.connect(_set_macro_tuning.bind(spec[0]))
 	battlefield.add_child(HSeparator.new())
 	_label(battlefield, "地形滑行摩擦", 16, CYAN)
 	for stat: String in SLIDE_FRICTION_TUNING:
@@ -1144,26 +1163,16 @@ func _add_console_slider(parent: VBoxContainer, caption: String, value_label: La
 
 
 func _reset_console_defaults() -> void:
+	_tuning_slot = ""
 	_bug_rate_scale = BUG_DEFAULT_RATE_SCALE
 	_bug_rate_slider.set_value_no_signal(_bug_rate_scale)
 	_bug_max_count = BUG_MAX_COUNT
 	_bug_max_slider.set_value_no_signal(_bug_max_count)
-	_player.movement_config.mag_ramp_uphill_boost = _player.movement_config.DEFAULTS.mag_ramp_uphill_boost
-	_player.movement_config.mag_ramp_downhill_boost = _player.movement_config.DEFAULTS.mag_ramp_downhill_boost
-	_player.movement_config.mag_curve_boost = _player.movement_config.DEFAULTS.mag_curve_boost
-	_player.movement_config.mag_boost_soft_cap = _player.movement_config.DEFAULTS.mag_boost_soft_cap
-	_mag_uphill_slider.set_value_no_signal(_player.movement_config.mag_ramp_uphill_boost)
-	_mag_downhill_slider.set_value_no_signal(_player.movement_config.mag_ramp_downhill_boost)
-	_mag_curve_boost_slider.set_value_no_signal(_player.movement_config.mag_curve_boost)
-	_mag_soft_cap_slider.set_value_no_signal(_player.movement_config.mag_boost_soft_cap)
 	if _console_tab == 2:
 		_player.get_equipment_loadout().reset_defaults()
 	ArenaPhysicsConfig.reset_defaults()
-	for stat: String in SLIDE_FRICTION_TUNING:
-		_player.movement_config.set(stat, MovementConfigScript.DEFAULTS[stat])
-	_refresh_mag_tuning()
-	_sync_explosion_boost_controls()
-	_refresh_console_labels()
+	TuningPresets.apply_builtin(_player.movement_config, "default")
+	_sync_tuning_controls()
 
 
 func _sync_explosion_boost_controls() -> void:
@@ -1195,7 +1204,39 @@ func _refresh_slide_friction_controls() -> void:
 		control.value_label.text = "%.3f" % value
 
 
+func _run_tuning_action(action: String) -> void:
+	var result := TuningPresets.run_preset_action(_player.movement_config, action, _tuning_slot)
+	_tuning_slot = result.slot
+	if result.ok:
+		_sync_tuning_controls()
+	_show_feedback(result.message, CYAN if result.ok else AMBER)
+	_tuning_feedback.text = result.message
+	_tuning_feedback.show()
+
+
+func _set_macro_tuning(value: float, key: StringName) -> void:
+	_player.movement_config.set(key, value)
+	_player.movement_config.apply_macro_tuning(true)
+	_sync_tuning_controls()
+
+
+func _sync_tuning_controls() -> void:
+	var cfg = _player.movement_config
+	_mag_uphill_slider.set_value_no_signal(cfg.mag_ramp_uphill_boost)
+	_mag_downhill_slider.set_value_no_signal(cfg.mag_ramp_downhill_boost)
+	_mag_curve_boost_slider.set_value_no_signal(cfg.mag_curve_boost)
+	_mag_soft_cap_slider.set_value_no_signal(cfg.mag_boost_soft_cap)
+	_refresh_mag_tuning()
+	_sync_explosion_boost_controls()
+	_refresh_console_labels()
+
+
 func _refresh_console_labels() -> void:
+	for spec: Array in TuningPresets.MACRO_CONTROLS:
+		var value: float = _player.movement_config.get(spec[0])
+		var control: Dictionary = _macro_controls[spec[0]]
+		control.slider.set_value_no_signal(value)
+		control.value_label.text = String.num(value, spec[5]).pad_decimals(spec[5])
 	_refresh_slide_friction_controls()
 	_refresh_cannon_tuning()
 	if _bug_rate_scale <= 0.01:
@@ -1262,6 +1303,8 @@ func _on_weapon_prompt(message: String) -> void:
 
 
 func _show_feedback(message: String, color: Color) -> void:
+	_tuning_feedback.text = ""
+	_tuning_feedback.hide()
 	_feedback.text = message
 	_feedback.add_theme_color_override("font_color", color)
 	_feedback_time = 1.6
@@ -1320,7 +1363,10 @@ func _update_hud() -> void:
 		_mag_boost_badge.hide()
 
 	var boost_arrow := " »" if mag_boost_active else ""
-	_speed.text = "%.1f m/s%s  %s  ·  %s%s" % [_player.velocity.length(), boost_arrow, state, brush_name, slowmo]
+	var speed := _player.velocity.length()
+	_speed.text = "%.1f m/s%s  %s  ·  %s  ·  %s%s" % [
+		speed, boost_arrow, _player.movement_config.get_speed_tier(speed), state, brush_name, slowmo,
+	]
 	_speed.add_theme_color_override("font_color", CYAN if mag_boost_active else Color.WHITE)
 	if not _magnet_pads.is_empty():
 		var active_pads := 0

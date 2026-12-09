@@ -64,70 +64,70 @@ shadow_enabled = true
 [node name="SandTerrain" type="StaticBody3D" parent="."]
 collision_layer = 2
 script = ExtResource("2_sand")
-grid_size = 180
+grid_size = 240
 mesh_tile_size = 32
-cell_size = 0.8
-minimum_height = -10.0
-maximum_height = 28.0
+cell_size = 1.2
+minimum_height = -14.0
+maximum_height = 42.0
 power_network_enabled = false
 
 [node name="DropInDeck" type="CSGBox3D" parent="."]
-position = Vector3(-12, 18, 58)
-size = Vector3(24, 1, 7)
+position = Vector3(-32, 26, 109)
+size = Vector3(48, 1, 11)
 material = SubResource("DeckMaterial")
 use_collision = true
 
 [node name="DeckLip" type="CSGBox3D" parent="."]
-position = Vector3(-12, 18.12, 54.4)
+position = Vector3(-32, 25.9, 102.4)
 rotation_degrees = Vector3(-24, 0, 0)
-size = Vector3(24, 0.25, 1.6)
+size = Vector3(48, 0.25, 2.5)
 material = SubResource("DeckMaterial")
 use_collision = true
 
 [node name="Player" parent="." instance=ExtResource("3_player")]
-position = Vector3(-12, 19.4, 56.5)
+position = Vector3(-42, 27.4, 108)
 lift_enabled = false
 ray_length = 42.0
 
 [node name="SkyRings" type="Node3D" parent="."]
 
 [node name="Ring1" type="CSGTorus3D" parent="SkyRings"]
-position = Vector3(-18.5, 6.0, -20)
+position = Vector3(-42, 9, -30)
 rotation_degrees = Vector3(90, 0, 0)
-inner_radius = 3.2
-outer_radius = 3.6
+inner_radius = 4.6
+outer_radius = 5.0
 material = SubResource("SkyRingMaterial")
 use_collision = false
 
 [node name="Ring2" type="CSGTorus3D" parent="SkyRings"]
-position = Vector3(-18.5, 3.8, -29)
+position = Vector3(-42, 11, -43)
 rotation_degrees = Vector3(90, 0, 0)
-inner_radius = 3.2
-outer_radius = 3.6
+inner_radius = 4.6
+outer_radius = 5.0
 material = SubResource("SkyRingMaterial")
 use_collision = false
 
 [node name="Ring3" type="CSGTorus3D" parent="SkyRings"]
-position = Vector3(-18.5, -1.7, -37)
+position = Vector3(-42, 9, -56)
 rotation_degrees = Vector3(90, 0, 0)
-inner_radius = 3.2
-outer_radius = 3.6
+inner_radius = 4.6
+outer_radius = 5.0
 material = SubResource("SkyRingMaterial")
 use_collision = false
 
 [node name="ZoneSigns" type="Node3D" parent="."]
 
 [node name="SlopeLab" type="Label3D" parent="ZoneSigns"]
-position = Vector3(-12, 20, 47)
+position = Vector3(-32, 29.5, 99)
 billboard = 1
 pixel_size = 0.014
 font_size = 44
 outline_size = 12
 modulate = Color(0.68, 0.96, 1, 1)
-text = "F1  斜坡实验区 · Slope & Big-Air Lab"
+text = "F1  斜坡弹射区 · Slope & Big-Air Lab"
 
 [node name="MagnetizedLane" type="Label3D" parent="ZoneSigns"]
-position = Vector3(-18.5, 17.5, 46)
+position = Vector3(-42, 27, 94)
 billboard = 1
 pixel_size = 0.012
 font_size = 35
@@ -136,7 +136,7 @@ modulate = Color(0.60, 0.93, 1, 1)
 text = "磁化铁砂"
 
 [node name="LooseLane" type="Label3D" parent="ZoneSigns"]
-position = Vector3(-5.5, 17.5, 46)
+position = Vector3(-19, 27, 94)
 billboard = 1
 pixel_size = 0.012
 font_size = 35
@@ -145,31 +145,31 @@ modulate = Color(1, 0.78, 0.58, 1)
 text = "散沙"
 
 [node name="RollerWaves" type="Label3D" parent="ZoneSigns"]
-position = Vector3(-47, 6, 42)
+position = Vector3(-91, 8, 86)
 billboard = 1
 pixel_size = 0.014
 font_size = 44
 outline_size = 12
 modulate = Color(0.68, 0.96, 1, 1)
-text = "F2  波浪丘 · Roller Waves"
+text = "F2  磁化波浪丘 · Roller Waves"
 
 [node name="MagnetizedBowl" type="Label3D" parent="ZoneSigns"]
-position = Vector3(36, 3, 32)
+position = Vector3(68, 2, 86)
 billboard = 1
 pixel_size = 0.014
 font_size = 44
 outline_size = 12
 modulate = Color(0.68, 0.96, 1, 1)
-text = "F3  磁化碗池 · Magnetized Bowl"
+text = "F3  巨型碗池与钢化反射区 · Magnetized Bowl"
 
 [node name="FreeSculptPit" type="Label3D" parent="ZoneSigns"]
-position = Vector3(36, 3.5, -26)
+position = Vector3(68, 4, -45)
 billboard = 1
 pixel_size = 0.014
 font_size = 44
 outline_size = 12
 modulate = Color(1, 0.78, 0.58, 1)
-text = "F4  自由塑形区 · Free Sculpt Pit"
+text = "F4  自由塑形与靶场区 · Free Sculpt Pit"
 
 [node name="SoundManager" type="Node" parent="."]
 script = ExtResource("4_sound")

@@ -1,6 +1,10 @@
 ﻿extends RefCounted
 
 const DEFAULTS := {
+	"macro_cruise_speed": 29.0,
+	"macro_mag_rail_power": 1.0,
+	"macro_burst_speed": 36.0,
+	"macro_sand_grip": 0.15,
 	"enable_gravity_slide": true,
 	"enable_natural_launch": true,
 	"enable_landing_conversion": true,
@@ -95,6 +99,37 @@ var mag_curve_boost: float = DEFAULTS.mag_curve_boost
 var mag_boost_soft_cap: float = DEFAULTS.mag_boost_soft_cap
 
 
+var macro_cruise_speed: float = DEFAULTS.macro_cruise_speed
+var macro_mag_rail_power: float = DEFAULTS.macro_mag_rail_power
+var macro_burst_speed: float = DEFAULTS.macro_burst_speed
+var macro_sand_grip: float = DEFAULTS.macro_sand_grip
+
+
 func reset_defaults() -> void:
 	for property: String in DEFAULTS:
 		set(property, DEFAULTS[property])
+
+func apply_macro_tuning(apply_arena_weapons: bool = true) -> void:
+	mag_boost_soft_cap = macro_cruise_speed
+	mag_curve_adhesion = clampf(24.0 * pow(macro_cruise_speed / 29.0, 2.0), 10.0, 48.0)
+	slide_air_drag_quad = clampf(0.0045 * pow(29.0 / maxf(macro_cruise_speed, 12.0), 2.0), 0.0015, 0.015)
+	mag_ramp_uphill_boost = 14.0 * macro_mag_rail_power
+	mag_ramp_downhill_boost = 11.0 * macro_mag_rail_power
+	mag_curve_boost = 11.0 * macro_mag_rail_power
+	slide_max_speed_safety = maxf(macro_burst_speed + 6.0, 42.0)
+	slide_friction_loose = macro_sand_grip
+	landing_standing_scrub = clampf(macro_sand_grip * 2.2, 0.10, 0.60)
+	if apply_arena_weapons:
+		ArenaPhysicsConfig.mag_gun_max_speed = macro_burst_speed
+		ArenaPhysicsConfig.mag_gun_pull_accel = clampf(56.0 * (macro_burst_speed / 36.0), 24.0, 90.0)
+		ArenaPhysicsConfig.explosion_boost_strength = clampf(12.0 * (macro_burst_speed / 36.0), 6.0, 22.0)
+
+
+func get_speed_tier(speed: float) -> String:
+	if speed < 12.0:
+		return "T1 基础"
+	if speed < macro_cruise_speed:
+		return "T2 巡航"
+	if speed < macro_burst_speed:
+		return "T3 爆发"
+	return "T4 上限"
