@@ -2305,16 +2305,20 @@ func _handle_build_contact(incident: Vector3, sliding: bool) -> void:
 		ctx.pos = at
 		ctx.normal = contact.get_normal()
 		ctx.velocity = incident
-		if body is SandTerrain.SculptedMagnetBody:
-			ctx.magnet_body = body
-		ctx.magnet_state = _sand_terrain.get_build_magnet_state(at, body)
-		if ctx.magnet_state == 3 and _repulsor_cooldown <= 0.0 and (incident.length() > 2.0 or _just_jumped):
+		var magnet: SandTerrain.SculptedMagnetBody = body as SandTerrain.SculptedMagnetBody if body is SandTerrain.SculptedMagnetBody else _sand_terrain.get_magnet_body_at(at, 1.8)
+		ctx.magnet_body = magnet
+		ctx.magnet_state = _sand_terrain.get_build_magnet_state(at, magnet)
+		if ctx.magnet_state == 3 and _repulsor_cooldown <= 0.0 and (incident.length() > 1.2 or _just_jumped):
 			_repulsor_cooldown = 0.28
-			var forward := (-camera.global_basis.z).slide(ctx.normal).normalized()
-			velocity = (velocity.slide(ctx.normal) + ctx.normal * 12.0 + forward * 6.0).limit_length(movement_config.slide_max_speed_safety)
+			var n := ctx.normal.normalized()
+			var reflected := incident - 2.0 * minf(incident.dot(n), 0.0) * n
+			var forward := (-camera.global_basis.z).slide(n).normalized()
+			velocity = (reflected + n * 16.0 + forward * 5.0).limit_length(movement_config.slide_max_speed_safety)
 			floor_snap_length = 0.0
 			var host: Node = cannon_effects_root if is_instance_valid(cannon_effects_root) else get_parent()
-			ArenaVFX.spawn_repulsor_bounce(host, at, ctx.normal, Color(0.96, 0.24, 0.90), 0.34)
+			ArenaVFX.spawn_repulsor_bounce(host, at, n, Color(0.96, 0.24, 0.90), 0.36)
+			if _sound_manager != null and _sound_manager.has_method("play_harden_release"):
+				_sound_manager.play_harden_release()
 		var before_core := velocity
 		_build_event_bus.dispatch_core_action(&"magnet_contact", ctx)
 		if velocity != before_core or (ctx.magnet_state == 3 and is_equal_approx(_repulsor_cooldown, 0.28)):

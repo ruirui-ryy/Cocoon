@@ -1267,8 +1267,9 @@ func dispatch_magnet_event(hook: StringName, at: Vector3, magnet: Node, previous
 
 
 func get_build_magnet_state(at: Vector3, body: Object = null) -> int:
-	if body is SculptedMagnetBody:
-		return body.get_magnet_state()
+	var magnet: SculptedMagnetBody = body as SculptedMagnetBody if body is SculptedMagnetBody else _sculpted_magnet_at(at, 1.8)
+	if magnet != null:
+		return magnet.get_magnet_state()
 	if is_hardened_at_world_pos(at, 1.4):
 		return SculptedMagnetBody.MagnetState.HARDENED
 	if is_unstable_at_world_pos(at, 1.4):

@@ -445,6 +445,8 @@ func _resolve_surface_impact(collider: Object, contact: Vector3, normal: Vector3
 			_impulse_lock_timer = maxf(_impulse_lock_timer, 0.55)
 			floor_snap_length = 0.0
 			_impact_effect(contact, normal, speed, Color(0.95, 0.24, 0.88), true, false)
+			ArenaVFX.spawn_repulsor_bounce(host, contact, normal, Color(0.95, 0.24, 0.88), 0.34)
+			take_damage(damage * 0.95, "斥力弹射")
 			return true
 		if state == 1:
 			if speed >= impact_speed_threshold * 0.85:
