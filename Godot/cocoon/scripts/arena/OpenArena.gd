@@ -1,6 +1,7 @@
 extends Node3D
 
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
+const RunDirector = preload("res://scripts/arena/ArenaRunDirector.gd")
 const TuningPresets = preload("res://scripts/movement/TuningPresets.gd")
 const UserSettings = preload("res://scripts/ui/UserSettings.gd")
 const SPEED_LINES_SHADER = preload("res://shaders/speed_lines.gdshader")
@@ -47,6 +48,18 @@ var _gates_broken := 0
 var _previous_position: Vector3
 var _playable_limit: float
 var _paused := false
+var _run := RunDirector.new()
+var _run_toggle: CheckButton
+var _run_pill: PanelContainer
+var _run_clock: Label
+var _run_shield: VBoxContainer
+var _run_shield_label: Label
+var _run_shield_bar: ProgressBar
+var _run_damage_flash: ColorRect
+var _run_overlay: Control
+var _run_title: Label
+var _run_stats: Label
+var _run_retry: Button
 var _capture_before_pause := true
 var _slowmo_enabled := true
 var _preview_active := false
@@ -155,6 +168,7 @@ func _ready() -> void:
 	_player.target_prompt_changed.connect(_on_weapon_prompt)
 	_player.reset_requested.connect(_restart)
 	_player.sculpt_preview_changed.connect(_on_preview_changed)
+	_player.hardened_wall_reflected.connect(_on_player_hardened_bounce)
 	_pause_menu.resume_requested.connect(_set_pause_open.bind(false))
 	_pause_menu.restart_requested.connect(_restart)
 	_pause_menu.slowmo_sculpt_toggled.connect(_set_slowmo)
@@ -175,6 +189,11 @@ func _input(event: InputEvent) -> void:
 	var key: Key = KEY_NONE
 	if event is InputEventKey:
 		key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if _run_overlay.visible:
+		if key == KEY_R:
+			_restart()
+			get_viewport().set_input_as_handled()
+		return
 	if _paused and _pause_menu.is_settings_open():
 		if key == KEY_ESCAPE:
 			_pause_menu.close_settings()
@@ -246,6 +265,7 @@ func _process(delta: float) -> void:
 	if absf(Engine.time_scale - target) < 0.01:
 		Engine.time_scale = target
 	_feedback_time = maxf(0.0, _feedback_time - real_delta)
+	_run_damage_flash.color.a = move_toward(_run_damage_flash.color.a, 0.0, real_delta * 0.65)
 	_feedback.visible = _feedback_time > 0.0
 	_tuning_feedback.visible = _feedback_time > 0.0 and not _tuning_feedback.text.is_empty()
 	if not _console_parts.is_empty():
@@ -265,7 +285,19 @@ func _process(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _paused or get_tree().paused or (_recovery != null and _recovery.is_running()):
+	if _paused or _console_open or get_tree().paused:
+		return
+	var survival := _survival_enabled()
+	if survival:
+		var tick := _run.step(delta, _player.velocity.length())
+		if tick.phase_changed:
+			_show_feedback("阶段 %d/4 · %s" % [_run.phase_index + 1, _run.get_phase().name], GOLD)
+			for archetype: int in tick.elite_burst:
+				_spawn_bug_outer_ring(archetype, 1.55, 1.22)
+		if tick.ended:
+			_finish_run(tick.victory)
+			return
+	if _recovery != null and _recovery.is_running():
 		return
 	var pos := _player.global_position
 	if absf(pos.x) > _playable_limit or absf(pos.z) > _playable_limit or pos.y < -20.0:
@@ -280,11 +312,13 @@ func _physics_process(delta: float) -> void:
 	if not _magnet_pads.is_empty():
 		_update_magnet_pads(delta)
 	if not _magnet_pads.is_empty() and _bug_rate_scale > 0.01:
-		var interval := BUG_RESPAWN_INTERVAL / _bug_rate_scale
+		var rate_mult := _run.get_effective_spawn_rate_mult() if survival else 1.0
+		var cap := _run.get_effective_max_bugs(_bug_max_count) if survival else _bug_max_count
+		var interval := BUG_RESPAWN_INTERVAL / (_bug_rate_scale * rate_mult)
 		_bug_spawn_timer += delta
 		if _bug_spawn_timer >= interval:
 			_bug_spawn_timer -= interval
-			if _living_bug_count() < _bug_max_count:
+			if _living_bug_count() < cap:
 				_spawn_bug_outer_ring()
 	_sound.set_avalanche_loop(_sand_terrain.active_collapse_intensity)
 	_previous_position = pos
@@ -300,6 +334,10 @@ func _restart() -> void:
 
 
 func _load_map(id: Presets.MapId) -> void:
+	if _run_overlay.visible:
+		_set_run_ended_pause(false)
+	_run.reset()
+	_run_damage_flash.color.a = 0.0
 	_player.kinetic_cannon_enabled = true
 	_player.smart_brush_enabled = true
 	_player._sync_equipment_brushes()
@@ -326,6 +364,7 @@ func _load_map(id: Presets.MapId) -> void:
 	_sand_terrain.set_terrain_preset(_preset.height_at, _preset.is_magnetized)
 	_respawn(true)
 	_rebuild_props()
+	_run_toggle.disabled = _magnet_pads.is_empty()
 	_map_badge.text = "F%d  %s" % [int(id) + 1, Presets.NAMES[id]]
 	_subtitle.text = Presets.SUBTITLES[id]
 	_update_hud()
@@ -498,7 +537,7 @@ func _rebuild_props() -> void:
 	_restore_chain()
 
 
-func _spawn_bug_outer_ring() -> void:
+func _spawn_bug_outer_ring(archetype: int = -1, hp_mult: float = 1.0, size_mult: float = 1.0) -> void:
 	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
 	for attempt in range(16):
 		var angle := randf_range(0.0, TAU)
@@ -506,13 +545,18 @@ func _spawn_bug_outer_ring() -> void:
 		if candidate.distance_squared_to(player_xz) < 18.0 * 18.0:
 			continue
 		var bug := ArenaFodder.new()
-		var kind := _next_bug_archetype()
-		bug.setup(_sand_terrain, _player, _sound, 1.0, kind)
+		var kind := _next_bug_archetype() if archetype < 0 else archetype
+		bug.setup(_sand_terrain, _player, _sound, hp_mult, kind)
 		var spawn_height := 0.35 + (bug.flying_hover_height if kind == ArenaFodder.Archetype.FLYING else 0.0)
 		bug.position = _enemies_root.to_local(_surface(candidate.x, candidate.y, spawn_height))
 		bug.died.connect(_on_bug_died)
 		bug.player_hit.connect(_on_bug_hit_player)
 		_enemies_root.add_child(bug)
+		if size_mult != 1.0:
+			for child in bug.get_children():
+				if child is Node3D and not child is CollisionShape3D:
+					child.position *= size_mult
+					child.scale *= size_mult
 		return
 
 
@@ -523,7 +567,7 @@ func _next_bug_archetype() -> int:
 		if enemy is ArenaFodder and not enemy._dead and not enemy.is_queued_for_deletion():
 			counts[enemy.archetype] += 1
 			total += 1
-	var ratios := [0.55, 0.25, 0.20]
+	var ratios := _run.get_archetype_ratios() if _survival_enabled() else [0.55, 0.25, 0.20]
 	var kind := 0
 	var highest_deficit := -INF
 	for index: int in range(ratios.size()):
@@ -545,12 +589,48 @@ func _living_bug_count() -> int:
 func _on_bug_died(enemy: ArenaFodder, _world_pos: Vector3, kill_tag: String, _crystal_value: int, _sand_vol: float) -> void:
 	_kills += 1
 	_sound.play_collect()
+	if _survival_enabled() and _run.state == RunDirector.ACTIVE:
+		var kill := _run.register_kill(kill_tag)
+		if kill.is_physics and kill.chain >= 2:
+			_show_feedback("⚡ 物理连杀 ×%d · 护盾+%.0f" % [kill.chain, kill.shield_gain], CYAN)
+			return
 	var names := ["轻型铁螨", "重型铁甲虫", "飞行磁蜂"]
 	_show_feedback("%s · %s" % [names[enemy.archetype], kill_tag], GOLD)
 
 
-func _on_bug_hit_player(target: Player, _damage: float, knockback: Vector3) -> void:
+func _on_bug_hit_player(target: Player, damage: float, knockback: Vector3) -> void:
 	target.velocity += knockback * 0.4
+	if not _survival_enabled():
+		return
+	var hit := _run.apply_hit(damage)
+	if not hit.applied:
+		return
+	_sound.play_impact_slam(0.85)
+	_run_damage_flash.color.a = 0.15
+	if not hit.overloaded:
+		return
+	if hit.defeated:
+		_finish_run(false)
+		return
+	var horizontal := Vector3(target.velocity.x, 0.0, target.velocity.z).limit_length(8.0)
+	target.velocity = Vector3(horizontal.x, target.velocity.y, horizontal.z)
+	var origin := target.global_position
+	ArenaVFX.spawn_shockwave_ring(_props, origin + Vector3.UP * 0.6, 14.0, AMBER, 0.5)
+	for enemy in _enemies_root.get_children():
+		if enemy is ArenaFodder:
+			var offset: Vector3 = enemy.global_position - origin
+			if offset.length_squared() <= 14.0 * 14.0:
+				var outward := Vector3(offset.x, 0.0, offset.z).normalized()
+				enemy.apply_magnetic_impulse((outward + Vector3.UP * 0.30).normalized() * 460.0)
+	_show_feedback("⚠ 护盾过载！震退敌群 · 速度跌回 T1（剩余核心 %d/%d）" % [_run.integrity, RunDirector.MAX_INTEGRITY], AMBER)
+
+
+func _on_player_hardened_bounce(contact_pos: Vector3, normal: Vector3, _impact_speed: float) -> void:
+	if not _survival_enabled() or _run.state != RunDirector.ACTIVE:
+		return
+	var gain := _run.register_hardened_bounce()
+	ArenaVFX.spawn_enemy_hit_sparks(_props, contact_pos, normal, GOLD)
+	_show_feedback("钢墙反弹 · 护盾+%.0f" % gain, GOLD)
 
 
 func _on_sand_sliced(at_pos: Vector3, _chunk: Node3D) -> void:
@@ -804,8 +884,33 @@ func _build_hud() -> void:
 	_subtitle = _label(rows, "", 13, Color(0.74, 0.84, 0.86))
 	_speed = _label(rows, "", 18, Color.WHITE)
 	_progress = _label(rows, "", 14, Color(0.86, 0.92, 0.93))
+	_run_shield = VBoxContainer.new()
+	_run_shield.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rows.add_child(_run_shield)
+	_run_shield_label = _label(_run_shield, "", 14, CYAN)
+	_run_shield_bar = ProgressBar.new()
+	_run_shield_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_run_shield_bar.custom_minimum_size.y = 6
+	_run_shield_bar.max_value = RunDirector.MAX_SHIELD
+	_run_shield_bar.show_percentage = false
+	var shield_fill := StyleBoxFlat.new()
+	shield_fill.bg_color = CYAN
+	shield_fill.set_corner_radius_all(3)
+	_run_shield_bar.add_theme_stylebox_override("fill", shield_fill)
+	_run_shield.add_child(_run_shield_bar)
 	_feedback = _label(rows, "", 14, GOLD)
 	_feedback.hide()
+
+	var clock_row := CenterContainer.new()
+	clock_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(clock_row)
+	clock_row.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	clock_row.offset_top = 18.0
+	_run_pill = PanelContainer.new()
+	_run_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_run_pill.add_theme_stylebox_override("panel", style)
+	clock_row.add_child(_run_pill)
+	_run_clock = _label(_run_pill, "", 17, CYAN)
 
 	_crosshair = _label(root, "+", 20, Color(0.9, 0.98, 1.0, 0.85))
 	_crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -877,6 +982,120 @@ func _build_hud() -> void:
 	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_fade)
+	_run_damage_flash = ColorRect.new()
+	_run_damage_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_run_damage_flash.color = Color(0.8, 0.06, 0.04, 0.0)
+	root.add_child(_run_damage_flash)
+	_run_damage_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build_run_overlay(root)
+
+
+func _build_run_overlay(root: Control) -> void:
+	var scrim := ColorRect.new()
+	scrim.color = Color(0.02, 0.035, 0.045, 0.83)
+	scrim.process_mode = Node.PROCESS_MODE_WHEN_PAUSED
+	root.add_child(scrim)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_run_overlay = scrim
+	_run_overlay.hide()
+	var center := CenterContainer.new()
+	scrim.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel := PanelContainer.new()
+	var style := _console_tab_style(Color(0.05, 0.08, 0.10), Color(CYAN, 0.45))
+	style.content_margin_left = 28
+	style.content_margin_right = 28
+	style.content_margin_top = 24
+	style.content_margin_bottom = 24
+	panel.add_theme_stylebox_override("panel", style)
+	center.add_child(panel)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 14)
+	panel.add_child(rows)
+	_run_title = _label(rows, "", 25, GOLD)
+	_run_stats = _label(rows, "", 17, Color.WHITE)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 12)
+	rows.add_child(actions)
+	_run_retry = Button.new()
+	_run_retry.text = "再来一局 (R)"
+	_run_retry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_run_retry.pressed.connect(_restart)
+	actions.add_child(_run_retry)
+	var endless := Button.new()
+	endless.text = "无尽沙盒继续"
+	endless.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	endless.pressed.connect(_continue_endless)
+	actions.add_child(endless)
+
+
+func _survival_enabled() -> bool:
+	return _run.enabled and not _magnet_pads.is_empty()
+
+
+func _set_survival_enabled(enabled: bool) -> void:
+	if enabled and _run.state != RunDirector.ACTIVE:
+		_run.reset()
+	_run.enabled = enabled
+	_run_toggle.set_pressed_no_signal(enabled)
+	_update_run_hud()
+
+
+func _update_run_hud() -> void:
+	var enabled := _survival_enabled()
+	_run_pill.visible = enabled
+	_run_shield.visible = enabled
+	_run_damage_flash.visible = enabled
+	if not enabled:
+		_run_damage_flash.color.a = 0.0
+		return
+	var remaining := _run.get_remaining_time()
+	_run_clock.text = "%s   ·   %s" % [_run.get_phase().name, _format_run_time(ceili(remaining))]
+	var timer_color := CYAN
+	if remaining <= 15.0:
+		timer_color = GOLD if remaining > 5.0 else AMBER
+	_run_clock.add_theme_color_override("font_color", timer_color)
+	var cores := "◆ ".repeat(_run.integrity) + "◇ ".repeat(RunDirector.MAX_INTEGRITY - _run.integrity)
+	_run_shield_label.text = "动能护盾  %.0f / %.0f   %s" % [_run.shield, RunDirector.MAX_SHIELD, cores.strip_edges()]
+	_run_shield_bar.value = _run.shield
+
+
+func _format_run_time(seconds: int) -> String:
+	return "%02d:%02d" % [floori(seconds / 60.0), seconds % 60]
+
+
+func _finish_run(victory: bool) -> void:
+	var stats := _run.get_summary()
+	_run_title.text = "突围成功 · 3 分钟存活" if victory else "核心过载 · 失速陨落"
+	_run_title.add_theme_color_override("font_color", GOLD if victory else AMBER)
+	_run_stats.text = ("存活时长   %s\n总击杀   %d\n物理连锁击杀   %d（%.0f%%）\n最高物理连杀   ×%d\n最高时速   %.1f km/h\n护盾过载次数   %d" % [
+		_format_run_time(floori(stats.elapsed)), stats.total_kills, stats.physics_kills,
+		stats.physics_ratio * 100.0, stats.max_chain, stats.peak_speed * 3.6, stats.overload_count,
+	])
+	_update_run_hud()
+	_set_run_ended_pause(true)
+
+
+func _set_run_ended_pause(ended: bool) -> void:
+	Engine.time_scale = 1.0
+	if ended:
+		_player.cancel_sculpting()
+		_preview_active = false
+		_sound.stop_loops()
+	_run_overlay.visible = ended
+	get_tree().paused = ended
+	_player.set_controls_paused(ended or (_recovery != null and _recovery.is_running()))
+	_player.set_mouse_captured(not ended)
+	_crosshair.visible = not ended
+	_boost_aim_hint.hide()
+	_interact_prompt.hide()
+	if ended:
+		_run_retry.grab_focus()
+
+
+func _continue_endless() -> void:
+	_set_survival_enabled(false)
+	_set_run_ended_pause(false)
 
 
 func _build_console_panel() -> void:
@@ -945,6 +1164,11 @@ func _build_console_panel() -> void:
 	pages.custom_minimum_size = Vector2(700, 440)
 	rows.add_child(pages)
 	var battlefield := _add_console_page(pages, true)
+	_run_toggle = CheckButton.new()
+	_run_toggle.text = "3 分钟生存模式"
+	_run_toggle.set_pressed_no_signal(_run.enabled)
+	_run_toggle.toggled.connect(_set_survival_enabled)
+	battlefield.add_child(_run_toggle)
 	_bug_rate_value_label = Label.new()
 	_bug_rate_slider = _add_console_slider(battlefield, "噬铁虫刷新速率", _bug_rate_value_label, 0.0, 4.0, 0.1)
 	_bug_rate_slider.set_value_no_signal(_bug_rate_scale)
@@ -1320,6 +1544,7 @@ func _show_feedback(message: String, color: Color) -> void:
 
 
 func _update_hud() -> void:
+	_update_run_hud()
 	var aim := _player.get_weapon_aim_hint()
 	_crosshair.text = aim.crosshair
 	_crosshair.add_theme_color_override("font_color", aim.color)
