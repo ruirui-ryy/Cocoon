@@ -210,7 +210,7 @@ func _set_hover(id: StringName, hovered: bool) -> void:
 	var card: Dictionary = _cards[id]
 	card.hovered = hovered
 	var item := Registry.get_item(id)
-	_style_card(card.panel, item.color, card.icon.active, hovered)
+	_style_card(card.panel, item.get("color", STEEL), card.icon.active, hovered)
 
 
 func _add_icon(parent: Container, id: StringName, accent: Color, active: bool = true, extent: int = 46) -> EquipmentIcon:
