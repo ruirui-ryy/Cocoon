@@ -4,67 +4,94 @@ signal loadout_changed()
 signal active_weapon_changed(weapon_id: StringName)
 
 const Registry = preload("res://scripts/equipment/EquipmentRegistry.gd")
-const DEFAULT_WEAPONS: Array[StringName] = [&"kinetic_cannon", &"hardening_gun", &"magnetic_gun"]
-const DEFAULT_BRUSHES: Array[StringName] = [&"brush_smart"]
 const MAX_MODIFIERS := Registry.PLACEHOLDER_MODIFIER_SLOTS
 
-var equipped_weapons: Array[StringName] = DEFAULT_WEAPONS.duplicate()
-var active_weapon_index := 0
-var equipped_brushes: Array[StringName] = DEFAULT_BRUSHES.duplicate()
+var primary_id: StringName = &"kinetic_cannon"
+var transmuter_id: StringName = &"hardening_gun"
+var throwable_id: StringName = &"magnetic_gun"
+var brush_id: StringName = &"brush_smart"
+var weapon_cores: Dictionary = {&"kinetic_cannon": &"core_shatter_boost"}
+var active_weapon_index: int:
+	get:
+		return 0
+var equipped_weapons: Array[StringName]:
+	get:
+		var weapons: Array[StringName] = [primary_id]
+		if transmuter_id != &"":
+			weapons.append(transmuter_id)
+		if throwable_id != &"":
+			weapons.append(throwable_id)
+		return weapons
+var equipped_brushes: Array[StringName]:
+	get:
+		return [brush_id]
 var equipped_modifiers: Array[StringName] = []
 
 
-func get_active_weapon_id() -> StringName:
-	return equipped_weapons[active_weapon_index]
+func get_active_core_id(weapon_id: StringName = &"") -> StringName:
+	if weapon_id == &"":
+		weapon_id = primary_id
+	return weapon_cores.get(weapon_id, Registry.get_item(weapon_id).get("default_core", &""))
 
 
-func select_weapon_slot(slot_idx: int) -> bool:
-	if slot_idx < 0 or slot_idx >= equipped_weapons.size() or not is_primary_weapon(equipped_weapons[slot_idx]):
+func set_weapon_core(weapon_id: StringName, core_id: StringName) -> bool:
+	var entry := Registry.get_item(core_id)
+	if entry.get("category") != Registry.Category.WEAPON_CORE or entry.get("weapon_id") != weapon_id:
 		return false
-	if slot_idx != active_weapon_index:
-		active_weapon_index = slot_idx
-		active_weapon_changed.emit(get_active_weapon_id())
+	if get_active_core_id(weapon_id) == core_id:
+		return false
+	weapon_cores[weapon_id] = core_id
+	loadout_changed.emit()
 	return true
 
 
+func get_listener_script(id: StringName) -> Script:
+	return Registry.get_item(id).get("script")
+
+
+func get_active_weapon_id() -> StringName:
+	return primary_id
+
+
+func select_weapon_slot(slot_idx: int) -> bool:
+	var weapons := equipped_weapons
+	return slot_idx >= 0 and slot_idx < weapons.size() and select_weapon_by_id(weapons[slot_idx])
+
+
 func select_weapon_by_id(id: StringName) -> bool:
-	return select_weapon_slot(equipped_weapons.find(id))
+	return id == primary_id
 
 
 static func is_primary_weapon(id: StringName) -> bool:
-	var entry := Registry.get_item(id)
-	return entry.get("category", -1) == Registry.Category.WEAPON and not entry.has("shortcut")
+	return Registry.get_item(id).get("slot") == &"primary"
 
 
 func can_unequip_weapon(id: StringName) -> bool:
-	if not is_primary_weapon(id):
-		return true
-	for other: StringName in equipped_weapons:
-		if other != id and is_primary_weapon(other):
-			return true
-	return false
+	return id != primary_id and id in equipped_weapons
 
 
 func set_weapon_equipped(id: StringName, equipped: bool) -> bool:
+	var slot: StringName = Registry.get_item(id).get("slot", &"")
+	if slot == &"" or (id in equipped_weapons) == equipped:
+		return false
 	if not equipped and not can_unequip_weapon(id):
 		return false
-	var previous := get_active_weapon_id()
-	if not _set_equipped(equipped_weapons, Registry.Category.WEAPON, id, equipped, 1, 4):
-		return false
-	active_weapon_index = equipped_weapons.find(previous)
-	if active_weapon_index == -1:
-		for slot: int in equipped_weapons.size():
-			if is_primary_weapon(equipped_weapons[slot]):
-				active_weapon_index = slot
-				break
+	var previous := primary_id
+	match slot:
+		&"primary":
+			primary_id = id
+		&"transmuter":
+			transmuter_id = id if equipped else &""
+		&"throwable":
+			throwable_id = id if equipped else &""
 	_notify_loadout_changed(previous)
 	return true
 
 
 func select_brush(id: StringName) -> bool:
-	if Registry.get_item(id).get("category", -1) != Registry.Category.BRUSH or equipped_brushes == [id]:
+	if Registry.get_item(id).get("category", -1) != Registry.Category.BRUSH or brush_id == id:
 		return false
-	equipped_brushes = [id]
+	brush_id = id
 	loadout_changed.emit()
 	return true
 
@@ -74,7 +101,7 @@ func set_brush_equipped(id: StringName, equipped: bool) -> bool:
 
 
 func get_active_brush_id() -> StringName:
-	return equipped_brushes[0] if not equipped_brushes.is_empty() else &"brush_smart"
+	return brush_id
 
 
 func set_modifier_equipped(id: StringName, equipped: bool) -> bool:
@@ -102,10 +129,12 @@ func get_stat_mult(stat_key: String) -> float:
 
 func reset_defaults() -> void:
 	var previous := get_active_weapon_id()
-	equipped_weapons = DEFAULT_WEAPONS.duplicate()
-	equipped_brushes = DEFAULT_BRUSHES.duplicate()
+	primary_id = &"kinetic_cannon"
+	transmuter_id = &"hardening_gun"
+	throwable_id = &"magnetic_gun"
+	brush_id = &"brush_smart"
+	weapon_cores = {&"kinetic_cannon": &"core_shatter_boost"}
 	equipped_modifiers.clear()
-	active_weapon_index = 0
 	_notify_loadout_changed(previous)
 
 

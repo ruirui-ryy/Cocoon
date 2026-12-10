@@ -1,6 +1,9 @@
 class_name ArenaPushPull
 extends RefCounted
 
+const BuildEventBus = preload("res://scripts/equipment/BuildEventBus.gd")
+const BuildEventContext = preload("res://scripts/equipment/BuildEventContext.gd")
+
 const FALLBACK_SHATTER_RADIUS := 3.5
 
 var is_charging := false
@@ -118,6 +121,8 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 	if wall_pos.is_finite():
 		var high_charge := charge >= ArenaPhysicsConfig.shatter_charge_threshold
 		if reversal_wall != null or high_charge or _is_unstable(sand, wall_pos):
+			var magnet := sand.get_magnet_body_at(wall_pos) if reversal_wall == null else null
+			var magnet_state := magnet.get_magnet_state() if magnet != null else 0
 			var shatter := sand.shatter_vertical_magnetic_wall(reversal_wall, player.global_position) if reversal_wall != null \
 				else _shatter_magnet_cluster(sand, wall_pos, player.global_position)
 			if bool(shatter.get("blocked_by_hardened", false)):
@@ -126,11 +131,20 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 				if reversal_wall != null:
 					boost_res = player.apply_wall_reversal(reversal_velocity)
 				elif shatter.has("surface_normal"):
-					boost_res = player.apply_explosion_boost(
-						Vector3(shatter["surface_normal"]),
-						float(shatter.get("closest_surface_dist", INF)),
-						Vector3(shatter.get("closest_surface_pos", Vector3.INF))
-					)
+					var ctx := BuildEventContext.new()
+					ctx.player = player
+					ctx.sand = sand
+					ctx.sound = sound
+					ctx.pos = shatter["origin"]
+					ctx.normal = shatter["surface_normal"]
+					ctx.closest_surface_dist = shatter.get("closest_surface_dist", INF)
+					ctx.closest_surface_pos = shatter.get("closest_surface_pos", Vector3.INF)
+					ctx.velocity = player.velocity
+					ctx.charge = charge
+					ctx.magnet_body = magnet
+					ctx.magnet_state = magnet_state
+					player.get_build_event_bus().dispatch(BuildEventBus.HOOK_ON_SHATTER, ctx)
+					boost_res = ctx.result.get("boost", {})
 				var shatter_origin := Vector3(shatter["origin"])
 				var burst := ArenaShrapnelBurst.burst(host, sand, shatter_origin, forward, hit.position, float(shatter.get("volume", 2.0)), float(shatter.get("radius", 3.5)), 0.0, false, charge, player, 2)
 				if burst != null:

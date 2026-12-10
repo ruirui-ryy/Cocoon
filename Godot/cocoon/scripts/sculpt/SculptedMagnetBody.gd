@@ -6,6 +6,10 @@ const BACK_DROP := 0.85
 const ARC_STEPS := 40
 
 var kind: int = Kind.RAMP
+enum MagnetState { RAW = 0, HARDENED = 1, VOLATILE = 2, REPULSOR = 3 }
+
+var magnet_state: int = MagnetState.RAW
+var resonance_timer: float = 0.0
 var hardened := false
 var unstable := false
 var aabb := AABB()
@@ -65,6 +69,7 @@ func build(spec: Dictionary, terrain: StaticBody3D, material: Material, render_v
 		_visual.mesh = _mesh
 		_visual.material_override = material
 		add_child(_visual)
+		_visual.set_instance_shader_parameter(&"magnet_state", magnet_state)
 	set_process(false)
 
 
@@ -284,18 +289,30 @@ func _set_visual_height(factor: float) -> void:
 	_visual.position.y = _erupt_base_y * (1.0 - factor)
 
 
+func set_magnet_state(new_state: int) -> void:
+	if new_state < MagnetState.RAW or new_state > MagnetState.REPULSOR or magnet_state == new_state:
+		return
+	magnet_state = new_state
+	hardened = magnet_state == MagnetState.HARDENED
+	unstable = magnet_state == MagnetState.VOLATILE
+	if is_instance_valid(_visual):
+		_visual.set_instance_shader_parameter(&"magnet_state", magnet_state)
+
+
 func set_magnetic_state(is_hardened: bool, is_unstable: bool) -> void:
-	if hardened == is_hardened and unstable == is_unstable:
-		return
-	hardened = is_hardened
-	unstable = is_unstable
-	if _mesh == null:
-		return
-	var flags: PackedVector2Array = _arrays[Mesh.ARRAY_TEX_UV2]
-	flags.fill(Vector2(float(hardened), float(unstable)))
-	_arrays[Mesh.ARRAY_TEX_UV2] = flags
-	_mesh.clear_surfaces()
-	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
+	set_magnet_state(MagnetState.HARDENED if is_hardened else (MagnetState.VOLATILE if is_unstable else MagnetState.RAW))
+
+
+func is_hardened() -> bool:
+	return hardened
+
+
+func is_unstable() -> bool:
+	return unstable
+
+
+func get_magnet_state() -> int:
+	return magnet_state
 
 
 func shift_local(offset: Vector3) -> void:

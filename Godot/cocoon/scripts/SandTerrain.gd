@@ -1232,6 +1232,18 @@ func _raise_hardened_cell(idx: int, rise: float) -> void:
 	_delta_heights[idx] = 0.0
 
 
+func get_magnet_body_at(world_pos: Vector3, search_radius: float = 2.2) -> SculptedMagnetBody:
+	return _sculpted_magnet_at(world_pos, search_radius)
+
+
+func set_magnet_state_at(world_pos: Vector3, state: int, search_radius: float = 2.2) -> bool:
+	var magnet := get_magnet_body_at(world_pos, search_radius)
+	if magnet == null:
+		return false
+	magnet.set_magnet_state(state)
+	return magnet.get_magnet_state() == state
+
+
 func _sculpted_magnet_at(world_pos: Vector3, search_radius: float) -> SculptedMagnetBody:
 	if _sculpted_magnets.is_empty():
 		return null

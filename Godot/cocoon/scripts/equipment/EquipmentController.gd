@@ -2,6 +2,16 @@ extends RefCounted
 
 const Config = preload("res://scripts/arena/ArenaPhysicsConfig.gd")
 const Effects = preload("res://scripts/arena/ArenaVFX.gd")
+const BuildEventBus = preload("res://scripts/equipment/BuildEventBus.gd")
+const BuildEventContext = preload("res://scripts/equipment/BuildEventContext.gd")
+const ORB_HOLD_MS := 180
+const GRAPPLE_CONE_OFFSETS := [
+	Vector2.ZERO, Vector2(-0.16, 0.0), Vector2(0.16, 0.0),
+	Vector2(0.0, -0.16), Vector2(0.0, 0.16),
+	Vector2(-0.11, -0.11), Vector2(-0.11, 0.11),
+	Vector2(0.11, -0.11), Vector2(0.11, 0.11),
+]
+
 const GOLD := Color(1.0, 0.56, 0.14)
 const CYAN := Color(0.24, 0.88, 1.0)
 
@@ -12,6 +22,9 @@ var orb_pos := Vector3.ZERO
 var orb_vel := Vector3.ZERO
 var orb_normal := Vector3.UP
 var orb_remaining: float = 0.0
+var _orb_pressed_at := -1
+var _orb_released_at := -1
+var _terrain_anchor := false
 var _grapple_elapsed: float = 0.0
 var _grapple_rope_length: float = 0.0
 var tethering := false
@@ -23,7 +36,6 @@ var field_enemy: Node3D
 var _field_tracks_enemy := false
 var effective_field_radius := 0.0
 var pulled_enemy_positions := PackedVector3Array()
-var sand_spraying := false
 var _hardening_cooldown := 0.0
 
 
@@ -37,14 +49,10 @@ func aim(player, sand: SandTerrain, weapon_id: StringName) -> Dictionary:
 	var origin: Vector3 = player.camera.global_position
 	var forward: Vector3 = -player.camera.global_basis.z
 	var reach := get_range(weapon_id, player.get_equipment_loadout())
-	if weapon_id == &"sand_sculptor_gun":
-		reach = minf(player.ray_length, 38.0)
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, player.collision_mask, [player.get_rid()])
 	var hit: Dictionary = player.get_world_3d().direct_space_state.intersect_ray(query)
 	var collider: Object = hit.get("collider")
 	if is_instance_valid(sand) and collider == sand:
-		if weapon_id == &"sand_sculptor_gun":
-			return {"position": hit.position}
 		var raised := sand.find_raised_magnet_pos(hit.position)
 		if raised.is_finite():
 			return {"position": hit.position, "normal": hit.normal, "raised": raised}
@@ -66,9 +74,70 @@ func fire_hardening(player: Player, sand: SandTerrain, sound: SoundManager, hit:
 	return _forge(player, sand, sound, hit)
 
 
-func _engage_tether(player: Player, sound: SoundManager) -> void:
+func record_orb_input(event: InputEvent, enabled: bool) -> void:
+	if event.is_action_pressed(&"arena_magnetic") and enabled:
+		_orb_pressed_at = Time.get_ticks_msec()
+		_orb_released_at = -1
+	elif event.is_action_released(&"arena_magnetic") and _orb_pressed_at >= 0:
+		_orb_released_at = Time.get_ticks_msec()
+
+
+func step_orb_input(player: Player, sand: SandTerrain, sound: SoundManager, enabled: bool) -> void:
+	if not enabled:
+		_orb_pressed_at = -1
+		_orb_released_at = -1
+		_detach_tether(sound)
+		return
+	var released := _orb_released_at >= 0
+	if _orb_pressed_at >= 0:
+		var end_time := _orb_released_at if released else Time.get_ticks_msec()
+		var long_press := end_time - _orb_pressed_at >= ORB_HOLD_MS
+		if released or long_press:
+			_orb_pressed_at = -1
+			_orb_released_at = -1
+			var target := Vector3.INF
+			if long_press:
+				target = field_center if orb_state == OrbState.STUCK else _find_grapple_target(player, sand)
+			if target.is_finite():
+				_engage_tether(player, sound, target, orb_state != OrbState.STUCK)
+			else:
+				launch_magnetic_orb(player, sound)
+			var ctx := BuildEventContext.new()
+			ctx.player = player
+			ctx.sand = sand
+			ctx.sound = sound
+			ctx.pos = target if target.is_finite() else orb_pos
+			ctx.velocity = player.velocity
+			player.get_build_event_bus().dispatch(BuildEventBus.HOOK_ON_THROWABLE, ctx)
+	if released or not Input.is_action_pressed(&"arena_magnetic"):
+		_detach_tether(sound)
+
+
+func _find_grapple_target(player: Player, sand: SandTerrain) -> Vector3:
+	if not is_instance_valid(sand):
+		return Vector3.INF
+	var origin := player.camera.global_position
+	var basis := player.camera.global_basis
+	var reach := get_range(&"magnetic_gun", player.get_equipment_loadout())
+	var space := player.get_world_3d().direct_space_state
+	for offset: Vector2 in GRAPPLE_CONE_OFFSETS:
+		var direction := (-basis.z + basis.x * offset.x + basis.y * offset.y).normalized()
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * reach,
+			player.collision_mask, [player.get_rid()])
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			continue
+		var target := sand.find_raised_magnet_pos(hit.position)
+		var to_target := target - origin
+		if target.is_finite() and to_target.length() <= reach and to_target.normalized().dot(-basis.z) >= 0.97:
+			return target
+	return Vector3.INF
+
+
+func _engage_tether(player: Player, sound: SoundManager, target: Vector3, terrain_anchor: bool) -> void:
 	tethering = true
-	anchor_pos = field_center
+	_terrain_anchor = terrain_anchor
+	anchor_pos = target
 	_grapple_elapsed = 0.0
 	_grapple_rope_length = maxf(
 		(anchor_pos - (player.global_position + Vector3.UP * 0.9)).length(),
@@ -80,6 +149,7 @@ func _engage_tether(player: Player, sound: SoundManager) -> void:
 
 
 func launch_magnetic_orb(player: Player, sound: SoundManager) -> void:
+	_detach_tether(sound)
 	_clear_orb(sound)
 	var forward := (-player.camera.global_basis.z).normalized()
 	orb_pos = player.camera.global_position
@@ -92,32 +162,6 @@ func launch_magnetic_orb(player: Player, sound: SoundManager) -> void:
 		sound.play_throw()
 
 
-func step_sand_spray(player: Player, sand: SandTerrain, sound: SoundManager, held: bool, pressed: bool, hit: Dictionary, delta: float) -> Dictionary:
-	if held and not hit.is_empty():
-		var hit_pos: Vector3 = hit.position
-		var radius: float = player.fine_brush_radius
-		sand_spraying = true
-		sand.apply_brush_raise(hit_pos, radius, delta, 5.2)
-		sand.update_brush_indicator(true, hit_pos, radius, 1)
-		player.sand_raised.emit(hit_pos)
-		if is_instance_valid(sound):
-			var height_factor := clampf(sand.get_height_at_world_pos(hit_pos) / 6.0, 0.0, 1.0)
-			sound.set_magnetize_loop(true, 0.85, height_factor)
-	else:
-		stop_sand_spray(sand, sound)
-	return {"consuming_tool": held or pressed, "prompt": ""}
-
-
-func stop_sand_spray(sand: SandTerrain, sound: SoundManager) -> void:
-	if not sand_spraying:
-		return
-	sand_spraying = false
-	if is_instance_valid(sand):
-		sand.update_brush_indicator(false, Vector3.ZERO, 0.0, 0)
-	if is_instance_valid(sound):
-		sound.set_magnetize_loop(false)
-
-
 func tick(delta: float) -> void:
 	_hardening_cooldown = maxf(_hardening_cooldown - delta, 0.0)
 
@@ -125,12 +169,13 @@ func tick(delta: float) -> void:
 func pull(player, sound: SoundManager, delta: float, move_dir: Vector3, _held: bool = true) -> bool:
 	if not tethering:
 		return false
-	anchor_pos = field_center
+	if not _terrain_anchor:
+		anchor_pos = field_center
 	var loadout = player.get_equipment_loadout()
 	var offset: Vector3 = anchor_pos - (player.global_position + Vector3.UP * 0.9)
 	var distance := offset.length()
 	var reach := get_range(&"magnetic_gun", loadout)
-	if (orb_state != OrbState.STUCK
+	if ((not _terrain_anchor and orb_state != OrbState.STUCK)
 			or distance <= Config.mag_gun_detach_distance or distance > reach * 1.35):
 		_detach_tether(sound)
 		return false
@@ -219,7 +264,6 @@ func step_magnetic_field(player: Player, sound: SoundManager, delta: float, _hol
 		Effects.spawn_shockwave_ring(host, orb_pos, 2.4, Color(0.66, 0.30, 1.0, 0.58), 0.28, orb_normal)
 		if sound != null:
 			sound.play_mag_latch()
-		_engage_tether(player, sound)
 	else:
 		orb_remaining -= delta
 		if orb_remaining <= 0.0 or (_field_tracks_enemy and not _is_magnetic_enemy(field_enemy)):
@@ -255,11 +299,15 @@ func detach(sound: SoundManager) -> void:
 
 
 func clear_all(sound: SoundManager) -> void:
+	_orb_pressed_at = -1
+	_orb_released_at = -1
+	_detach_tether(sound)
 	_clear_orb(sound)
 
 
 func _clear_orb(sound: SoundManager) -> void:
-	_detach_tether(sound)
+	if not _terrain_anchor:
+		_detach_tether(sound)
 	orb_state = OrbState.INACTIVE
 	orb_remaining = 0.0
 	field_active = false
@@ -272,6 +320,7 @@ func _detach_tether(sound: SoundManager) -> void:
 	if not tethering:
 		return
 	tethering = false
+	_terrain_anchor = false
 	tension = 0.0
 	_grapple_elapsed = 0.0
 	_grapple_rope_length = 0.0

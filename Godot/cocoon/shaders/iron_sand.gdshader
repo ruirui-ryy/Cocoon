@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
+instance uniform int magnet_state = 0;
+
 uniform vec3 loose_color : source_color = vec3(0.66, 0.29, 0.19);       // Warm terracotta desert iron-sand
 uniform vec3 loose_shadow_tint : source_color = vec3(0.38, 0.16, 0.18); // Rich dusty plum-ochre shadow crevices
 uniform vec3 magnetized_color : source_color = vec3(0.11, 0.14, 0.18);  // Deep obsidian iron-steel
@@ -84,14 +86,14 @@ vec3 triplanar_slope(vec2 x, vec2 y, vec2 z, vec3 sides, vec3 weights) {
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-	if (UV2.y > 0.5) {
-		VERTEX.xz += vec2(sin(TIME * 32.0 + world_pos.y * 9.0), cos(TIME * 29.0 + world_pos.x * 9.0)) * 0.045 * clamp(UV2.y, 0.0, 1.0);
+	if (UV2.y > 0.5 || magnet_state == 2) {
+		VERTEX.xz += vec2(sin(TIME * 32.0 + world_pos.y * 9.0), cos(TIME * 29.0 + world_pos.x * 9.0)) * 0.045 * max(clamp(UV2.y, 0.0, 1.0), magnet_state == 2 ? 1.0 : 0.0);
 	}
 }
 
 void fragment() {
-	float hardened = clamp(UV2.x, 0.0, 1.0);
-	float unstable = clamp(UV2.y, 0.0, 1.0);
+	float hardened = max(clamp(UV2.x, 0.0, 1.0), magnet_state == 1 ? 1.0 : 0.0);
+	float unstable = max(clamp(UV2.y, 0.0, 1.0), magnet_state == 2 ? 1.0 : 0.0);
 	float mag = clamp(COLOR.r, 0.0, 1.0);
 	float mag_edge = clamp(COLOR.g, 0.0, 1.0);
 	float slope_shade = clamp(COLOR.b, 0.0, 1.0);
@@ -220,4 +222,19 @@ void fragment() {
 	METALLIC = mix(METALLIC, 0.88, hardened);
 	ROUGHNESS = mix(ROUGHNESS, 0.25, hardened);
 	EMISSION = mix(em_emission + power_emission + sun_glint_color * sand_glint + unstable_emission, forged_emission, hardened);
+	if (magnet_state == 2) {
+		float fissure = smoothstep(0.66, 0.93, crack);
+		float pulse = 0.65 + 0.35 * sin(TIME * 34.0 + world_pos.y * 9.0);
+		ALBEDO = vec3(0.19, 0.012, 0.045);
+		EMISSION = vec3(0.9, 0.012, 0.12) * (0.35 + fresnel) +
+			vec3(1.0, 0.035, 0.31) * fissure * (1.1 + 2.5 * pulse);
+	}
+	if (magnet_state == 3) {
+		float radius = length(world_pos - NODE_POSITION_WORLD);
+		float phase = fract(radius * 1.8 - TIME * 3.6);
+		float ripple = smoothstep(0.65, 0.86, phase) * (1.0 - smoothstep(0.88, 0.99, phase));
+		ALBEDO = vec3(0.085, 0.012, 0.23);
+		EMISSION = vec3(0.38, 0.045, 0.95) * (0.45 + fresnel) +
+			vec3(1.0, 0.12, 0.85) * ripple * 2.3;
+	}
 }

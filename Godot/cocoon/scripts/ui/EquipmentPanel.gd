@@ -14,6 +14,7 @@ var _loadout: Loadout
 var _on_changed := Callable()
 var _cards: Dictionary = {}
 var _surface_style := StyleBoxFlat.new()
+var _core_label: Label
 var _title_font := FontVariation.new()
 
 
@@ -46,6 +47,8 @@ func bind_loadout(loadout: Loadout, on_changed: Callable = Callable()) -> void:
 func refresh() -> void:
 	if _loadout == null:
 		return
+	var core := Registry.get_item(_loadout.get_active_core_id())
+	_core_label.text = "主武器 T3 核心  //  %s" % core.get("name", "")
 	for id: StringName in _cards:
 		var card: Dictionary = _cards[id]
 		var item := Registry.get_item(id)
@@ -89,6 +92,7 @@ func _build() -> void:
 	add_child(weapons)
 	for id: StringName in Registry.get_ids(Registry.Category.WEAPON):
 		_add_equipment_card(weapons, id, true)
+	_core_label = _label(self, "", 13, Color(0.78, 0.87, 0.90))
 
 	_add_header("塑形笔刷  //  SCULPT BRUSH · 二选一", Color(1.0, 0.76, 0.28))
 	var brushes := _add_row()

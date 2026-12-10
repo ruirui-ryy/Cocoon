@@ -185,6 +185,11 @@ var _charge_ratio: float = 0.0
 var _is_charging_cannon: bool = false
 var _wave_ready: bool = false
 var _cannon_cooldown_ratio: float = 0.0
+const BuildEventBus = preload("res://scripts/equipment/BuildEventBus.gd")
+const BuildEventContext = preload("res://scripts/equipment/BuildEventContext.gd")
+var _build_event_bus := BuildEventBus.new()
+var _build_speed_tier := ""
+
 const EquipmentLoadout = preload("res://scripts/equipment/EquipmentLoadout.gd")
 const WeaponViewmodelRig = preload("res://scripts/equipment/WeaponViewmodelRig.gd")
 const EquipmentController = preload("res://scripts/equipment/EquipmentController.gd")
@@ -229,6 +234,8 @@ func _ready() -> void:
 	brush_radius_changed.emit(brush_radius)
 	_setup_slide_sparks()
 	equipment_loadout.loadout_changed.connect(_sync_equipment_brushes)
+	equipment_loadout.loadout_changed.connect(_rebuild_build_listeners)
+	_rebuild_build_listeners()
 	equipment_loadout.active_weapon_changed.connect(_on_active_weapon_changed)
 	_sync_equipment_brushes()
 	_ensure_weapon_rig()
@@ -240,6 +247,11 @@ func set_sand_terrain(terrain: SandTerrain) -> void:
 
 func set_sound_manager(sound_mgr: SoundManager) -> void:
 	_sound_manager = sound_mgr
+
+
+func _input(event: InputEvent) -> void:
+	if event.is_action(&"arena_magnetic"):
+		_equipment_controller.record_orb_input(event, _can_use_magnetic_orb())
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -319,9 +331,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_4:
 				if kinetic_cannon_enabled:
 					select_weapon_by_id(&"kinetic_cannon")
-			KEY_6:
-				if kinetic_cannon_enabled:
-					select_weapon_by_id(&"sand_sculptor_gun")
 
 
 func _select_manual_sculpt_shape(shape: int) -> void:
@@ -362,6 +371,7 @@ func _physics_process(delta: float) -> void:
 	if _demag_sfx_cooldown > 0.0:
 		_demag_sfx_cooldown = maxf(_demag_sfx_cooldown - delta, 0.0)
 
+	_equipment_controller.step_orb_input(self, _sand_terrain, _sound_manager, _can_use_magnetic_orb())
 	if not _movement_frozen:
 		_handle_movement(delta)
 	_update_kinetic_meter(delta)
@@ -370,12 +380,11 @@ func _physics_process(delta: float) -> void:
 	_sync_cannon_state()
 	_ensure_weapon_rig()
 	if _weapon_rig != null:
-		_weapon_rig.sand_spraying = _equipment_controller.sand_spraying
 		var orb_state := _equipment_controller.orb_state
 		var flying := orb_state == EquipmentController.OrbState.FLYING
 		var show_tether := is_mag_tethering() or flying
-		var tether_target := _equipment_controller.field_center if flying else _equipment_controller.anchor_pos
-		var tether_tension := 0.65 if flying else _equipment_controller.tension
+		var tether_target := _equipment_controller.anchor_pos if is_mag_tethering() else _equipment_controller.field_center
+		var tether_tension := _equipment_controller.tension if is_mag_tethering() else 0.65
 		var storm_radius := 1.6 if flying else _equipment_controller.effective_field_radius
 		_weapon_rig.update_storm(orb_state != EquipmentController.OrbState.INACTIVE, get_mag_field_center(),
 			storm_radius, _equipment_controller.pulled_enemy_positions, delta)
@@ -830,6 +839,17 @@ func _handle_movement(delta: float) -> void:
 		floor_snap_length = 0.0
 		velocity -= n * (cfg.mag_curve_adhesion * delta)
 	move_and_slide()
+	var speed_tier := movement_config.get_speed_tier(velocity.length())
+	if speed_tier != _build_speed_tier:
+		_build_speed_tier = speed_tier
+		var ctx := BuildEventContext.new()
+		ctx.player = self
+		ctx.sand = _sand_terrain
+		ctx.sound = _sound_manager
+		ctx.pos = global_position
+		ctx.velocity = velocity
+		ctx.speed_tier = speed_tier
+		_build_event_bus.dispatch(BuildEventBus.HOOK_ON_SPEED_TIER, ctx)
 	var reflected := _try_hardened_wall_reflection(pre_move_velocity, cfg)
 	var mag_contact: Dictionary = {"active": false}
 	if not reflected and not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
@@ -1105,7 +1125,6 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 	if _controls_paused or (require_mouse_capture_for_tools and DisplayServer.mouse_get_mode() != DisplayServer.MOUSE_MODE_CAPTURED):
 		_cancel_smart_brush()
 		_equipment_controller.detach(_sound_manager)
-		_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 		_clear_weapon_aim()
 		_end_magnetic_lift()
 		_clear_highlight()
@@ -1173,26 +1192,15 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		return
 
 	if kinetic_cannon_enabled:
-		var weapon_id := get_active_weapon_id()
-		if weapon_id != &"kinetic_cannon" and _push_pull != null:
-			_push_pull.advance_cooldown(delta)
-		var equipment_hit: Dictionary = {}
-		if weapon_id == &"sand_sculptor_gun":
-			equipment_hit = _equipment_controller.aim(self, _sand_terrain, weapon_id)
-		_update_weapon_aim(weapon_id, hit_pos if on_sand else Vector3.INF, primary, equipment_hit)
+		_update_weapon_aim(hit_pos if on_sand else Vector3.INF, primary)
 		if allow_weapon_fire and not _weapon_fire_lockout:
-			var shot: Dictionary
-			if weapon_id == &"kinetic_cannon":
-				if _push_pull == null:
-					_push_pull = ArenaPushPull.new()
-				shot = _push_pull.step(self, _sand_terrain, _sound_manager, delta, secondary, fire_pressed)
-			else:
-				shot = _equipment_controller.step_sand_spray(self, _sand_terrain, _sound_manager, secondary, fire_pressed, equipment_hit, delta)
+			if _push_pull == null:
+				_push_pull = ArenaPushPull.new()
+			var shot := _push_pull.step(self, _sand_terrain, _sound_manager, delta, secondary, fire_pressed)
 			if shot.consuming_tool:
 				_sand_terrain.clear_vertical_wall_preview()
 				_end_magnetic_lift()
-				if not _equipment_controller.sand_spraying:
-					_stop_brush_effects()
+				_stop_brush_effects()
 				_clear_highlight()
 				_set_prompt(shot.prompt)
 				return
@@ -1248,10 +1256,6 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 			if not primary:
 				_commit_vector_drag()
 			return
-
-	if kinetic_cannon_enabled and get_active_weapon_id() == &"sand_sculptor_gun":
-		_stop_brush_effects()
-		return
 
 	if sculpt_shape == SculptShape.VERTICAL_WALL:
 		indicator_radius = VerticalMagneticWall.SIZE.x * 0.5
@@ -1416,7 +1420,6 @@ func _get_smart_default_intent() -> SmartSculpt.SmartIntent:
 func _begin_smart_brush() -> void:
 	_sand_terrain.clear_vertical_wall_preview()
 	_end_magnetic_lift()
-	_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 	if _push_pull != null:
 		_push_pull.cancel_charge(_sound_manager)
 	_stop_brush_effects()
@@ -2130,7 +2133,6 @@ func _emit_kinetic_state() -> void:
 
 func _reset_cannon() -> void:
 	_equipment_controller.detach(_sound_manager)
-	_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 	_clear_weapon_aim()
 	if not kinetic_cannon_enabled and _push_pull == null:
 		return
@@ -2150,6 +2152,14 @@ func _reset_cannon() -> void:
 		_weapon_rig.hide_storm()
 		_weapon_rig.sand_spraying = false
 	_emit_kinetic_state()
+
+
+func get_build_event_bus() -> BuildEventBus:
+	return _build_event_bus
+
+
+func _rebuild_build_listeners() -> void:
+	_build_event_bus.rebuild_listeners(equipment_loadout)
 
 
 func get_equipment_loadout() -> EquipmentLoadout:
@@ -2238,7 +2248,6 @@ func _sync_equipment_brushes() -> void:
 
 func _on_active_weapon_changed(id: StringName) -> void:
 	_equipment_controller.detach(_sound_manager)
-	_equipment_controller.stop_sand_spray(_sand_terrain, _sound_manager)
 	if _push_pull != null:
 		_push_pull.cancel_charge(_sound_manager)
 	_weapon_fire_lockout = is_weapon_fire_pressed()
@@ -2258,12 +2267,6 @@ func _can_use_magnetic_orb() -> bool:
 
 func _handle_quick_weapons(delta: float, firing_primary: bool) -> void:
 	_hardening_display_time = maxf(_hardening_display_time - delta, 0.0)
-	var has_magnetic := _can_use_magnetic_orb()
-	if has_magnetic and Input.is_action_just_pressed(&"arena_magnetic"):
-		if is_mag_tethering():
-			_equipment_controller.detach(_sound_manager)
-		else:
-			_equipment_controller.launch_magnetic_orb(self, _sound_manager)
 
 	if &"hardening_gun" in equipment_loadout.equipped_weapons and Input.is_action_just_pressed(&"arena_hardening"):
 		if _weapon_rig != null:
@@ -2308,18 +2311,13 @@ func _clear_weapon_aim() -> void:
 	_aim_hint = {"text": "", "crosshair": "+", "color": Color(0.9, 0.98, 1.0, 0.85)}
 
 
-func _update_weapon_aim(id: StringName, sand_hit: Vector3, primary: bool, hit: Dictionary) -> void:
-	match id:
-		&"kinetic_cannon":
-			_clear_weapon_aim()
-			if primary or not sand_hit.is_finite():
-				return
-			if _sand_terrain.is_hardened_at_world_pos(sand_hit):
-				_aim_hint = {"text": "钢化磁体 · 无法摧毁", "crosshair": "×", "color": EquipmentController.GOLD}
-			elif ArenaPhysicsConfig.explosion_boost_enabled:
-				_boost_ready_aim = _sand_terrain.is_magnet_within_boost_radius(sand_hit, global_position, _effective_boost_radius())
-				if _boost_ready_aim:
-					_aim_hint = {"text": "爆破推进", "crosshair": "◎", "color": EquipmentController.GOLD}
-		&"sand_sculptor_gun":
-			_aim_hint = {"text": "" if hit.is_empty() else "左键 · 喷射磁砂",
-				"crosshair": "+" if hit.is_empty() else "⊙", "color": EquipmentController.GOLD}
+func _update_weapon_aim(sand_hit: Vector3, primary: bool) -> void:
+	_clear_weapon_aim()
+	if primary or not sand_hit.is_finite():
+		return
+	if _sand_terrain.is_hardened_at_world_pos(sand_hit):
+		_aim_hint = {"text": "钢化磁体 · 无法摧毁", "crosshair": "×", "color": EquipmentController.GOLD}
+	elif ArenaPhysicsConfig.explosion_boost_enabled:
+		_boost_ready_aim = _sand_terrain.is_magnet_within_boost_radius(sand_hit, global_position, _effective_boost_radius())
+		if _boost_ready_aim:
+			_aim_hint = {"text": "爆破推进", "crosshair": "◎", "color": EquipmentController.GOLD}
