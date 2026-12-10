@@ -45,6 +45,8 @@ func fire(player, sand, sound) -> void:
 		for i in samples:
 			var point := spine[roundi(float(i) * (spine.size() - 1) / maxi(samples - 1, 1))]
 			centers.append(sand.to_global(Vector3(point.x, body.sample_height_local(point), point.y)))
+	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+	Effects.spawn_planted_pike(host, hit.position, hit.normal, TINT, 0.65)
 	pulse(player, centers, radius, lerpf(28.0, 52.0, scale), hit.normal, state)
 	var ctx := Context.new()
 	ctx.player = player
@@ -63,10 +65,15 @@ func fire(player, sand, sound) -> void:
 			player.get_build_event_bus().dispatch(event.HOOK_ON_SHATTER, ctx)
 
 static func pulse(player, centers: Array[Vector3], radius: float, damage: float, normal: Vector3, state: int) -> void:
+	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+	var tint := Color(1.0, 0.66, 0.18) if state == 1 else (Color(0.96, 0.24, 0.90) if state == 3 else TINT)
+	Effects.spawn_acoustic_dome(host, centers[0], radius, tint, 0.44)
 	for center in centers:
-		Effects.spawn_shockwave_ring(player.get_parent(), center, radius, TINT, 0.32, normal)
+		Effects.spawn_shockwave_ring(host, center, radius, tint, 0.34, normal)
 	if state == 1:
-		Effects.spawn_shockwave_ring(player.get_parent(), centers[0], radius * 1.15, TINT, 0.46, normal)
+		Effects.spawn_shockwave_ring(host, centers[0], radius * 1.15, tint, 0.48, normal)
+	elif state == 3:
+		Effects.spawn_repulsor_bounce(host, centers[0], normal, tint, 0.36)
 	for enemy in player.get_tree().get_nodes_in_group("arena_enemies"):
 		if not enemy is Node3D or not enemy.has_method("take_damage"):
 			continue

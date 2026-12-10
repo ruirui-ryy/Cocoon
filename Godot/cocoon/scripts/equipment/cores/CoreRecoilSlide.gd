@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Effects = preload("res://scripts/arena/ArenaVFX.gd")
 const id := &"core_recoil_slide"
 
 func get_hooks() -> Array[StringName]:
@@ -29,4 +30,6 @@ func on_core_action(tag: StringName, ctx) -> void:
 		var along: float = player.velocity.dot(tangent.normalized())
 		tangent = tangent.normalized() * maxf(tangent.length(), lerpf(30.0, 35.0, ctx.charge) - along)
 	player.velocity = (player.velocity + tangent).limit_length(player.movement_config.slide_max_speed_safety)
+	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+	Effects.spawn_tangent_jet(host, player.global_position + Vector3.UP * 0.5, -tangent, Color(0.28, 0.96, 1.0), 0.34)
 	ctx.result["prevent_shatter"] = true

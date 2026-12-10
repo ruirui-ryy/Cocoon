@@ -284,3 +284,187 @@ static func spawn_detonation_beam(parent: Node, from_pos: Vector3, to_pos: Vecto
 	tween.tween_property(mat, "albedo_color:a", 0.0, duration)
 	tween.tween_property(mat, "emission_energy_multiplier", 0.0, duration)
 	tween.chain().tween_callback(mi.queue_free)
+
+
+static func spawn_acoustic_dome(parent: Node, pos: Vector3, max_radius: float, color: Color = Color(0.26, 0.90, 1.0), duration: float = 0.44) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.24)
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 2.0
+	sphere.radial_segments = 24
+	sphere.rings = 12
+	sphere.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = sphere
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_position = pos
+	mi.scale = Vector3.ONE * 0.4
+	var tw := mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3.ONE * max_radius, duration).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_EXPO)
+	tw.tween_property(mat, "albedo_color:a", 0.0, duration).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(mi.queue_free)
+
+
+static func spawn_planted_pike(parent: Node, pos: Vector3, normal: Vector3, color: Color = Color(0.26, 0.92, 1.0), duration: float = 0.65) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var root := Node3D.new()
+	parent.add_child(root)
+	root.global_position = pos
+	var up := normal.normalized() if not normal.is_zero_approx() else Vector3.UP
+	root.global_basis = Basis(Quaternion(Vector3.UP, up))
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.92)
+	var shaft := CylinderMesh.new()
+	shaft.top_radius = 0.045
+	shaft.bottom_radius = 0.015
+	shaft.height = 2.4
+	shaft.radial_segments = 8
+	shaft.material = mat
+	var shaft_mi := MeshInstance3D.new()
+	shaft_mi.mesh = shaft
+	shaft_mi.position.y = 1.1
+	shaft_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(shaft_mi)
+	for side in [-1.0, 1.0]:
+		var tine := BoxMesh.new()
+		tine.size = Vector3(0.05, 0.85, 0.05)
+		tine.material = mat
+		var tine_mi := MeshInstance3D.new()
+		tine_mi.mesh = tine
+		tine_mi.position = Vector3(side * 0.16, 1.85, 0.0)
+		tine_mi.rotation_degrees.z = -side * 10.0
+		tine_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(tine_mi)
+	var tw := root.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(root, "scale", Vector3(1.18, 1.05, 1.18), 0.12).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, duration).set_delay(0.18)
+	tw.chain().tween_callback(root.queue_free)
+
+
+static func spawn_gravity_well(parent: Node, pos: Vector3, radius: float = 11.0, height: float = 15.0, color: Color = Color(1.0, 0.45, 0.18), duration: float = 0.58) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var col_mat := StandardMaterial3D.new()
+	col_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	col_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	col_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	col_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	col_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	col_mat.albedo_color = Color(color.r, color.g, color.b, 0.16)
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = radius
+	cyl.bottom_radius = radius * 0.92
+	cyl.height = height
+	cyl.radial_segments = 28
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	cyl.material = col_mat
+	var col_mi := MeshInstance3D.new()
+	col_mi.mesh = cyl
+	col_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(col_mi)
+	col_mi.global_position = pos + Vector3.UP * (height * 0.5)
+	var tw := col_mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(col_mi, "scale", Vector3(1.06, 0.15, 1.06), duration).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(col_mi, "global_position:y", pos.y + 1.0, duration).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(col_mat, "albedo_color:a", 0.0, duration)
+	tw.chain().tween_callback(col_mi.queue_free)
+
+	for i in range(4):
+		var ring_mat := StandardMaterial3D.new()
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		ring_mat.albedo_color = Color(color.r, color.g, color.b, 0.78)
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.90
+		torus.outer_radius = 1.0
+		torus.rings = 28
+		torus.ring_segments = 6
+		torus.material = ring_mat
+		var rmi := MeshInstance3D.new()
+		rmi.mesh = torus
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(rmi)
+		var start_y := pos.y + height * (0.28 + 0.24 * float(i))
+		rmi.global_position = Vector3(pos.x, start_y, pos.z)
+		rmi.scale = Vector3(radius, 0.35, radius)
+		var rtw := rmi.create_tween()
+		rtw.set_parallel(true)
+		rtw.tween_property(rmi, "global_position:y", pos.y + 0.2, 0.30 + 0.06 * float(i)).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_CUBIC)
+		rtw.tween_property(rmi, "scale", Vector3(radius * 0.45, 0.25, radius * 0.45), 0.30 + 0.06 * float(i))
+		rtw.tween_property(ring_mat, "albedo_color:a", 0.0, 0.34 + 0.06 * float(i))
+		rtw.chain().tween_callback(rmi.queue_free)
+
+	spawn_shockwave_ring(parent, pos + Vector3.UP * 0.2, 10.0, Color(1.0, 0.76, 0.28, 0.92), 0.45)
+
+
+static func spawn_tangent_jet(parent: Node, pos: Vector3, jet_dir: Vector3, color: Color = Color(0.28, 0.94, 1.0), duration: float = 0.32) -> void:
+	if parent == null or not is_instance_valid(parent) or jet_dir.is_zero_approx():
+		return
+	var dir := jet_dir.normalized()
+	for i in range(3):
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.76
+		torus.outer_radius = 1.0
+		torus.rings = 22
+		torus.ring_segments = 6
+		torus.material = mat
+		var mi := MeshInstance3D.new()
+		mi.mesh = torus
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mi)
+		mi.global_position = pos + dir * (0.45 * float(i))
+		mi.global_basis = Basis(Quaternion(Vector3.UP, dir))
+		mi.scale = Vector3(0.45 + 0.2 * float(i), 0.35, 0.45 + 0.2 * float(i))
+		var tw := mi.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(mi, "global_position", pos + dir * (3.2 + 1.8 * float(i)), duration).set_ease(Tween.EASE_OUT)
+		tw.tween_property(mi, "scale", Vector3(1.8 + 0.55 * float(i), 0.25, 1.8 + 0.55 * float(i)), duration).set_ease(Tween.EASE_OUT)
+		tw.tween_property(mat, "albedo_color:a", 0.0, duration)
+		tw.chain().tween_callback(mi.queue_free)
+	_spawn_spark_burst(parent, pos, color, 16, 12.0, 0.32, dir)
+
+
+static func spawn_repulsor_bounce(parent: Node, pos: Vector3, normal: Vector3, color: Color = Color(0.96, 0.24, 0.90), duration: float = 0.34) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var dir := normal.normalized() if not normal.is_zero_approx() else Vector3.UP
+	for i in range(3):
+		var offset := dir * (0.12 + 0.65 * float(i))
+		spawn_shockwave_ring(parent, pos + offset, 1.8 + 1.15 * float(i), color, duration + 0.06 * float(i), dir)
+
+
+static func spawn_polarity_detonation(parent: Node, pos: Vector3, radius: float = 9.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var amber := Color(1.0, 0.62, 0.16, 0.95)
+	var magenta := Color(0.95, 0.24, 0.92, 0.95)
+	spawn_acoustic_dome(parent, pos, radius, magenta, 0.38)
+	spawn_shockwave_ring(parent, pos, radius, amber, 0.36, Vector3.UP)
+	spawn_shockwave_ring(parent, pos, radius * 0.88, magenta, 0.42, Vector3(0.45, 0.8, 0.35).normalized())
+	for i in range(5):
+		var ang := TAU * float(i) / 5.0
+		var tip := pos + Vector3(cos(ang) * radius * 0.72, 1.2 + sin(ang * 2.0) * 1.1, sin(ang) * radius * 0.72)
+		spawn_lightning_arc(parent, pos, tip, amber if i % 2 == 0 else magenta, 0.26)

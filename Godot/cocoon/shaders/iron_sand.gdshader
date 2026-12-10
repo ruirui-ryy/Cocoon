@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 instance uniform int magnet_state = 0;
+instance uniform float resonance_glow = 0.0;
 
 uniform vec3 loose_color : source_color = vec3(0.66, 0.29, 0.19);       // Warm terracotta desert iron-sand
 uniform vec3 loose_shadow_tint : source_color = vec3(0.38, 0.16, 0.18); // Rich dusty plum-ochre shadow crevices
@@ -236,5 +237,12 @@ void fragment() {
 		ALBEDO = vec3(0.085, 0.012, 0.23);
 		EMISSION = vec3(0.38, 0.045, 0.95) * (0.45 + fresnel) +
 			vec3(1.0, 0.12, 0.85) * ripple * 2.3;
+	}
+	if (resonance_glow > 0.01) {
+		float wave = fract(world_pos.y * 0.85 - TIME * 3.2);
+		float band = smoothstep(0.62, 0.85, wave) * (1.0 - smoothstep(0.87, 0.98, wave));
+		float beat = 0.72 + 0.28 * sin(TIME * 16.0);
+		vec3 res_col = mix(vec3(0.24, 0.94, 1.0), vec3(0.98, 0.32, 0.96), 0.5 + 0.5 * sin(TIME * 6.0 + world_pos.y * 1.5));
+		EMISSION += res_col * resonance_glow * (0.45 + fresnel * 1.6 + band * 3.4) * beat;
 	}
 }

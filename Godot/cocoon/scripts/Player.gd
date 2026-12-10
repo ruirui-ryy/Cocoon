@@ -391,6 +391,10 @@ func _physics_process(delta: float) -> void:
 	_sync_cannon_state()
 	_ensure_weapon_rig()
 	if _weapon_rig != null:
+		_weapon_rig.set_weapon_core(equipment_loadout.get_active_core_id())
+		_weapon_rig.recoil_armed = is_instance_valid(_sand_terrain) and (
+			_sand_terrain.get_magnet_body_at(global_position, 1.8) != null
+			or _sand_terrain.is_magnetized_at_world_pos(global_position))
 		var orb_state := _equipment_controller.orb_state
 		var flying := orb_state == EquipmentController.OrbState.FLYING
 		var show_tether := is_mag_tethering() or flying
@@ -399,6 +403,10 @@ func _physics_process(delta: float) -> void:
 		var storm_radius := 1.6 if flying else _equipment_controller.effective_field_radius
 		_weapon_rig.update_storm(orb_state != EquipmentController.OrbState.INACTIVE, get_mag_field_center(),
 			storm_radius, _equipment_controller.pulled_enemy_positions, delta)
+		_weapon_rig.update_anvil(_equipment_controller.is_anvil_flying(),
+			_equipment_controller.get_anvil_pos(), _equipment_controller.get_anvil_vel(), delta)
+		var reflow_tint := Color(0.95, 0.24, 0.88) if equipment_loadout.transmuter_id == &"repulsor_gun" else Color(1.0, 0.62, 0.16)
+		_weapon_rig.update_reflow_charges(_build_event_bus.get_reflow_charges(), reflow_tint)
 		_weapon_rig.update_rig(delta, kinetic_cannon_enabled, _is_sliding, _charge_ratio,
 			_is_charging_cannon, show_tether, tether_tension)
 		_weapon_rig.update_tether(show_tether, tether_target, tether_tension)
@@ -2305,6 +2313,8 @@ func _handle_build_contact(incident: Vector3, sliding: bool) -> void:
 			var forward := (-camera.global_basis.z).slide(ctx.normal).normalized()
 			velocity = (velocity.slide(ctx.normal) + ctx.normal * 12.0 + forward * 6.0).limit_length(movement_config.slide_max_speed_safety)
 			floor_snap_length = 0.0
+			var host: Node = cannon_effects_root if is_instance_valid(cannon_effects_root) else get_parent()
+			ArenaVFX.spawn_repulsor_bounce(host, at, ctx.normal, Color(0.96, 0.24, 0.90), 0.34)
 		var before_core := velocity
 		_build_event_bus.dispatch_core_action(&"magnet_contact", ctx)
 		if velocity != before_core or (ctx.magnet_state == 3 and is_equal_approx(_repulsor_cooldown, 0.28)):

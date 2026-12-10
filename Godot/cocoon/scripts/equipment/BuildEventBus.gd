@@ -29,6 +29,13 @@ func rebuild_listeners(loadout) -> void:
 	_modifier_listeners = next_modifiers
 
 
+func get_reflow_charges() -> int:
+	for listener in _listeners.get(HOOK_ON_SCULPT, []):
+		if listener.get("id") == &"mod_sand_reflow":
+			return int(listener.get("_charges"))
+	return 0
+
+
 func _add_listener(script: Script) -> RefCounted:
 	if script == null:
 		return null

@@ -1,11 +1,29 @@
 extends Node3D
 
 const KINETIC := &"kinetic_cannon"
+const RESONANCE_PIKE := &"resonance_pike"
 const HARDENING := &"hardening_gun"
 const MAGNETIC := &"magnetic_gun"
 const SAND_SCULPTOR := &"sand_sculptor_gun"
+const CORE_SHATTER := &"core_shatter_boost"
+const CORE_RECOIL := &"core_recoil_slide"
+const CORE_WAVE := &"core_wave_surf"
+const CORE_VAULT := &"core_resonant_vault"
 
 var sand_spraying := false
+var recoil_armed := false
+var _active_core := CORE_SHATTER
+var _pike_prongs: Array[Node3D] = []
+var _pike_rings: Array[Node3D] = []
+var _pike_crystal: Node3D
+var _pike_core_mat: StandardMaterial3D
+var _pike_accent_mat: StandardMaterial3D
+var _reflow_pivot: Node3D
+var _reflow_shards: Array[MeshInstance3D] = []
+var _reflow_mat: StandardMaterial3D
+var _anvil_proj: Node3D
+var _anvil_ring: MeshInstance3D
+var _anvil_core_mat: StandardMaterial3D
 var _sand_emitter: StandardMaterial3D
 var _sand_nozzle_rings: Array[Node3D] = []
 var _sand_nozzle_angle := 0.0
@@ -257,25 +275,34 @@ func _update_kinetic(delta: float, is_sliding: bool, charge_ratio: float, action
 		fin.rotation.z = lerpf(fin.rotation.z, side * deg_to_rad(30.0) * c, minf(1.0, 12.0 * delta))
 
 	if _shoulder_core_mat != null:
-		var cold: Color = Color(0.30, 0.88, 1.0)
-		var hot: Color = Color(1.0, 0.42, 0.10)
-		var over: Color = Color(1.0, 0.94, 0.76)
+		var is_recoil_core := _active_core == CORE_RECOIL
+		var cold: Color = Color(0.24, 0.94, 1.0) if is_recoil_core else Color(1.0, 0.56, 0.14)
+		var hot: Color = Color(0.76, 0.98, 1.0) if is_recoil_core else Color(1.0, 0.34, 0.08)
+		var over: Color = Color(0.95, 1.0, 1.0) if is_recoil_core else Color(1.0, 0.94, 0.72)
 		var col: Color = cold.lerp(hot, clampf(c * 1.35, 0.0, 1.0))
 		if c > 0.75:
 			col = col.lerp(over, clampf((c - 0.75) / 0.25, 0.0, 1.0))
+		var armed_pulse: float = (0.85 + 0.55 * sin(_time * 10.0)) if (is_recoil_core and recoil_armed) else 0.0
 		_shoulder_core_mat.albedo_color = col
 		_shoulder_core_mat.emission = col
-		_shoulder_core_mat.emission_energy_multiplier = lerpf(1.7, 7.5, c) + 1.4 * _shoulder_recoil
+		_shoulder_core_mat.emission_energy_multiplier = lerpf(1.9, 7.6, c) + 1.5 * _shoulder_recoil + armed_pulse
+		if is_recoil_core and recoil_armed:
+			for pivot: Node3D in _shoulder_ring_pivots:
+				if is_instance_valid(pivot):
+					pivot.rotate_z(7.0 * delta)
 
 
 
 func _ready() -> void:
 	_build_shoulder_cannon()
 	_models[KINETIC] = _shoulder_rig
+	_build_resonance_pike()
 	_build_hardening_gun()
 	_build_magnetic_gun()
 	_build_sand_sculptor()
+	_build_reflow_shards()
 	_build_storm()
+	_build_anvil_projectile()
 	_beam_outer = _material(Color(0.54, 0.18, 1.0, 0.62), 0.0, 1.0, 1.9)
 	_beam_outer.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_beam_inner = _material(Color(0.86, 0.68, 1.0), 0.0, 1.0, 4.2)
@@ -293,10 +320,14 @@ func _ready() -> void:
 
 
 func set_weapon(weapon_id: StringName) -> void:
-	if weapon_id in [KINETIC, HARDENING, MAGNETIC, SAND_SCULPTOR]:
+	if weapon_id in [KINETIC, RESONANCE_PIKE, HARDENING, MAGNETIC, SAND_SCULPTOR]:
 		_requested_weapon = weapon_id
 		if _deployment <= 0.0 and not _models.is_empty():
 			_show_weapon(weapon_id)
+
+
+func set_weapon_core(core_id: StringName) -> void:
+	_active_core = core_id
 
 
 func trigger_recoil(power: float) -> void:
@@ -346,7 +377,33 @@ func _update_special_pose(delta: float, sliding: bool, pulling: bool, tension: f
 	model.position.z += _shoulder_recoil * 0.085
 	var roll := -0.14 if sliding else 0.025
 	model.rotation = Vector3(-0.43, 0.36, 0.27).lerp(Vector3(-0.045, -0.14, roll), deploy)
-	if _shown_weapon == HARDENING:
+	if _shown_weapon == RESONANCE_PIKE:
+		var is_vault := _active_core == CORE_VAULT
+		var base_col := Color(0.95, 0.34, 0.94) if is_vault else Color(0.24, 0.92, 1.0)
+		var accent_col := Color(0.26, 0.92, 1.0) if is_vault else Color(0.62, 0.98, 1.0)
+		if _pike_core_mat != null:
+			var flare := clampf(_shoulder_recoil * 1.4, 0.0, 1.0)
+			var col := base_col.lerp(Color(1.0, 0.98, 1.0), flare * 0.55)
+			_pike_core_mat.albedo_color = col
+			_pike_core_mat.emission = col
+			_pike_core_mat.emission_energy_multiplier = 2.6 + 5.2 * flare + 0.45 * sin(_time * 6.5)
+		if _pike_accent_mat != null:
+			_pike_accent_mat.albedo_color = accent_col
+			_pike_accent_mat.emission = accent_col
+			_pike_accent_mat.emission_energy_multiplier = 1.8 + 3.0 * _shoulder_recoil
+		var vib := sin(_time * 58.0) * 0.018 * _shoulder_recoil
+		for i in range(_pike_prongs.size()):
+			var side := -1.0 if i == 0 else 1.0
+			_pike_prongs[i].position.y = side * (0.072 + 0.036 * _shoulder_recoil + vib)
+			_pike_prongs[i].rotation.x = side * deg_to_rad(5.0 * _shoulder_recoil)
+		if is_instance_valid(_pike_crystal):
+			_pike_crystal.rotation = Vector3(_time * 1.8, _time * (4.6 if is_vault else 2.6), _time * 1.4)
+			_pike_crystal.position.y = sin(_time * 5.0) * 0.014
+			_pike_crystal.scale = Vector3.ONE * (1.0 + 0.28 * _shoulder_recoil)
+		for i in range(_pike_rings.size()):
+			var dir := 1.0 if i == 0 else -1.0
+			_pike_rings[i].rotation = Vector3(PI * 0.5 + (0.28 if is_vault else 0.08) * dir, _time * 2.2 * dir, _time * (4.5 + 14.0 * _shoulder_recoil) * dir)
+	elif _shown_weapon == HARDENING:
 		for i in range(_jaws.size()):
 			var side := -1.0 if i == 0 else 1.0
 			_jaws[i].position.y = side * (0.102 - 0.034 * _shoulder_recoil)
@@ -374,6 +431,141 @@ func _update_special_pose(delta: float, sliding: bool, pulling: bool, tension: f
 		_sand_emitter.emission_energy_multiplier = 2.8 + sin(_time * 29.0) * 0.55 if spraying else 0.65
 		if spraying:
 			model.position.z += 0.007 * sin(_time * 44.0)
+
+
+func _build_resonance_pike() -> void:
+	var model := Node3D.new()
+	model.name = "ResonancePike"
+	model.scale = Vector3.ONE * 0.62
+	add_child(model)
+	_models[RESONANCE_PIKE] = model
+	var obsidian := _material(Color(0.065, 0.082, 0.11), 0.90, 0.24)
+	var titanium := _material(Color(0.24, 0.30, 0.36), 0.93, 0.20)
+	var grip_mat := _material(Color(0.035, 0.042, 0.055), 0.25, 0.78)
+	_pike_core_mat = _material(Color(0.24, 0.92, 1.0), 0.12, 0.18, 2.8)
+	_pike_accent_mat = _material(Color(0.62, 0.98, 1.0), 0.15, 0.22, 1.8)
+
+	# Sleek industrial receiver & harmonic counterweight
+	_box(model, Vector3(0.0, 0.0, 0.10), Vector3(0.14, 0.16, 0.34), obsidian)
+	_box(model, Vector3(0.0, -0.14, 0.14), Vector3(0.095, 0.20, 0.14), grip_mat, Vector3(-20.0, 0.0, 0.0))
+	_box(model, Vector3(0.0, 0.0, -0.14), Vector3(0.18, 0.11, 0.18), titanium)
+	for side in [-1.0, 1.0]:
+		_box(model, Vector3(side * 0.095, 0.0, 0.02), Vector3(0.022, 0.11, 0.30), titanium)
+		_box(model, Vector3(side * 0.108, 0.0, -0.04), Vector3(0.010, 0.032, 0.22), _pike_accent_mat)
+
+	# Twin split electromagnetic tuning-fork prongs
+	for side in [-1.0, 1.0]:
+		var prong := Node3D.new()
+		prong.position = Vector3(0.0, side * 0.072, -0.22)
+		model.add_child(prong)
+		_pike_prongs.append(prong)
+		_box(prong, Vector3(0.0, 0.0, -0.34), Vector3(0.052, 0.034, 0.72), obsidian)
+		_box(prong, Vector3(0.0, side * 0.019, -0.30), Vector3(0.068, 0.016, 0.56), titanium)
+		_box(prong, Vector3(0.0, -side * 0.018, -0.40), Vector3(0.022, 0.012, 0.58), _pike_core_mat)
+		_box(prong, Vector3(0.0, -side * 0.010, -0.73), Vector3(0.036, 0.026, 0.12), titanium, Vector3(-side * 18.0, 0.0, 0.0))
+
+	# Levitating faceted resonant crystal between the tuning-fork prongs
+	_pike_crystal = Node3D.new()
+	_pike_crystal.position = Vector3(0.0, 0.0, -0.52)
+	model.add_child(_pike_crystal)
+	var crystal_mesh := BoxMesh.new()
+	crystal_mesh.size = Vector3(0.056, 0.056, 0.056)
+	_shoulder_part(crystal_mesh, _pike_core_mat, Vector3.ZERO, Vector3(45.0, 45.0, 0.0), _pike_crystal)
+	var needle := CylinderMesh.new()
+	needle.top_radius = 0.008
+	needle.bottom_radius = 0.022
+	needle.height = 0.22
+	needle.radial_segments = 6
+	_shoulder_part(needle, _pike_accent_mat, Vector3(0.0, 0.0, -0.10), Vector3(90.0, 0.0, 0.0), _pike_crystal)
+
+	# Two counter-rotating harmonic acoustic rings
+	for i in range(2):
+		var pivot := Node3D.new()
+		pivot.position = Vector3(0.0, 0.0, -0.38 - i * 0.24)
+		model.add_child(pivot)
+		_pike_rings.append(pivot)
+		var ring := TorusMesh.new()
+		ring.inner_radius = 0.088 - i * 0.014
+		ring.outer_radius = ring.inner_radius + 0.014
+		ring.rings = 24
+		ring.ring_segments = 8
+		_shoulder_part(ring, _pike_accent_mat, Vector3.ZERO, Vector3.ZERO, pivot)
+	_make_muzzle(model, RESONANCE_PIKE, -0.98)
+
+
+func _build_reflow_shards() -> void:
+	_reflow_pivot = Node3D.new()
+	_reflow_pivot.name = "SandReflowShards"
+	_reflow_pivot.position = Vector3(-0.46, -0.14, -0.54)
+	add_child(_reflow_pivot)
+	_reflow_mat = _material(Color(1.0, 0.64, 0.18), 0.35, 0.18, 3.2)
+	for i in range(2):
+		var shard := BoxMesh.new()
+		shard.size = Vector3(0.028, 0.048, 0.028)
+		var mi := _shoulder_part(shard, _reflow_mat, Vector3.ZERO, Vector3(35.0, 45.0, 20.0), _reflow_pivot)
+		mi.visible = false
+		_reflow_shards.append(mi)
+
+
+func update_reflow_charges(charges: int, tint: Color) -> void:
+	if _reflow_pivot == null:
+		return
+	_reflow_pivot.visible = visible and charges > 0
+	if not _reflow_pivot.visible:
+		return
+	_reflow_mat.albedo_color = tint
+	_reflow_mat.emission = tint
+	_reflow_mat.emission_energy_multiplier = 2.8 + 0.7 * sin(_time * 9.0)
+	for i in range(_reflow_shards.size()):
+		var shard := _reflow_shards[i]
+		shard.visible = i < charges
+		if shard.visible:
+			var angle := _time * 3.4 + i * PI
+			shard.position = Vector3(cos(angle) * 0.055, sin(angle * 1.3) * 0.035, sin(angle) * 0.055)
+			shard.rotation = Vector3(_time * 2.5 + i, _time * 3.8, 0.5)
+
+
+func _build_anvil_projectile() -> void:
+	_anvil_proj = Node3D.new()
+	_anvil_proj.name = "IronAnvilProjectile"
+	add_child(_anvil_proj)
+	_anvil_proj.top_level = true
+	_anvil_proj.hide()
+	var dark_iron := _material(Color(0.11, 0.11, 0.13), 0.90, 0.34)
+	_anvil_core_mat = _material(Color(1.0, 0.46, 0.16), 0.25, 0.20, 4.2)
+	var body := CylinderMesh.new()
+	body.top_radius = 0.34
+	body.bottom_radius = 0.46
+	body.height = 0.56
+	body.radial_segments = 8
+	_shoulder_part(body, dark_iron, Vector3.ZERO, Vector3.ZERO, _anvil_proj)
+	var band := CylinderMesh.new()
+	band.top_radius = 0.42
+	band.bottom_radius = 0.42
+	band.height = 0.12
+	band.radial_segments = 8
+	_shoulder_part(band, _anvil_core_mat, Vector3.ZERO, Vector3.ZERO, _anvil_proj)
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.52
+	ring.outer_radius = 0.58
+	ring.rings = 24
+	ring.ring_segments = 8
+	_anvil_ring = _shoulder_part(ring, _anvil_core_mat, Vector3.ZERO, Vector3.ZERO, _anvil_proj)
+
+
+func update_anvil(active: bool, pos: Vector3, vel: Vector3, delta: float) -> void:
+	if not is_instance_valid(_anvil_proj):
+		return
+	_anvil_proj.visible = active
+	if not active:
+		return
+	_anvil_proj.global_position = pos
+	_anvil_proj.rotate_y(8.5 * delta)
+	_anvil_proj.rotate_x(4.2 * delta)
+	if is_instance_valid(_anvil_ring):
+		_anvil_ring.rotation = Vector3(_time * 6.0, _time * 9.0, 0.0)
+		var pulse := 1.0 + 0.16 * sin(_time * 24.0)
+		_anvil_ring.scale = Vector3.ONE * pulse
 
 
 func _build_hardening_gun() -> void:

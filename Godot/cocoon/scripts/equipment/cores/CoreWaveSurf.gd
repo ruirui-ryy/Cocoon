@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Effects = preload("res://scripts/arena/ArenaVFX.gd")
 const id := &"core_wave_surf"
 
 func get_hooks() -> Array[StringName]:
@@ -13,3 +14,5 @@ func on_core_action(tag: StringName, ctx) -> void:
 	var direction := horizontal.normalized() if horizontal.length() > 1.0 else forward.normalized()
 	var speed := minf(maxf(horizontal.length() + 12.0, 30.0), ctx.player.movement_config.slide_max_speed_safety)
 	ctx.player.velocity = (direction * speed + Vector3.UP * ctx.player.velocity.y).limit_length(ctx.player.movement_config.slide_max_speed_safety)
+	var host: Node = ctx.player.cannon_effects_root if is_instance_valid(ctx.player.cannon_effects_root) else ctx.player.get_parent()
+	Effects.spawn_tangent_jet(host, ctx.player.global_position + Vector3.UP * 0.45, -direction, Color(0.24, 0.94, 1.0), 0.34)

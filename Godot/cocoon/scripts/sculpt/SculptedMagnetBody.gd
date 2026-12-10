@@ -70,6 +70,7 @@ func build(spec: Dictionary, terrain: StaticBody3D, material: Material, render_v
 		_visual.material_override = material
 		add_child(_visual)
 		_visual.set_instance_shader_parameter(&"magnet_state", magnet_state)
+		_visual.set_instance_shader_parameter(&"resonance_glow", 0.0)
 	set_process(false)
 
 
@@ -277,11 +278,29 @@ func begin_erupt(duration: float) -> void:
 
 
 func _process(delta: float) -> void:
-	_erupt_elapsed += delta
-	var t := clampf(_erupt_elapsed / _erupt_duration, 0.0, 1.0)
-	_set_visual_height(lerpf(0.08, 1.0, 1.0 - pow(1.0 - t, 3.0)))
-	if t >= 1.0:
+	var keep_processing := false
+	if _erupt_duration > 0.0 and _erupt_elapsed < _erupt_duration:
+		_erupt_elapsed += delta
+		var t := clampf(_erupt_elapsed / _erupt_duration, 0.0, 1.0)
+		_set_visual_height(lerpf(0.08, 1.0, 1.0 - pow(1.0 - t, 3.0)))
+		if t < 1.0:
+			keep_processing = true
+	if resonance_timer > 0.0:
+		resonance_timer = maxf(0.0, resonance_timer - delta)
+		if is_instance_valid(_visual):
+			_visual.set_instance_shader_parameter(&"resonance_glow", clampf(resonance_timer / 3.0, 0.0, 1.0))
+		if resonance_timer > 0.0:
+			keep_processing = true
+	if not keep_processing:
 		set_process(false)
+
+
+func set_resonance(duration: float) -> void:
+	resonance_timer = maxf(0.0, duration)
+	if is_instance_valid(_visual):
+		_visual.set_instance_shader_parameter(&"resonance_glow", clampf(resonance_timer / 3.0, 0.0, 1.0))
+	if resonance_timer > 0.0:
+		set_process(true)
 
 
 func _set_visual_height(factor: float) -> void:

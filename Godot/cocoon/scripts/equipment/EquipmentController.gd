@@ -168,6 +168,18 @@ func launch_magnetic_orb(player: Player, sound: SoundManager) -> void:
 		sound.play_throw()
 
 
+func is_anvil_flying() -> bool:
+	return _anvil_remaining > 0.0
+
+
+func get_anvil_pos() -> Vector3:
+	return _anvil_pos
+
+
+func get_anvil_vel() -> Vector3:
+	return _anvil_velocity
+
+
 func step_anvil(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, launch: bool) -> void:
 	if launch and _anvil_cooldown <= 0.0:
 		_clear_orb(sound)
@@ -191,8 +203,8 @@ func step_anvil(player: Player, sand: SandTerrain, sound: SoundManager, delta: f
 		return
 	_anvil_remaining = 0.0
 	var at: Vector3 = hit.position
-	for height in [0.2, 3.0, 6.0]:
-		Effects.spawn_shockwave_ring(player.get_parent(), at + Vector3.UP * height, 11.0, Color(1.0, 0.45, 0.22), 0.4, Vector3.DOWN)
+	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
+	Effects.spawn_gravity_well(host, at, 11.0, 15.0, Color(1.0, 0.45, 0.18), 0.58)
 	for enemy in player.get_tree().get_nodes_in_group("arena_enemies"):
 		if not enemy is CharacterBody3D or not enemy.has_method("apply_magnetic_force"):
 			continue
@@ -205,6 +217,7 @@ func step_anvil(player: Player, sand: SandTerrain, sound: SoundManager, delta: f
 		var horizontal := player.velocity * Vector3(1, 0, 1)
 		horizontal = (horizontal + forward * 3.0).limit_length(maxf(24.0, horizontal.length()))
 		player.velocity = horizontal + Vector3.UP * maxf(player.velocity.y, 13.5)
+		Effects.spawn_tangent_jet(host, player.global_position, Vector3.DOWN, Color(1.0, 0.68, 0.22), 0.34)
 	var ctx := BuildEventContext.new()
 	ctx.player = player
 	ctx.sand = sand
@@ -413,7 +426,10 @@ func _forge(player, sand: SandTerrain, sound: SoundManager, hit: Dictionary) -> 
 	var tint := Color(0.95, 0.24, 0.88) if repulsor else (GOLD if harden else CYAN)
 	var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
 	Effects.spawn_detonation_beam(host, player.get_shoulder_muzzle_world_pos(), hit.position, tint)
-	Effects.spawn_shockwave_ring(host, hit.position, clampf(result.radius, 1.2, 5.0), tint, 0.38, hit_normal)
+	if repulsor and harden:
+		Effects.spawn_repulsor_bounce(host, hit.position, hit_normal, tint, 0.36)
+	else:
+		Effects.spawn_shockwave_ring(host, hit.position, clampf(result.radius, 1.2, 5.0), tint, 0.38, hit_normal)
 	Effects.spawn_enemy_hit_sparks(host, hit.position, hit_normal, tint, 12)
 	if sound != null:
 		if harden:
