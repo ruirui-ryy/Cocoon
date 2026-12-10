@@ -212,8 +212,6 @@ const BuildContext = preload("res://scripts/equipment/BuildEventContext.gd")
 var build_player: Node
 
 func _physics_process(delta: float) -> void:
-	for magnet in _sculpted_magnets:
-		magnet.resonance_timer = maxf(0.0, magnet.resonance_timer - delta)
 	_step_sculpt_eruption(delta)
 	step_simulation(delta)
 
@@ -1092,10 +1090,32 @@ func is_magnetized_at_world_pos(world_pos: Vector3) -> bool:
 	return magnetized[gz * grid_size + gx] >= 0.5
 
 
+func _spawn_preset_magnet_body(spec: Dictionary, state: int) -> SculptedMagnetBody:
+	var magnet := SculptedMagnetBody.new()
+	magnet.is_preset = true
+	magnet.build(spec, self, terrain_mesh.material_override, render_terrain)
+	magnet.set_magnet_state(state)
+	add_child(magnet)
+	_sculpted_magnets.append(magnet)
+	return magnet
+
+
 func spawn_magnet_pillar(world_pos: Vector3, radius: float = 3.8, height: float = 5.0) -> Dictionary:
 	var local_pos := to_local(world_pos)
 	if absf(local_pos.x) > _half_span or absf(local_pos.z) > _half_span or radius <= 0.0:
 		return {"ok": false}
+	if use_parametric_sculpt_meshes:
+		var center := Vector2(local_pos.x, local_pos.z)
+		var base_y := _sample_base_height_local(center)
+		_spawn_preset_magnet_body({
+			"kind": SculptedMagnetBody.Kind.SPIRE,
+			"center_xz": center,
+			"base_y": base_y,
+			"radius": radius,
+			"height": height,
+			"power": 1.15,
+		}, SculptedMagnetBody.MagnetState.RAW)
+		return {"ok": true, "center": world_pos}
 
 	var center := Vector2(local_pos.x, local_pos.z)
 	var changed := PackedInt32Array()
@@ -1126,6 +1146,18 @@ func spawn_hardened_spire(world_pos: Vector3, radius: float = 12.0, height: floa
 	var local_pos := to_local(world_pos)
 	if absf(local_pos.x) > _half_span or absf(local_pos.z) > _half_span or radius <= 0.0 or height <= 0.0:
 		return {"ok": false}
+	if use_parametric_sculpt_meshes:
+		var center := Vector2(local_pos.x, local_pos.z)
+		var base_y := _sample_base_height_local(center)
+		_spawn_preset_magnet_body({
+			"kind": SculptedMagnetBody.Kind.SPIRE,
+			"center_xz": center,
+			"base_y": base_y,
+			"radius": radius,
+			"height": height,
+			"power": 1.85,
+		}, SculptedMagnetBody.MagnetState.HARDENED)
+		return {"ok": true, "center": world_pos}
 	var center := Vector2(local_pos.x, local_pos.z)
 	var changed := PackedInt32Array()
 	for idx in _cells_in_radius(center, radius):
@@ -1152,6 +1184,23 @@ func spawn_hardened_arc_wall(center_pos: Vector3, bearing_rad: float, arc_radius
 	var local_pos := to_local(center_pos)
 	var center := Vector2(local_pos.x, local_pos.z)
 	var half_span := minf(arc_span_rad * 0.5, PI)
+	if use_parametric_sculpt_meshes:
+		var spine_xz := PackedVector2Array()
+		var spine_base_y := PackedFloat32Array()
+		const PRESET_ARC_POINTS := 18
+		for i in range(PRESET_ARC_POINTS + 1):
+			var ang := lerpf(bearing_rad - half_span, bearing_rad + half_span, float(i) / float(PRESET_ARC_POINTS))
+			var pt := center + Vector2(cos(ang), sin(ang)) * arc_radius
+			spine_xz.append(pt)
+			spine_base_y.append(_sample_base_height_local(pt))
+		_spawn_preset_magnet_body({
+			"kind": SculptedMagnetBody.Kind.ARC_WALL,
+			"spine_xz": spine_xz,
+			"spine_base_y": spine_base_y,
+			"wall_height": height,
+			"half_thickness": wall_thickness * 0.42,
+		}, SculptedMagnetBody.MagnetState.HARDENED)
+		return {"ok": true, "center": center_pos}
 	var changed := PackedInt32Array()
 	for idx in _cells_in_radius(center, arc_radius + wall_thickness + cell_size * 2.0):
 		var offset := Vector2(_vertices[idx].x, _vertices[idx].z) - center
@@ -3420,9 +3469,13 @@ func _sample_wall_stroke(points: PackedVector2Array, bases: PackedFloat32Array,
 func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
 	if use_parametric_sculpt_meshes and not _pending_parametric_spec.is_empty():
 		var evict: SculptedMagnetBody
-		if _sculpted_magnets.size() >= MAX_SCULPTED_MAGNETS:
+		var player_count := 0
+		for candidate in _sculpted_magnets:
+			if not candidate.is_preset:
+				player_count += 1
+		if player_count >= MAX_SCULPTED_MAGNETS:
 			for candidate in _sculpted_magnets:
-				if not candidate.hardened:
+				if not candidate.is_preset and not candidate.hardened:
 					evict = candidate
 					break
 			if evict == null:

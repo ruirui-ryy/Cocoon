@@ -1,11 +1,12 @@
 extends CollisionShape3D
 
-enum Kind { RAMP, ARC_WALL }
+enum Kind { RAMP, ARC_WALL, SPIRE }
 
 const BACK_DROP := 0.85
 const ARC_STEPS := 40
 
 var kind: int = Kind.RAMP
+var is_preset := false
 enum MagnetState { RAW = 0, HARDENED = 1, VOLATILE = 2, REPULSOR = 3 }
 
 var magnet_state: int = MagnetState.RAW
@@ -38,6 +39,7 @@ var _flat_width := 0.0
 var _outer_width := 0.0
 var _negative_width := 0.0
 var _positive_width := 0.0
+var _spire_power := 1.85
 
 
 static func build_preview_mesh(spec: Dictionary, terrain: StaticBody3D) -> ArrayMesh:
@@ -90,6 +92,19 @@ func _configure(spec: Dictionary, terrain: StaticBody3D) -> void:
 		_spine = PackedVector2Array([a, a + direction * _length])
 		_bases = PackedFloat32Array([spec.base_y, spec.base_y])
 		_rise = spec.top_y - spec.base_y
+	elif kind == Kind.SPIRE:
+		var center_xz: Vector2 = spec.center_xz
+		_spine = PackedVector2Array([center_xz])
+		_bases = PackedFloat32Array([spec.base_y])
+		_rise = spec.height
+		_outer_width = maxf(spec.radius, 0.5)
+		_flat_width = _outer_width * 0.25
+		_length = _outer_width * 2.0
+		_spire_power = float(spec.get("power", 1.85))
+		_laterals = PackedVector2Array([Vector2.RIGHT])
+		_negative_width = _outer_width
+		_positive_width = _outer_width
+		return
 	else:
 		var points: PackedVector2Array = spec.spine_xz
 		var base_heights: PackedFloat32Array = spec.spine_base_y
@@ -167,8 +182,8 @@ func _surface_y(base: float, ground: float, weight: float) -> float:
 
 
 func _build_arrays(preview: bool) -> Array:
-	var u_steps := 28 if kind == Kind.RAMP else ARC_STEPS
-	var v_steps := 10 if kind == Kind.RAMP else 12
+	var u_steps := 14 if kind == Kind.SPIRE else (28 if kind == Kind.RAMP else ARC_STEPS)
+	var v_steps := 28 if kind == Kind.SPIRE else (10 if kind == Kind.RAMP else 12)
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
@@ -188,20 +203,28 @@ func _build_arrays(preview: bool) -> Array:
 			else:
 				u = lerpf(_crest_end, _length, (i - 22) / 6.0)
 			uf = u / _length
-		var center := _spine[i] if kind == Kind.ARC_WALL else _spine[0].lerp(_spine[1], uf)
+		var center := _spine[0] if kind == Kind.SPIRE else (_spine[i] if kind == Kind.ARC_WALL else _spine[0].lerp(_spine[1], uf))
 		var lateral := _laterals[i] if kind == Kind.ARC_WALL else _laterals[0]
 		var base := _bases[i] if kind == Kind.ARC_WALL else _bases[0]
 		for j in v_steps + 1:
 			var vf := float(j) / v_steps
-			var center_step := j - (v_steps >> 1)
-			var bank_step := absi(center_step)
-			var side := _flat_width * bank_step / 2.0
-			if bank_step > 2:
-				side = lerpf(_flat_width, _outer_width, float(bank_step - 2) / ((v_steps >> 1) - 2))
-			side *= signf(center_step)
-			var width := _negative_width if side < 0.0 else _positive_width
-			var xz := center + lateral * (side * width / _outer_width)
-			var weight := _weight(u, side)
+			var xz: Vector2
+			var weight: float
+			if kind == Kind.SPIRE:
+				var r_t := maxf(uf, 0.004)
+				var theta := vf * TAU
+				xz = center + Vector2(cos(theta), sin(theta)) * (r_t * _outer_width)
+				weight = pow(0.5 + 0.5 * cos(r_t * PI), _spire_power)
+			else:
+				var center_step := j - (v_steps >> 1)
+				var bank_step := absi(center_step)
+				var side := _flat_width * bank_step / 2.0
+				if bank_step > 2:
+					side = lerpf(_flat_width, _outer_width, float(bank_step - 2) / ((v_steps >> 1) - 2))
+				side *= signf(center_step)
+				var width := _negative_width if side < 0.0 else _positive_width
+				xz = center + lateral * (side * width / _outer_width)
+				weight = _weight(u, side)
 			var ground: float = _terrain._sample_base_height_local(xz)
 			var y := _surface_y(base, ground, weight)
 			vertices.append(Vector3(xz.x, y, xz.y))
@@ -389,6 +412,8 @@ func _arc_coords(xz: Vector2, index: int, pad: float) -> Vector2:
 func contains_local_xz(local_xz: Vector2, pad: float = 0.0) -> bool:
 	if not _in_bounds(local_xz, pad):
 		return false
+	if kind == Kind.SPIRE:
+		return local_xz.distance_to(_spine[0]) <= _outer_width + pad
 	if kind == Kind.RAMP:
 		var uv := _ramp_coords(local_xz)
 		return uv.x >= -pad and uv.x <= _length + pad and absf(uv.y) <= _outer_width + pad
@@ -401,6 +426,13 @@ func contains_local_xz(local_xz: Vector2, pad: float = 0.0) -> bool:
 func sample_height_local(local_xz: Vector2) -> float:
 	if not _in_bounds(local_xz, 0.0001):
 		return -INF
+	if kind == Kind.SPIRE:
+		var dist := local_xz.distance_to(_spine[0])
+		if dist > _outer_width + 0.0001:
+			return -INF
+		var t := clampf(dist / maxf(_outer_width, 0.01), 0.0, 1.0)
+		var w := pow(0.5 + 0.5 * cos(t * PI), _spire_power)
+		return _surface_y(_bases[0], _terrain._sample_base_height_local(local_xz), w)
 	if kind == Kind.RAMP:
 		var uv := _ramp_coords(local_xz)
 		if uv.x < -0.0001 or uv.x > _length + 0.0001 or absf(uv.y) > _outer_width + 0.0001:
