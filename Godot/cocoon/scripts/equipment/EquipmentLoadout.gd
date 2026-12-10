@@ -104,6 +104,10 @@ func get_active_brush_id() -> StringName:
 	return brush_id
 
 
+func has_modifier(id: StringName) -> bool:
+	return id in equipped_modifiers
+
+
 func set_modifier_equipped(id: StringName, equipped: bool) -> bool:
 	if not _set_equipped(equipped_modifiers, Registry.Category.MODIFIER, id, equipped, 0, MAX_MODIFIERS):
 		return false

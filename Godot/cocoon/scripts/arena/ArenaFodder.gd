@@ -29,6 +29,10 @@ var _impact_damage_cd: Dictionary = {}
 var _hover_phase := 0.0
 var _core_color: Color
 var _sand: SandTerrain
+const BuildEvents = preload("res://scripts/equipment/BuildEventBus.gd")
+const BuildContext = preload("res://scripts/equipment/BuildEventContext.gd")
+var _last_impact_magnet_state := -1
+var _last_impact_magnet_time := -2501
 var _player: Player
 var _visuals: Dictionary = {}
 var _core_mat: StandardMaterial3D
@@ -418,8 +422,31 @@ func _resolve_surface_impact(collider: Object, contact: Vector3, normal: Vector3
 	var speed := maxf(-incident.dot(normal), 0.0)
 	var damage := speed * impact_damage_scale * impact_vulnerability * ArenaPhysicsConfig.impact_damage_mult
 	var host := get_parent()
-	if collider == _sand:
-		if _sand.is_hardened_at_world_pos(contact, 2.2):
+	if is_instance_valid(_sand) and (collider == _sand or collider is SandTerrain.SculptedMagnetBody):
+		var state := _sand.get_build_magnet_state(contact, collider)
+		if active and speed >= impact_speed_threshold * 0.85 and is_instance_valid(_player) and (collider != _sand or _sand.find_raised_magnet_pos(contact, 1.6).is_finite()):
+			var now := Time.get_ticks_msec()
+			var ctx := BuildContext.new()
+			ctx.player = _player
+			ctx.sand = _sand
+			ctx.sound = _sound
+			ctx.enemy = self
+			ctx.pos = contact
+			ctx.normal = normal
+			ctx.velocity = incident
+			ctx.magnet_state = state
+			ctx.prev_magnet_state = _last_impact_magnet_state if now - _last_impact_magnet_time <= 2500 else -1
+			_last_impact_magnet_state = state
+			_last_impact_magnet_time = now
+			_player.get_build_event_bus().dispatch(BuildEvents.HOOK_ON_ENEMY_IMPACT, ctx)
+		if state == 3 and active and speed >= impact_speed_threshold * 0.85:
+			velocity = (incident.bounce(normal) * 1.65 + Vector3.UP * 8.0).limit_length(64.0)
+			mark_physics_impact_active(2.0)
+			_impulse_lock_timer = maxf(_impulse_lock_timer, 0.55)
+			floor_snap_length = 0.0
+			_impact_effect(contact, normal, speed, Color(0.95, 0.24, 0.88), true, false)
+			return true
+		if state == 1:
 			if speed >= impact_speed_threshold * 0.85:
 				var bounce_n := normal
 				var horiz_n := Vector2(normal.x, normal.z)
@@ -440,6 +467,7 @@ func _resolve_surface_impact(collider: Object, contact: Vector3, normal: Vector3
 				if speed >= magnet_detonate_speed or _sand.is_unstable_at_world_pos(contact, 1.8):
 					var shatter := _sand.shatter_magnet_cluster_at_world_pos(wall_pos, 14.0)
 					if shatter.get("shattered", false):
+						_sand.dispatch_magnet_event(BuildEvents.HOOK_ON_SHATTER, shatter.origin, null, state, state)
 						var burst := ArenaShrapnelBurst.burst(host, _sand, shatter.origin, -normal, contact, shatter.volume, shatter.radius, 0.25, false, 0.85, _player, 2)
 						if burst != null:
 							burst.hit_sound = _sound

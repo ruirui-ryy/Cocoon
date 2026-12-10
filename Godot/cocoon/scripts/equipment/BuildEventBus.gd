@@ -10,24 +10,38 @@ const MAX_CHAIN_DEPTH := 3
 
 var _listeners: Dictionary = {}
 var _core: RefCounted
+var _modifier_listeners: Dictionary = {}
 
 
 func rebuild_listeners(loadout) -> void:
 	_listeners.clear()
 	_core = _add_listener(loadout.get_listener_script(loadout.get_active_core_id()))
+	var next_modifiers: Dictionary = {}
 	for id in loadout.equipped_modifiers:
-		_add_listener(loadout.get_listener_script(id))
+		var listener: RefCounted = _modifier_listeners.get(id)
+		if listener == null:
+			var script: Script = loadout.get_listener_script(id)
+			if script == null:
+				continue
+			listener = script.new()
+		_register_hooks(listener)
+		next_modifiers[id] = listener
+	_modifier_listeners = next_modifiers
 
 
 func _add_listener(script: Script) -> RefCounted:
 	if script == null:
 		return null
 	var listener: RefCounted = script.new()
+	_register_hooks(listener)
+	return listener
+
+
+func _register_hooks(listener: RefCounted) -> void:
 	for hook in listener.get_hooks():
 		if not _listeners.has(hook):
 			_listeners[hook] = []
 		_listeners[hook].append(listener)
-	return listener
 
 
 func dispatch(hook: StringName, ctx) -> void:

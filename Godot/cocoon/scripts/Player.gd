@@ -198,6 +198,10 @@ var equipment_loadout := EquipmentLoadout.new()
 var _weapon_rig: WeaponViewmodelRig
 var _hardening_display_time: float = 0.0
 var _hardening_feedback: String = ""
+const ResonancePike = preload("res://scripts/equipment/ResonancePike.gd")
+var _resonance_pike := ResonancePike.new()
+var _repulsor_cooldown := 0.0
+
 var _equipment_controller := EquipmentController.new()
 var _aim_hint := {"text": "", "crosshair": "+", "color": Color(0.9, 0.98, 1.0, 0.85)}
 var _cam_kick_pitch: float = 0.0
@@ -223,7 +227,7 @@ func _ready() -> void:
 	_base_head_y = head.position.y
 
 	if not sand_terrain_path.is_empty():
-		_sand_terrain = get_node_or_null(sand_terrain_path) as SandTerrain
+		set_sand_terrain(get_node_or_null(sand_terrain_path) as SandTerrain)
 
 	floor_max_angle = deg_to_rad(movement_config.floor_max_angle_deg)
 	floor_snap_length = 0.25
@@ -243,6 +247,8 @@ func _ready() -> void:
 
 func set_sand_terrain(terrain: SandTerrain) -> void:
 	_sand_terrain = terrain
+	if is_instance_valid(terrain):
+		terrain.build_player = self
 
 
 func set_sound_manager(sound_mgr: SoundManager) -> void:
@@ -368,6 +374,8 @@ func _physics_process(delta: float) -> void:
 	_hardened_bounce_cooldown = maxf(_hardened_bounce_cooldown - delta, 0.0)
 	_tick_vertical_wall_recharge(delta)
 	_equipment_controller.tick(delta)
+	_resonance_pike.tick(delta)
+	_repulsor_cooldown = maxf(0.0, _repulsor_cooldown - delta)
 	if _demag_sfx_cooldown > 0.0:
 		_demag_sfx_cooldown = maxf(_demag_sfx_cooldown - delta, 0.0)
 
@@ -377,6 +385,9 @@ func _physics_process(delta: float) -> void:
 	_update_kinetic_meter(delta)
 	_handle_interaction_and_sculpting(delta)
 	_equipment_controller.step_magnetic_field(self, _sound_manager, delta)
+	_equipment_controller.step_anvil(self, _sand_terrain, _sound_manager, delta,
+		kinetic_cannon_enabled and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+		and equipment_loadout.throwable_id == &"iron_anvil" and Input.is_action_just_pressed(&"arena_magnetic"))
 	_sync_cannon_state()
 	_ensure_weapon_rig()
 	if _weapon_rig != null:
@@ -839,6 +850,7 @@ func _handle_movement(delta: float) -> void:
 		floor_snap_length = 0.0
 		velocity -= n * (cfg.mag_curve_adhesion * delta)
 	move_and_slide()
+	_handle_build_contact(pre_move_velocity, slide_held)
 	var speed_tier := movement_config.get_speed_tier(velocity.length())
 	if speed_tier != _build_speed_tier:
 		_build_speed_tier = speed_tier
@@ -1153,7 +1165,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_reversal_fire_buffer = maxf(_reversal_fire_buffer - delta, 0.0)
 		if primary_pressed and brush_enabled and sculpt_shape == SculptShape.VERTICAL_WALL and is_sculpt_shape_allowed(sculpt_shape):
 			_place_vertical_wall(hit_pos if on_sand else Vector3.INF)
-		if _reversal_fire_buffer > 0.0 and _can_reverse_off_wall():
+		if equipment_loadout.primary_id == &"kinetic_cannon" and _reversal_fire_buffer > 0.0 and _can_reverse_off_wall():
 			_cancel_smart_brush()
 			_fire_wall_reversal(secondary)
 			return
@@ -1193,7 +1205,11 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 
 	if kinetic_cannon_enabled:
 		_update_weapon_aim(hit_pos if on_sand else Vector3.INF, primary)
-		if allow_weapon_fire and not _weapon_fire_lockout:
+		if allow_weapon_fire and not _weapon_fire_lockout and equipment_loadout.primary_id == &"resonance_pike":
+			if fire_pressed:
+				_resonance_pike.fire(self, _sand_terrain, _sound_manager)
+				return
+		elif allow_weapon_fire and not _weapon_fire_lockout:
 			if _push_pull == null:
 				_push_pull = ArenaPushPull.new()
 			var shot := _push_pull.step(self, _sand_terrain, _sound_manager, delta, secondary, fire_pressed)
@@ -2265,13 +2281,47 @@ func _can_use_magnetic_orb() -> bool:
 		and &"magnetic_gun" in equipment_loadout.equipped_weapons)
 
 
+func _handle_build_contact(incident: Vector3, sliding: bool) -> void:
+	if not is_instance_valid(_sand_terrain):
+		return
+	for i in get_slide_collision_count():
+		var contact := get_slide_collision(i)
+		var body := contact.get_collider()
+		var at := contact.get_position()
+		if not body is SandTerrain.SculptedMagnetBody and (body != _sand_terrain or not _sand_terrain.is_magnetized_at_world_pos(at)):
+			continue
+		var ctx := BuildEventContext.new()
+		ctx.player = self
+		ctx.sand = _sand_terrain
+		ctx.sound = _sound_manager
+		ctx.pos = at
+		ctx.normal = contact.get_normal()
+		ctx.velocity = incident
+		if body is SandTerrain.SculptedMagnetBody:
+			ctx.magnet_body = body
+		ctx.magnet_state = _sand_terrain.get_build_magnet_state(at, body)
+		if ctx.magnet_state == 3 and _repulsor_cooldown <= 0.0 and (incident.length() > 2.0 or _just_jumped):
+			_repulsor_cooldown = 0.28
+			var forward := (-camera.global_basis.z).slide(ctx.normal).normalized()
+			velocity = (velocity.slide(ctx.normal) + ctx.normal * 12.0 + forward * 6.0).limit_length(movement_config.slide_max_speed_safety)
+			floor_snap_length = 0.0
+		var before_core := velocity
+		_build_event_bus.dispatch_core_action(&"magnet_contact", ctx)
+		if velocity != before_core or (ctx.magnet_state == 3 and is_equal_approx(_repulsor_cooldown, 0.28)):
+			_launch_grace_remaining = maxf(_launch_grace_remaining, movement_config.launch_grace_time)
+			floor_snap_length = 0.0
+		if sliding:
+			_build_event_bus.dispatch(&"magnet_slide", ctx)
+		return
+
+
 func _handle_quick_weapons(delta: float, firing_primary: bool) -> void:
 	_hardening_display_time = maxf(_hardening_display_time - delta, 0.0)
 
-	if &"hardening_gun" in equipment_loadout.equipped_weapons and Input.is_action_just_pressed(&"arena_hardening"):
+	if equipment_loadout.transmuter_id != &"" and Input.is_action_just_pressed(&"arena_hardening"):
 		if _weapon_rig != null:
-			_weapon_rig.set_weapon(&"hardening_gun")
-		var target := _equipment_controller.aim(self, _sand_terrain, &"hardening_gun")
+			_weapon_rig.set_weapon(equipment_loadout.transmuter_id)
+		var target := _equipment_controller.aim(self, _sand_terrain, equipment_loadout.transmuter_id)
 		var feedback := _equipment_controller.fire_hardening(self, _sand_terrain, _sound_manager, target)
 		if not feedback.is_empty():
 			_hardening_feedback = feedback

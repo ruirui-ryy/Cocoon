@@ -215,9 +215,13 @@ func _spread_direction(forward: Vector3, spread_rad: float) -> Vector3:
 	return (forward + right * sin(angle) * radius + up * cos(angle) * radius).normalized()
 
 
+func _has_mirror_perpetual() -> bool:
+	return is_instance_valid(_player) and _player.get_equipment_loadout().has_modifier(&"mod_mirror_perpetual")
+
+
 func _find_lock_targets(origin: Vector3) -> Array[Node3D]:
 	var targets: Array[Node3D] = []
-	var range_squared := ArenaPhysicsConfig.shrapnel_lock_range ** 2
+	var range_squared := (ArenaPhysicsConfig.shrapnel_lock_range * (1.4 if _has_mirror_perpetual() else 1.0)) ** 2
 	for candidate in get_tree().get_nodes_in_group("arena_enemies"):
 		var enemy := candidate as Node3D
 		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion() or enemy.get("_dead") == true:
@@ -502,11 +506,14 @@ func _physics_process(delta: float) -> void:
 
 
 func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
-	if not is_instance_valid(_terrain) or hit.get("collider") != _terrain:
+	var collider: Object = hit.get("collider")
+	if not is_instance_valid(_terrain) or (collider != _terrain and not collider is SandTerrain.SculptedMagnetBody):
 		return false
 	var contact: Vector3 = hit.position
-	var bounce_limit := 1 if _manual else ArenaPhysicsConfig.shrapnel_max_bounces
-	if int(pellet.bounces) >= bounce_limit or not _terrain.is_hardened_at_world_pos(contact, 1.4):
+	var state := _terrain.get_build_magnet_state(contact, collider)
+	var mirror := _has_mirror_perpetual()
+	var bounce_limit := (1 if _manual else ArenaPhysicsConfig.shrapnel_max_bounces) + (2 if mirror else 0)
+	if int(pellet.bounces) >= bounce_limit or state not in [1, 3]:
 		return false
 	var normal: Vector3 = hit.normal
 	var origin := contact + normal * 0.28
@@ -529,6 +536,10 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 	else:
 		pellet.traveled = 0.0
 		pellet.life = ArenaPhysicsConfig.shrapnel_pellet_lifetime * 0.9
+	if mirror:
+		pellet.life = MANUAL_LIFETIME if _manual else ArenaPhysicsConfig.shrapnel_pellet_lifetime
+	if state == 3:
+		reflected *= 1.25
 	pellet.init_dir = reflected.normalized()
 	pellet.target = target
 	pellet.pos = origin

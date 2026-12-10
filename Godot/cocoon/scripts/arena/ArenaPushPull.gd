@@ -112,13 +112,22 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 		wall_pos = contact
 	else:
 		hit = _ray_terrain(player, origin, forward, ArenaPhysicsConfig.blast_range)
-		if sand != null and hit.get("collider") == sand:
+		if sand != null and (hit.get("collider") == sand or hit.get("collider") is SandTerrain.SculptedMagnetBody):
 			wall_pos = _find_raised_magnet_pos(sand, hit.position)
+	var action := BuildEventContext.new()
+	if charge >= ArenaPhysicsConfig.shatter_charge_threshold:
+		action.player = player
+		action.sand = sand
+		action.sound = sound
+		action.pos = hit.get("position", origin)
+		action.normal = forward
+		action.charge = charge
+		player.get_build_event_bus().dispatch_core_action(&"cannon_fire", action)
 	var affected := _push_enemies(player, origin, forward, charge)
 	var wall_action := "none"
 	var prompt := "动能霰弹炮"
 	var boost_res: Dictionary = {}
-	if wall_pos.is_finite():
+	if wall_pos.is_finite() and (not action.result.get("prevent_shatter", false) or _is_unstable(sand, wall_pos)):
 		var high_charge := charge >= ArenaPhysicsConfig.shatter_charge_threshold
 		if reversal_wall != null or high_charge or _is_unstable(sand, wall_pos):
 			var magnet := sand.get_magnet_body_at(wall_pos) if reversal_wall == null else null
@@ -130,6 +139,7 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 			elif bool(shatter.get("shattered", false)):
 				if reversal_wall != null:
 					boost_res = player.apply_wall_reversal(reversal_velocity)
+					sand.dispatch_magnet_event(BuildEventBus.HOOK_ON_SHATTER, shatter.origin, null)
 				elif shatter.has("surface_normal"):
 					var ctx := BuildEventContext.new()
 					ctx.player = player

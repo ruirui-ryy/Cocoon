@@ -52,13 +52,22 @@ func refresh() -> void:
 	for id: StringName in _cards:
 		var card: Dictionary = _cards[id]
 		var item := Registry.get_item(id)
-		var accent: Color = item.color
+		var accent: Color = item.get("color", STEEL)
 		var is_weapon: bool = item.category == Registry.Category.WEAPON
 		var equipped: bool = id in _loadout.equipped_weapons if is_weapon else id == _loadout.get_active_brush_id()
+		var category: int = item.category
+		if category == Registry.Category.WEAPON_CORE:
+			card.panel.visible = item.weapon_id == _loadout.primary_id
+			equipped = id == _loadout.get_active_core_id()
+		elif category == Registry.Category.MODIFIER:
+			equipped = _loadout.has_modifier(id)
 		var toggle: Button = card.toggle
 		if is_weapon:
 			toggle.text = "已装备" if equipped else "装备"
 			toggle.disabled = equipped and not _loadout.can_unequip_weapon(id)
+		elif category == Registry.Category.MODIFIER:
+			toggle.text = "卸下" if equipped else "装备"
+			toggle.disabled = not equipped and _loadout.equipped_modifiers.size() >= Loadout.MAX_MODIFIERS
 		else:
 			toggle.text = "当前使用" if equipped else "点击切换"
 			toggle.disabled = equipped
@@ -84,31 +93,33 @@ func _active_weapon_updated(_id: StringName) -> void:
 
 
 func _build() -> void:
-	_add_header("武器配置  //  WEAPONS", Color(0.32, 0.94, 1.0))
-	var weapons := GridContainer.new()
-	weapons.columns = 2
-	weapons.add_theme_constant_override("h_separation", 12)
-	weapons.add_theme_constant_override("v_separation", 10)
-	add_child(weapons)
-	for id: StringName in Registry.get_ids(Registry.Category.WEAPON):
-		_add_equipment_card(weapons, id, true)
+	_add_weapon_row("主武器 · 左键", &"primary")
 	_core_label = _label(self, "", 13, Color(0.78, 0.87, 0.90))
+	var cores := _add_row()
+	for id in Registry.get_ids(Registry.Category.WEAPON_CORE):
+		_add_equipment_card(cores, id, false)
+	_add_weapon_row("改态 · Q", &"transmuter")
+	_add_weapon_row("投掷 · E", &"throwable")
 
 	_add_header("塑形笔刷  //  SCULPT BRUSH · 二选一", Color(1.0, 0.76, 0.28))
 	var brushes := _add_row()
 	for id: StringName in Registry.get_ids(Registry.Category.BRUSH):
 		_add_equipment_card(brushes, id, false)
 
-	_add_header("模组插槽  //  MODIFIERS · 占位", STEEL)
-	var sockets := _add_row()
-	for slot in range(Registry.PLACEHOLDER_MODIFIER_SLOTS):
-		var card := _add_card(sockets, 68)
-		_style_card(card, STEEL, false, false)
-		var row := _card_content(card)
-		_add_icon(row, &"mod_placeholder", STEEL, false, 38)
-		var copy := _copy_column(row)
-		_label(copy, "模组插槽 %02d" % (slot + 1), 13, Color(0.64, 0.73, 0.77))
-		_label(copy, "敬请期待 · 物理涌现模组", 11, Color(0.54, 0.64, 0.69)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_add_header("模组 · 最多装备 3 个", STEEL)
+	var modifiers := GridContainer.new()
+	modifiers.columns = 2
+	add_child(modifiers)
+	for id in Registry.get_ids(Registry.Category.MODIFIER):
+		_add_equipment_card(modifiers, id, false)
+
+
+func _add_weapon_row(caption: String, slot: StringName) -> void:
+	_add_header(caption, Color(0.32, 0.94, 1.0))
+	var row := _add_row()
+	for id in Registry.get_ids(Registry.Category.WEAPON):
+		if Registry.get_item(id).slot == slot:
+			_add_equipment_card(row, id, true)
 
 
 func _add_header(caption: String, accent: Color) -> void:
@@ -152,7 +163,7 @@ func _card_content(card: PanelContainer) -> HBoxContainer:
 
 func _add_equipment_card(parent: Container, id: StringName, is_weapon: bool) -> void:
 	var item := Registry.get_item(id)
-	var accent: Color = item.color
+	var accent: Color = item.get("color", STEEL)
 	var panel := _add_card(parent, 88 if is_weapon else 84)
 	var row := _card_content(panel)
 	var icon := _add_icon(row, id, accent)
@@ -162,12 +173,9 @@ func _add_equipment_card(parent: Container, id: StringName, is_weapon: bool) -> 
 	title_row.add_theme_constant_override("v_separation", 1)
 	copy.add_child(title_row)
 	_label(title_row, item.name, 15, Color(0.92, 0.97, 1.0)).add_theme_font_override("font", _title_font)
-	var role: String = item.role
-	if item.has("shortcut"):
-		role = "战术 · E" if id == &"magnetic_gun" else "战术 · Q"
-	var badge := _label(title_row, role, 11, accent.lerp(TEXT, 0.38))
-	badge.tooltip_text = item.role
-	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var role: String = item.get("role", "")
+	if not role.is_empty():
+		_label(title_row, role, 11, accent.lerp(TEXT, 0.38))
 	var description := _label(copy, item.short_desc, 12, TEXT)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
@@ -190,6 +198,10 @@ func _add_equipment_card(parent: Container, id: StringName, is_weapon: bool) -> 
 func _toggle_item(id: StringName, is_weapon: bool) -> void:
 	if is_weapon:
 		_loadout.set_weapon_equipped(id, id not in _loadout.equipped_weapons)
+	elif Registry.get_item(id).category == Registry.Category.WEAPON_CORE:
+		_loadout.set_weapon_core(_loadout.primary_id, id)
+	elif Registry.get_item(id).category == Registry.Category.MODIFIER:
+		_loadout.set_modifier_equipped(id, not _loadout.has_modifier(id))
 	else:
 		_loadout.select_brush(id)
 

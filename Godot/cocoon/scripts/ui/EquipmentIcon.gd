@@ -35,18 +35,21 @@ func _draw() -> void:
 	var ink := Color(accent_color, 1.0 if active else 0.66)
 	var bright := ink.lerp(Color(0.91, 0.98, 1.0, ink.a), 0.55)
 	match icon_id:
-		&"kinetic_cannon":
+		&"kinetic_cannon", &"resonance_pike":
 			_plate([Vector2(-15, 5), Vector2(1, -7), Vector2(6, 0), Vector2(-10, 12)], ink)
 			_line([Vector2(-12, 5), Vector2(2, -5)], bright, 1.2)
 			_line([Vector2(-10, 12), Vector2(-6, 15), Vector2(-1, 11), Vector2(-4, 7)], ink, 1.6)
 			for radius: float in [5.0, 10.0, 15.0]:
 				draw_arc(Vector2(1, -3), radius, -1.4, 0.08, 24, Color(ink, ink.a * (1.12 - radius * 0.034)), 1.5, true)
-		&"hardening_gun":
+		&"hardening_gun", &"repulsor_gun":
 			_plate(_hexagon(10.0), ink)
 			_plate([Vector2(0, -7), Vector2(5, 0), Vector2(0, 7), Vector2(-5, 0)], bright)
 			for side: float in [-1.0, 1.0]:
 				_line([Vector2(side * 11, -10), Vector2(side * 15, -6), Vector2(side * 15, 6),
 					Vector2(side * 11, 10)], ink, 1.8)
+		&"iron_anvil":
+			_plate([Vector2(-16, -8), Vector2(16, -8), Vector2(7, 0), Vector2(5, 6),
+				Vector2(11, 9), Vector2(-11, 9), Vector2(-5, 6), Vector2(-7, 0)], ink)
 		&"magnetic_gun":
 			for tilt: float in [-0.64, 0.64]:
 				var orbit := PackedVector2Array()

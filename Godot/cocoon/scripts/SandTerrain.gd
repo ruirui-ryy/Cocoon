@@ -207,7 +207,13 @@ func _ready() -> void:
 	_collision_dirty = false
 
 
+const BuildEvents = preload("res://scripts/equipment/BuildEventBus.gd")
+const BuildContext = preload("res://scripts/equipment/BuildEventContext.gd")
+var build_player: Node
+
 func _physics_process(delta: float) -> void:
+	for magnet in _sculpted_magnets:
+		magnet.resonance_timer = maxf(0.0, magnet.resonance_timer - delta)
 	_step_sculpt_eruption(delta)
 	step_simulation(delta)
 
@@ -1240,8 +1246,34 @@ func set_magnet_state_at(world_pos: Vector3, state: int, search_radius: float = 
 	var magnet := get_magnet_body_at(world_pos, search_radius)
 	if magnet == null:
 		return false
+	var previous := magnet.get_magnet_state()
 	magnet.set_magnet_state(state)
+	if magnet.get_magnet_state() != previous:
+		dispatch_magnet_event(BuildEvents.HOOK_ON_TRANSMUTE, world_pos, magnet, previous)
 	return magnet.get_magnet_state() == state
+
+
+func dispatch_magnet_event(hook: StringName, at: Vector3, magnet: Node, previous: int = 0, state: int = 0) -> void:
+	if not is_instance_valid(build_player):
+		return
+	var ctx := BuildContext.new()
+	ctx.player = build_player
+	ctx.sand = self
+	ctx.pos = at
+	ctx.magnet_body = magnet
+	ctx.prev_magnet_state = previous
+	ctx.magnet_state = magnet.get_magnet_state() if magnet != null else state
+	build_player.get_build_event_bus().dispatch(hook, ctx)
+
+
+func get_build_magnet_state(at: Vector3, body: Object = null) -> int:
+	if body is SculptedMagnetBody:
+		return body.get_magnet_state()
+	if is_hardened_at_world_pos(at, 1.4):
+		return SculptedMagnetBody.MagnetState.HARDENED
+	if is_unstable_at_world_pos(at, 1.4):
+		return SculptedMagnetBody.MagnetState.VOLATILE
+	return SculptedMagnetBody.MagnetState.RAW
 
 
 func _sculpted_magnet_at(world_pos: Vector3, search_radius: float) -> SculptedMagnetBody:
@@ -3400,6 +3432,7 @@ func commit_sculpt_preview(immediate: bool = false) -> Dictionary:
 		magnet.build(_pending_parametric_spec, self, terrain_mesh.material_override, render_terrain)
 		add_child(magnet)
 		_sculpted_magnets.append(magnet)
+		dispatch_magnet_event(BuildEvents.HOOK_ON_SCULPT, magnet.global_position, magnet)
 		magnet.begin_erupt(0.0 if immediate else sculpt_erupt_duration)
 		if evict != null:
 			_remove_sculpted_magnet(evict)

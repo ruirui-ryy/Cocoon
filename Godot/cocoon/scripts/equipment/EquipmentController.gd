@@ -37,10 +37,14 @@ var _field_tracks_enemy := false
 var effective_field_radius := 0.0
 var pulled_enemy_positions := PackedVector3Array()
 var _hardening_cooldown := 0.0
+var _anvil_cooldown := 0.0
+var _anvil_remaining := 0.0
+var _anvil_pos := Vector3.ZERO
+var _anvil_velocity := Vector3.ZERO
 
 
 func get_range(weapon_id: StringName, loadout) -> float:
-	if weapon_id == &"hardening_gun":
+	if weapon_id == &"hardening_gun" or weapon_id == &"repulsor_gun":
 		return Config.hardening_range
 	return Config.mag_gun_range * loadout.get_stat_mult("mag_range_mult")
 
@@ -52,7 +56,9 @@ func aim(player, sand: SandTerrain, weapon_id: StringName) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, player.collision_mask, [player.get_rid()])
 	var hit: Dictionary = player.get_world_3d().direct_space_state.intersect_ray(query)
 	var collider: Object = hit.get("collider")
-	if is_instance_valid(sand) and collider == sand:
+	if is_instance_valid(sand) and (collider == sand or collider is SandTerrain.SculptedMagnetBody):
+		if collider is SandTerrain.SculptedMagnetBody:
+			return {"position": hit.position, "normal": hit.normal, "raised": hit.position}
 		var raised := sand.find_raised_magnet_pos(hit.position)
 		if raised.is_finite():
 			return {"position": hit.position, "normal": hit.normal, "raised": raised}
@@ -162,7 +168,54 @@ func launch_magnetic_orb(player: Player, sound: SoundManager) -> void:
 		sound.play_throw()
 
 
+func step_anvil(player: Player, sand: SandTerrain, sound: SoundManager, delta: float, launch: bool) -> void:
+	if launch and _anvil_cooldown <= 0.0:
+		_clear_orb(sound)
+		_detach_tether(sound)
+		_anvil_cooldown = 3.5
+		_anvil_remaining = 2.5
+		_anvil_pos = player.camera.global_position
+		_anvil_velocity = -player.camera.global_basis.z * 27.0
+		if sound != null:
+			sound.play_throw()
+	if _anvil_remaining <= 0.0:
+		return
+	_anvil_remaining -= delta
+	_anvil_velocity.y -= 24.0 * delta
+	var next := _anvil_pos + _anvil_velocity * delta
+	var query := PhysicsRayQueryParameters3D.create(_anvil_pos, next, player.collision_mask | 2 | 4 | 8, [player.get_rid()])
+	var hit := player.get_world_3d().direct_space_state.intersect_ray(query)
+	Effects.spawn_detonation_beam(player.get_parent(), _anvil_pos, hit.get("position", next), Color(1.0, 0.45, 0.22), 0.08)
+	_anvil_pos = next
+	if hit.is_empty():
+		return
+	_anvil_remaining = 0.0
+	var at: Vector3 = hit.position
+	for height in [0.2, 3.0, 6.0]:
+		Effects.spawn_shockwave_ring(player.get_parent(), at + Vector3.UP * height, 11.0, Color(1.0, 0.45, 0.22), 0.4, Vector3.DOWN)
+	for enemy in player.get_tree().get_nodes_in_group("arena_enemies"):
+		if not enemy is CharacterBody3D or not enemy.has_method("apply_magnetic_force"):
+			continue
+		var offset: Vector3 = enemy.global_position - at
+		if offset.y >= 0.0 and offset.y <= 15.0 and Vector2(offset.x, offset.z).length_squared() <= 121.0:
+			enemy.apply_magnetic_force(Vector3.DOWN * 28.0, 1.0, &"anvil")
+			enemy.velocity.y = minf(enemy.velocity.y, -28.0)
+	if player.global_position.distance_to(at) <= 10.0:
+		var forward := (-player.camera.global_basis.z * Vector3(1, 0, 1)).normalized()
+		var horizontal := player.velocity * Vector3(1, 0, 1)
+		horizontal = (horizontal + forward * 3.0).limit_length(maxf(24.0, horizontal.length()))
+		player.velocity = horizontal + Vector3.UP * maxf(player.velocity.y, 13.5)
+	var ctx := BuildEventContext.new()
+	ctx.player = player
+	ctx.sand = sand
+	ctx.sound = sound
+	ctx.pos = at
+	ctx.normal = hit.normal
+	player.get_build_event_bus().dispatch(BuildEventBus.HOOK_ON_THROWABLE, ctx)
+
+
 func tick(delta: float) -> void:
+	_anvil_cooldown = maxf(0.0, _anvil_cooldown - delta)
 	_hardening_cooldown = maxf(_hardening_cooldown - delta, 0.0)
 
 
@@ -299,6 +352,7 @@ func detach(sound: SoundManager) -> void:
 
 
 func clear_all(sound: SoundManager) -> void:
+	_anvil_remaining = 0.0
 	_orb_pressed_at = -1
 	_orb_released_at = -1
 	_detach_tether(sound)
@@ -340,12 +394,23 @@ func _forge(player, sand: SandTerrain, sound: SoundManager, hit: Dictionary) -> 
 	if hit.is_empty():
 		return "钢化枪 · 瞄准隆起磁体"
 	var raised: Vector3 = hit.raised
-	var result := toggle_hardening(sand, raised)
+	var body := sand.get_magnet_body_at(raised)
+	var repulsor: bool = player.get_equipment_loadout().transmuter_id == &"repulsor_gun"
+	var desired := 3 if repulsor else 1
+	var previous := sand.get_build_magnet_state(raised, body)
+	var next := 0 if previous == desired else desired
+	var result: Dictionary
+	if body != null or repulsor:
+		result = {"ok": sand.set_magnet_state_at(raised, next), "hardened": next != 0, "radius": 5.0}
+	else:
+		result = toggle_hardening(sand, raised)
+		if result.ok:
+			sand.dispatch_magnet_event(BuildEventBus.HOOK_ON_TRANSMUTE, raised, null, previous, next)
 	if not result.ok:
 		return "钢化枪 · 瞄准隆起磁体"
 	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
 	var harden: bool = result.hardened
-	var tint := GOLD if harden else CYAN
+	var tint := Color(0.95, 0.24, 0.88) if repulsor else (GOLD if harden else CYAN)
 	var hit_normal: Vector3 = hit.get("normal", Vector3.UP)
 	Effects.spawn_detonation_beam(host, player.get_shoulder_muzzle_world_pos(), hit.position, tint)
 	Effects.spawn_shockwave_ring(host, hit.position, clampf(result.radius, 1.2, 5.0), tint, 0.38, hit_normal)
@@ -355,4 +420,6 @@ func _forge(player, sand: SandTerrain, sound: SoundManager, hit: Dictionary) -> 
 			sound.play_harden_forge()
 		else:
 			sound.play_harden_release()
+	if repulsor:
+		return "斥力改态完成" if harden else "已恢复普通磁体"
 	return "钢化完成 · 持久磁体" if harden else "解除钢化 · 恢复普通磁体"
