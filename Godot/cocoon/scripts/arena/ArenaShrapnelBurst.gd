@@ -513,7 +513,7 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 	var state := _terrain.get_build_magnet_state(contact, collider)
 	var mirror := _has_mirror_perpetual()
 	var bounce_limit := (1 if _manual else ArenaPhysicsConfig.shrapnel_max_bounces) + (2 if mirror else 0)
-	if int(pellet.bounces) >= bounce_limit or state not in [1, 3]:
+	if int(pellet.bounces) >= bounce_limit or state != 1:
 		return false
 	var normal: Vector3 = hit.normal
 	var origin := contact + normal * 0.28
@@ -538,8 +538,6 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 		pellet.life = ArenaPhysicsConfig.shrapnel_pellet_lifetime * 0.9
 	if mirror:
 		pellet.life = MANUAL_LIFETIME if _manual else ArenaPhysicsConfig.shrapnel_pellet_lifetime
-	if state == 3:
-		reflected *= 1.25
 	pellet.init_dir = reflected.normalized()
 	pellet.target = target
 	pellet.pos = origin

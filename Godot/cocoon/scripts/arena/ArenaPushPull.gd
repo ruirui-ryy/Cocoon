@@ -156,9 +156,20 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 					player.get_build_event_bus().dispatch(BuildEventBus.HOOK_ON_SHATTER, ctx)
 					boost_res = ctx.result.get("boost", {})
 				var shatter_origin := Vector3(shatter["origin"])
-				var burst := ArenaShrapnelBurst.burst(host, sand, shatter_origin, forward, hit.position, float(shatter.get("volume", 2.0)), float(shatter.get("radius", 3.5)), 0.0, false, charge, player, 2)
-				if burst != null:
-					burst.hit_sound = sound
+				if magnet_state == 3:
+					var rep_normal: Vector3 = Vector3(shatter.get("surface_normal", hit.get("normal", Vector3.UP))).normalized()
+					ArenaVFX.spawn_repulsor_bounce(host, shatter_origin, rep_normal, Color(0.96, 0.24, 0.90), 0.42)
+					for enemy in player.get_tree().get_nodes_in_group("arena_enemies"):
+						if enemy is Node3D and enemy.global_position.distance_to(shatter_origin) <= 11.5:
+							var launch_vec := rep_normal * 22.0 + Vector3.UP * 14.0
+							if enemy.has_method("apply_magnetic_impulse"):
+								enemy.apply_magnetic_impulse(launch_vec, &"repulsor_blast")
+							if enemy.has_method("mark_physics_impact_active"):
+								enemy.mark_physics_impact_active(2.2)
+				else:
+					var burst := ArenaShrapnelBurst.burst(host, sand, shatter_origin, forward, hit.position, float(shatter.get("volume", 2.0)), float(shatter.get("radius", 3.5)), 0.0, false, charge, player, 2)
+					if burst != null:
+						burst.hit_sound = sound
 				if ArenaPhysicsConfig.shrapnel_detonation_beam:
 					var muzzle: Vector3 = player.call("get_shoulder_muzzle_world_pos") if player.has_method("get_shoulder_muzzle_world_pos") else origin + forward * 0.65
 					ArenaVFX.spawn_detonation_beam(host, muzzle, shatter_origin)

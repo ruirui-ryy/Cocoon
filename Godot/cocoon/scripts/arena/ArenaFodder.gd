@@ -439,29 +439,24 @@ func _resolve_surface_impact(collider: Object, contact: Vector3, normal: Vector3
 			_last_impact_magnet_state = state
 			_last_impact_magnet_time = now
 			_player.get_build_event_bus().dispatch(BuildEvents.HOOK_ON_ENEMY_IMPACT, ctx)
-		if state == 3 and active and speed >= impact_speed_threshold * 0.85:
-			velocity = (incident.bounce(normal) * 1.65 + Vector3.UP * 8.0).limit_length(64.0)
-			mark_physics_impact_active(2.0)
-			_impulse_lock_timer = maxf(_impulse_lock_timer, 0.55)
+		if state == 3 and active and speed >= impact_speed_threshold * 0.75:
+			velocity = (incident.bounce(normal) * 1.85 + normal * 12.0 + Vector3.UP * 10.0).limit_length(66.0)
+			mark_physics_impact_active(2.2)
+			_impulse_lock_timer = maxf(_impulse_lock_timer, 0.60)
 			floor_snap_length = 0.0
 			_impact_effect(contact, normal, speed, Color(0.95, 0.24, 0.88), true, false)
-			ArenaVFX.spawn_repulsor_bounce(host, contact, normal, Color(0.95, 0.24, 0.88), 0.34)
-			take_damage(damage * 0.95, "斥力弹射")
+			ArenaVFX.spawn_repulsor_bounce(host, contact, normal, Color(0.95, 0.24, 0.88), 0.36)
+			take_damage(damage * 0.20, "斥力抛射")
 			return true
 		if state == 1:
 			if speed >= impact_speed_threshold * 0.85:
-				var bounce_n := normal
-				var horiz_n := Vector2(normal.x, normal.z)
-				if horiz_n.length() > 0.12 and Vector2(incident.x, incident.z).length() > absf(incident.y) * 1.2:
-					bounce_n = Vector3(normal.x, 0.22, normal.z).normalized()
-				velocity = (incident - 1.78 * incident.dot(bounce_n) * bounce_n).limit_length(48.0)
-				mark_physics_impact_active(2.0)
+				velocity = incident.slide(normal) * 0.22 + normal * 2.4
 				_impulse_lock_timer = maxf(_impulse_lock_timer, 0.55)
 				floor_snap_length = 0.0
 				_impact_effect(contact, normal, speed, Color(1.0, 0.65, 0.25), true, false)
 				if is_instance_valid(_sound):
 					_sound.play_harden_ricochet()
-				take_damage(damage * 1.25, "钢墙撞击")
+				take_damage(damage * 1.55, "钢墙处决")
 				return true
 		elif speed >= magnet_unstable_speed:
 			var wall_pos := _sand.find_raised_magnet_pos(contact, 1.6)

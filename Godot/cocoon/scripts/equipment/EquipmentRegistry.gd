@@ -7,7 +7,7 @@ const CATALOG := {
 	&"resonance_pike": {"category": Category.WEAPON, "slot": &"primary", "default_core": &"core_wave_surf",
 		"name": "共鸣磁矛", "role": "主武器 · 左键", "short_desc": "以地打怪 · 磁体化作振膜释放震荡波", "color": Color(0.26, 0.86, 1.0)},
 	&"repulsor_gun": {"category": Category.WEAPON, "slot": &"transmuter", "shortcut": "Q",
-		"name": "斥力枪", "role": "改态 · Q", "short_desc": "刷写斥力磁体 · 法线高弹跳板与怪物弹球台", "color": Color(0.95, 0.24, 0.88)},
+		"name": "斥力枪", "role": "改态 · Q", "short_desc": "刷写斥力跳板 · 人触法线弹射 · 怪撞暴力高抛", "color": Color(0.95, 0.24, 0.88)},
 	&"iron_anvil": {"category": Category.WEAPON, "slot": &"throwable", "shortcut": "E",
 		"name": "沉铁重砧", "role": "投掷 · E", "short_desc": "15m 垂直重力井拍落浮空怪 · 近距触发反冲高跳", "color": Color(1.0, 0.45, 0.22)},
 	&"core_recoil_slide": {"category": Category.WEAPON_CORE, "weapon_id": &"kinetic_cannon", "name": "后坐力滑膛芯",
@@ -32,7 +32,7 @@ const CATALOG := {
 	&"hardening_gun": {
 		"slot": &"transmuter",
 		"category": Category.WEAPON, "name": "钢化枪", "color": Color(1.0, 0.62, 0.16), "shortcut": "Q",
-		"role": "战术 · Q", "short_desc": "锻造持久钢化磁体 · 弹片反射不毁",
+		"role": "改态 · Q", "short_desc": "永久零摩擦赛道 · 唯一弹片镜面反射与撞墙处决",
 	},
 	&"magnetic_gun": {
 		"slot": &"throwable",
