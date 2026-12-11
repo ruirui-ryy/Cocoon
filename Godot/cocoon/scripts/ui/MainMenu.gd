@@ -137,7 +137,8 @@ func _build_ui() -> void:
 	spacer.custom_minimum_size.y = 6.0
 	vbox.add_child(spacer)
 
-	_add_mode_button(vbox, "开放竞技场", "res://scenes/arena/OpenArena.tscn", true)
+	_add_mode_button(vbox, "地质沙盒 · Geo Sandbox", "res://scenes/geo/GeoSandbox.tscn", true)
+	_add_mode_button(vbox, "开放竞技场", "res://scenes/arena/OpenArena.tscn", false)
 	_add_mode_button(vbox, "联机竞技", "res://scenes/pvp/PvPLobby.tscn", false)
 	_add_mode_button(vbox, "开始驰行", "res://scenes/endless/EndlessDrift.tscn", false)
 	_add_mode_button(vbox, "新手教学", "res://scenes/endless/EndlessTutorial.tscn", false)
