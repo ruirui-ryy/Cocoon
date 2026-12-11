@@ -870,9 +870,8 @@ func _handle_movement(delta: float) -> void:
 		ctx.velocity = velocity
 		ctx.speed_tier = speed_tier
 		_build_event_bus.dispatch(BuildEventBus.HOOK_ON_SPEED_TIER, ctx)
-	var reflected := _try_hardened_wall_reflection(pre_move_velocity, cfg)
 	var mag_contact: Dictionary = {"active": false}
-	if not reflected and not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
+	if not launched and not _just_jumped and _launch_grace_remaining <= 0.0:
 		mag_contact = _find_mag_curve_contact(slide_held, cfg, pre_move_velocity)
 	if on_surface_now and not _just_jumped and not launched and _launch_grace_remaining <= 0.0 and not is_on_floor() and not mag_contact.active:
 		floor_snap_length = maxf(floor_snap_length, 0.25)
@@ -887,9 +886,9 @@ func _handle_movement(delta: float) -> void:
 		var new_floor_normal: Vector3 = get_floor_normal()
 		var new_sand_floor: bool = _has_sand_floor()
 		var new_on_magnetized: bool = new_sand_floor and _sand_terrain.is_magnetized_at_world_pos(global_position)
-		if not reflected and not on_surface_now:
+		if not on_surface_now:
 			_resolve_surface_landing(pre_move_velocity, new_floor_normal, new_sand_floor, slide_held, new_on_magnetized, cfg)
-		elif not reflected and not is_on_wall() and not _just_jumped:
+		elif not is_on_wall() and not _just_jumped:
 			var pre_tangent_speed: float = pre_move_velocity.length()
 			# CharacterBody3D can zero Y after a floor collision. Reconstruct the
 			# tangent from the remaining XZ motion before measuring seam losses.
