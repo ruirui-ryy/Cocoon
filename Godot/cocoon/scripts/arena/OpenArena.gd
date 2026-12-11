@@ -1,5 +1,6 @@
 extends Node3D
 
+const MegaSetpieces = preload("res://scripts/arena/ArenaMegaSetpieces.gd")
 const ProcMap = preload("res://scripts/arena/ArenaProcMapGen.gd")
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
 const Boss = preload("res://scripts/arena/ArenaBoss.gd")
@@ -45,7 +46,9 @@ var _proc_map: ProcMap
 var _proc_stage := 1
 var _proc_first_seed: int
 var _proc_upgrades: Dictionary = {}
+var _mega_builder := MegaSetpieces.new()
 var _relics: Array[RelicTarget] = []
+var _arch_zones: Array[Dictionary] = []
 var _portal_state := PortalState.IDLE
 var _portal_position: Vector3
 var _portal_glow: StandardMaterial3D
@@ -574,6 +577,7 @@ func _rebuild_props() -> void:
 	_bug_spawn_timer = 0.0
 	_magnet_pads.clear()
 	_relics.clear()
+	_arch_zones.clear()
 	var is_crater := not _proc_map and _preset.id == Presets.MapId.CRATER_BOWL
 	var pads := _proc_map.magnet_spawns if _proc_map else _preset.magnet_spawns
 	for spawn_point: Vector2 in pads:
@@ -605,12 +609,10 @@ func _rebuild_props() -> void:
 	_chain_taken = 0
 	if _proc_map:
 		_build_proc_sites()
-	var monoliths := _proc_map.monoliths if _proc_map else _preset.monoliths
-	for spec: Vector4 in monoliths:
+		return
+	for spec: Vector4 in _preset.monoliths:
 		var pos := _surface(spec.x, spec.z, spec.y * 0.5 - 0.65)
 		_props.add_child(DesertMonolith.create(pos, Vector3(spec.w, spec.y, spec.w * 0.9), spec.x + spec.z))
-	if _proc_map:
-		return
 	for spec: Presets.StoneBox in _preset.stone_boxes:
 		var box := _stone_box(_props, spec.center, spec.size)
 		box.rotation.y = spec.yaw
@@ -1729,7 +1731,7 @@ func _update_hud() -> void:
 		for upgrade in ProcMap.UPGRADES:
 			if _proc_upgrades.has(upgrade.id):
 				summary.append("%s ×%d" % [upgrade.name, _proc_upgrades[upgrade.id]])
-		_progress.text = "高地祭坛 %d/%d" % [_proc_map.relic_sites.size() - _relics.size(), _proc_map.relic_sites.size()]
+		_progress.text = "高地祭坛 %d/%d" % [_proc_map.relic_count - _relics.size(), _proc_map.relic_count]
 		if not summary.is_empty():
 			_progress.text += "   ·   " + "  ".join(summary)
 		return
@@ -1993,13 +1995,12 @@ func _apply_proc_upgrades() -> void:
 
 
 func _build_proc_sites() -> void:
-	for i in range(_proc_map.rings.size()):
-		var ring := _add_collectible(EndlessCollectible.Kind.SKY_RING, _proc_map.rings[i])
-		ring.rotation = _proc_map.ring_rotations[i]
-		ring.scale *= 1.55
-		ring.pickup_radius *= 1.55
-	for site in _proc_map.relic_sites:
-		_build_relic(site)
+	for site in _proc_map.setpiece_sites:
+		var result := _mega_builder.build(_props, site, _proc_map.height_at)
+		if result.has("mount"):
+			_build_relic(result.mount, site.upgrade)
+		if result.has("boost"):
+			_arch_zones.append(result.boost)
 	_portal_position = _surface(_proc_map.portal_pos.x, _proc_map.portal_pos.y)
 	_portal_glow = _glow(Color("a894ff"), 3.6)
 	_portal_beam = _make_beacon(_props, _portal_position, 95.0, 1.9, Color("a894ff"))
@@ -2014,13 +2015,12 @@ func _build_proc_sites() -> void:
 	_set_portal_state(PortalState.IDLE)
 
 
-func _build_relic(site: Dictionary) -> void:
-	var point: Vector2 = site.point
+func _build_relic(mount: Vector3, upgrade: Dictionary) -> void:
 	var relic := RelicTarget.new()
-	relic.position = _surface(point.x, point.y)
+	relic.position = _props.to_local(mount)
 	relic.collision_layer = ArenaPushPull.RELIC_TARGET_LAYER
 	relic.collision_mask = 0
-	relic.upgrade = site.upgrade
+	relic.upgrade = upgrade
 	relic.collected.connect(_collect_relic)
 	_props.add_child(relic)
 	var pedestal := CylinderMesh.new()
@@ -2031,16 +2031,56 @@ func _build_relic(site: Dictionary) -> void:
 	_mesh_instance(relic, Vector3.UP * 0.56, pedestal, _stone)
 	_torus(relic, Vector3.UP * 1.1, 1.05, 1.46, _glow(CYAN, 2.8))
 	var prism := PrismMesh.new()
-	prism.size = Vector3(1.9, 2.7, 1.75)
-	relic.crystal = _mesh_instance(relic, Vector3.UP * 3.0, prism, _glow(GOLD, 3.3))
+	prism.size = Vector3(1.35, 2.25, 1.35)
+	relic.crystal = _mesh_instance(relic, Vector3.UP * 2.05, prism, _glow(GOLD, 3.3))
 	relic.crystal.rotation.z = 0.24
+	var plate := PrismMesh.new()
+	plate.size = Vector3(0.8, 2.7, 0.38)
+	for i in range(3):
+		var angle := i * TAU / 3.0
+		var facet := _mesh_instance(relic, Vector3(sin(angle) * 1.0, 1.97, cos(angle) * 1.0), plate, _stone)
+		facet.rotation = Vector3(0.19, angle, 0.0)
 	var shape := SphereShape3D.new()
-	shape.radius = 1.55
+	shape.radius = 1.65
 	var collider := CollisionShape3D.new()
 	collider.position = relic.crystal.position
 	collider.shape = shape
 	relic.add_child(collider)
-	_make_beacon(relic, Vector3.UP * 1.5, 75.0, 0.90, GOLD)
+
+	var light := OmniLight3D.new()
+	light.position = relic.crystal.position
+	light.light_color = GOLD
+	light.light_energy = 1.35
+	light.omni_range = 8.0
+	relic.add_child(light)
+	var motes := CPUParticles3D.new()
+	motes.amount = 24
+	motes.lifetime = 2.5
+	motes.preprocess = 2.5
+	motes.position = Vector3.UP * 2.0
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	motes.emission_sphere_radius = 1.2
+	motes.direction = Vector3.UP
+	motes.spread = 11.0
+	motes.gravity = Vector3.ZERO
+	motes.initial_velocity_min = 3.3
+	motes.initial_velocity_max = 4.3
+	motes.scale_amount_min = 0.5
+	motes.scale_amount_max = 1.4
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.22, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0.62), Color(1, 1, 1, 0)])
+	motes.color_ramp = fade
+	var mote := SphereMesh.new()
+	mote.radius = 0.085
+	mote.height = 0.17
+	mote.radial_segments = 5
+	mote.rings = 2
+	var mote_material := _glow(Color(GOLD, 0.7), 1.5)
+	mote_material.vertex_color_use_as_albedo = true
+	mote.material = mote_material
+	motes.mesh = mote
+	relic.add_child(motes)
 	_relics.append(relic)
 
 
@@ -2071,10 +2111,54 @@ func _collect_relic(relic: RelicTarget) -> void:
 		_run.shield = _run.max_shield
 	relic.hide()
 	relic.queue_free()
+	_sound.play_shatter_shotgun(0.4)
 	_sound.play_collect()
-	_pulse(relic.position + Vector3.UP * 1.2, GOLD)
+	_shatter_relic(relic.crystal.global_position)
 	_player.launch_from_relic()
 	_show_feedback("获得强化: %s (%s)" % [upgrade.name, upgrade.desc], GOLD)
+
+
+func _shatter_relic(world_center: Vector3) -> void:
+	var center := _props.to_local(world_center)
+	_pulse(center, GOLD)
+	var prism := PrismMesh.new()
+	prism.size = Vector3(0.4, 0.8, 0.29)
+	var material := _glow(GOLD, 2.7)
+	for i in range(15):
+		var angle := i * TAU / 15.0
+		var direction := Vector3(cos(angle), randf_range(0.35, 1.25), sin(angle))
+		var shard := _mesh_instance(_props, center + direction * 0.65, prism, material if i % 3 != 0 else _stone)
+		shard.rotation = direction * 2.0
+		var apex := shard.position + direction * randf_range(3.0, 6.0)
+		var tween := shard.create_tween()
+		tween.tween_property(shard, "position", apex, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.parallel().tween_property(shard, "rotation", shard.rotation + direction * 3.0, 0.24)
+		tween.tween_property(shard, "position", apex + direction * 1.8 - Vector3.UP * 3.1, 0.32)
+		tween.parallel().tween_property(shard, "scale", Vector3.ZERO, 0.32)
+		tween.tween_callback(shard.queue_free)
+
+
+func _update_arch_zones(delta: float, from: Vector3, to: Vector3) -> void:
+	for zone in _arch_zones:
+		zone.cooldown = maxf(0.0, zone.cooldown - delta)
+		if zone.cooldown > 0.0:
+			continue
+		var center: Vector3 = zone.center
+		var forward: Vector3 = zone.forward
+		var from_depth := (from - center).dot(forward)
+		var to_depth := (to - center).dot(forward)
+		if from_depth * to_depth > 0.0 or is_equal_approx(from_depth, to_depth):
+			continue
+		var crossing := from.lerp(to, from_depth / (from_depth - to_depth))
+		if crossing.distance_squared_to(center) > zone.radius * zone.radius:
+			continue
+		if absf(_player.velocity.dot(forward)) < 12.0:
+			continue
+		zone.cooldown = 3.0
+		_player.add_speed_boost(10.0)
+		_sound.play_ring_boost()
+		_pulse(_props.to_local(crossing), CYAN, atan2(forward.x, forward.z), true)
+		_show_feedback("????  +10 m/s", CYAN)
 
 
 func _is_inside_portal(pos: Vector3, radius: float) -> bool:
@@ -2083,11 +2167,13 @@ func _is_inside_portal(pos: Vector3, radius: float) -> bool:
 
 
 func _update_proc_sites(delta: float, from: Vector3, to: Vector3) -> void:
-	for relic: RelicTarget in _relics.duplicate():
-		var center := relic.position + Vector3.UP * 2.1
-		var nearest := Geometry3D.get_closest_point_to_segment(center, from, to)
-		if nearest.distance_squared_to(center) <= 6.5 * 6.5:
-			_collect_relic(relic)
+	_update_arch_zones(delta, from, to)
+	if _player.velocity.length_squared() >= 12.0 * 12.0:
+		for relic: RelicTarget in _relics.duplicate():
+			var center := relic.crystal.global_position
+			var nearest := Geometry3D.get_closest_point_to_segment(center, from, to)
+			if nearest.distance_squared_to(center) <= 2.6 * 2.6:
+				_collect_relic(relic)
 	var inside := _is_inside_portal(to, 10.0)
 	if _portal_state == PortalState.IDLE:
 		_portal_charge = _portal_charge + delta if inside else 0.0

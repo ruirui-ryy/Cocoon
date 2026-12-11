@@ -3,8 +3,7 @@ extends RefCounted
 const NAMES := ["赤沙裂谷", "星环群岛", "双脊裂壑", "阶梯遗迹"]
 const FOG := [Color("bd674d"), Color("8575b8"), Color("b59076"), Color("ad829c")]
 const SUN := [Color("ffd0a1"), Color("c6d8ff"), Color("ffe2b6"), Color("ffc4a2")]
-const ARC_RADIUS := 40.0
-const ARC_SPAN := 0.88
+const Mega = preload("res://scripts/arena/ArenaMegaSetpieces.gd")
 const UPGRADES := [
 	{"id": "cannon_dmg", "name": "动能过载", "desc": "动能炮与弹片伤害 +25%"},
 	{"id": "rail_speed", "name": "磁轨超频", "desc": "磁轨助推上限 +4 m/s"},
@@ -18,13 +17,10 @@ var biome: int
 var spawn: Vector2
 var spawn_yaw: float
 var portal_pos: Vector2
-var relic_sites: Array[Dictionary] = []
-var hardened_arcs: Array[Dictionary] = []
-var hardened_spires: Array[Dictionary] = []
+var setpiece_sites: Array[Dictionary] = []
+var relic_count := 0
 var magnet_spawns: Array[Vector2] = []
-var monoliths: Array[Vector4] = []
-var rings: Array[Vector3] = []
-var ring_rotations: Array[Vector3] = []
+var _grading_sites: Array[Vector4] = []
 var _angle: float
 var _phase: float
 var _basin: Vector2
@@ -93,7 +89,18 @@ func height_at(x: float, z: float) -> float:
 		var lip := smoothstep(-35.0, 5.0, along) * (1.0 - smoothstep(5.0, 28.0, along))
 		height += 3.0 * lip * (1.0 - smoothstep(7.0, 25.0, absf(across)))
 	height = lerpf(2.0, height, _smooth_band(31.0, 94.0, p.distance_to(_basin)))
-	return height + 23.0 * _smooth_band(151.0, 207.0, r)
+	height += 23.0 * _smooth_band(151.0, 207.0, r)
+	# Grade the approaches and cut away sand that would fill the dish or tunnel.
+	var world := Vector2(x, z)
+	for site in _grading_sites:
+		var distance_sq := world.distance_squared_to(Vector2(site.x, site.y))
+		if distance_sq < site.w * site.w:
+			var distance := sqrt(distance_sq)
+			var floor_height := site.z
+			if site.w == 43.0:
+				floor_height -= 8.5 * (1.0 - smoothstep(15.0, 33.0, distance))
+			height = lerpf(floor_height, height, _smooth_band(site.w - 21.0, site.w, distance))
+	return height
 
 
 func is_magnetized(x: float, z: float) -> bool:
@@ -132,67 +139,80 @@ func _analyze(rng: RandomNumberGenerator) -> void:
 			if score < best_clearance:
 				best_clearance = score
 				portal_pos = p
+	_place_setpieces(rng)
+	_place_magnet_spawns()
+
+
+func _place_setpieces(rng: RandomNumberGenerator) -> void:
+	const KINDS := [Mega.Kind.REACTOR_RUIN, Mega.Kind.DISH_BOWL, Mega.Kind.HULL_WRECK,
+		Mega.Kind.ENERGY_ARCH, Mega.Kind.VIADUCT]
+	const CLEARANCE := [48.0, 51.0, 62.0, 59.0, 80.0]
+	const RADIUS := 112.0
+	var best_score := -INF
+	var phase := 0.0
+	# The fixed angular spacing keeps the silhouettes distinct. Rotate the layout
+	# against each biome's basin, giving the bridge the largest clearance.
+	for i in range(72):
+		var candidate := _angle + i * TAU / 72.0
+		var score := INF
+		for j in range(KINDS.size()):
+			var point := Vector2.from_angle(candidate + j * TAU / KINDS.size()) * RADIUS
+			score = minf(score, point.distance_to(portal_pos) - CLEARANCE[j])
+		if score > best_score:
+			best_score = score
+			phase = candidate
+
 	var upgrades := UPGRADES.duplicate()
-	for peak in _peaks:
-		var center := Vector2(peak.x, peak.y).rotated(_angle)
-		var summit := center
-		for x in range(-8, 9, 4):
-			for z in range(-8, 9, 4):
-				var p := center + Vector2(x, z)
-				if _height(p) > _height(summit):
-					summit = p
-		var upgrade_index := rng.randi_range(0, upgrades.size() - 1)
-		relic_sites.append({"point": summit, "upgrade": upgrades.pop_at(upgrade_index)})
-		# The high shoulder points back toward the main route and leaves the summit clear.
-		var shoulder := summit.move_toward(Vector2.ZERO, 22.0)
-		if hardened_spires.size() < 3 and shoulder.distance_to(portal_pos) > 61.0:
-			hardened_spires.append({"point": shoulder, "height": rng.randf_range(17.0, 24.0)})
-		var rim := summit + summit.normalized() * 16.0
-		for offset: float in [-5.0, 5.0]:
-			var stone := rim + summit.normalized().orthogonal() * offset
-			monoliths.append(Vector4(stone.x, rng.randf_range(8.0, 17.0), stone.y, rng.randf_range(2.6, 4.0)))
-	var spawn_score := INF
-	for x in range(-144, 145, 6):
-		for z in range(-144, 145, 6):
-			var p := Vector2(x, z)
-			var h := _height(p)
-			if p.length() > 157.0 or p.distance_to(portal_pos) < 81.0 or h < 20.0 or h > 35.0:
-				continue
-			var inward := p.move_toward(Vector2.ZERO, 6.0)
-			var score := absf(h - 28.0) + absf(p.length() - 128.0) * 0.09
-			score += absf(_height(inward) - h + 1.5)
-			for site in relic_sites:
-				if p.distance_to(site.point) < 24.0:
-					score += 50.0
-			for spire in hardened_spires:
-				if p.distance_to(spire.point) < 15.0:
-					score += 50.0
-			if score < spawn_score:
-				spawn_score = score
-				spawn = p
-	spawn_yaw = atan2(spawn.x, spawn.y)
-	_place_routes()
+	for i in range(KINDS.size()):
+		var bearing := phase + i * TAU / KINDS.size()
+		var point := Vector2.from_angle(bearing) * RADIUS
+		var kind: int = KINDS[i]
+		var yaw := -bearing
+		# Long structures run around the basin. Either end can face the spawn
+		# without swinging the structure's footprint into the portal.
+		if kind in [Mega.Kind.VIADUCT, Mega.Kind.HULL_WRECK, Mega.Kind.DISH_BOWL] and rng.randf() > 0.5:
+			yaw += PI
+		var height := _height(point)
+		var grade_radius := 38.0
+		var grade_height := height
+		match kind:
+			Mega.Kind.VIADUCT:
+				grade_radius = 71.0
+			Mega.Kind.HULL_WRECK:
+				grade_radius = 57.0
+				grade_height -= 2.3
+			Mega.Kind.DISH_BOWL:
+				grade_radius = 43.0
+			Mega.Kind.ENERGY_ARCH:
+				grade_radius = 0.0
+		var site := {"kind": kind, "point": point, "yaw": yaw, "height": height}
+		if kind != Mega.Kind.ENERGY_ARCH:
+			site["upgrade"] = upgrades.pop_at(rng.randi_range(0, upgrades.size() - 1))
+			relic_count += 1
+		setpiece_sites.append(site)
+		if grade_radius > 0.0:
+			_grading_sites.append(Vector4(point.x, point.y, grade_height, grade_radius))
+
+	var best_spawn_score := -INF
+	var focus := Vector2.ZERO
+	for i in range(KINDS.size()):
+		var bearing := phase + (i + 0.5) * TAU / KINDS.size()
+		var point := Vector2.from_angle(bearing) * 155.0
+		var a: Vector2 = setpiece_sites[i].point
+		var b: Vector2 = setpiece_sites[(i + 1) % KINDS.size()].point
+		var target := (a + b) * 0.5
+		var score := point.distance_to(portal_pos) * 0.25 + _height(point) - _height(target)
+		if i in [2, 3]:
+			score += 12.0
+		if score > best_spawn_score:
+			best_spawn_score = score
+			spawn = point
+			focus = target
+	var look := spawn - focus
+	spawn_yaw = atan2(look.x, look.y)
 
 
-func _place_routes() -> void:
-	for i in range(4):
-		var z := -122.0 + i * 61.0
-		var lane := Vector2(_bend(z), z).rotated(_angle)
-		var side := 1.0 if i % 2 == 0 else -1.0
-		var bearing := _angle + (0.0 if side > 0.0 else PI) - atan(0.456 * cos(z * 0.019 + _phase))
-		if biome in [1, 3]:
-			bearing = _angle + i * TAU / 4.0 + 0.4
-			lane = Vector2.from_angle(bearing) * 60.0
-		for turn: float in [0.0, 0.42, -0.42, 0.84, -0.84, PI]:
-			var direction := bearing + turn
-			if _arc_is_clear(lane, direction):
-				hardened_arcs.append({"center": lane, "bearing": direction})
-				break
-		var a: Vector2 = relic_sites[i].point
-		var b: Vector2 = relic_sites[[1, 3, 0, 2][i]].point
-		var point := a.lerp(b, 0.27)
-		rings.append(Vector3(point.x, maxf(_height(point) + 5.0, _height(a) - 8.0), point.y))
-		ring_rotations.append(Vector3(0.0, atan2(b.x - a.x, b.y - a.y), 0.0))
+func _place_magnet_spawns() -> void:
 	for radius: float in [43.0, 78.0, 115.0, 145.0]:
 		for i in range(24):
 			var p := Vector2.from_angle(_angle + i * TAU / 24.0 + radius * 0.035) * radius
@@ -201,21 +221,13 @@ func _place_routes() -> void:
 			if p.distance_to(portal_pos) < 35.0 or p.distance_to(spawn) < 18.0 or _height(p) > 27.0:
 				continue
 			var spaced := true
+			for site in setpiece_sites:
+				if p.distance_to(site.point) < 42.0:
+					spaced = false
+					break
 			for other in magnet_spawns:
 				if p.distance_to(other) < 29.0:
 					spaced = false
 					break
 			if spaced:
 				magnet_spawns.append(p)
-
-
-func _arc_is_clear(center: Vector2, bearing: float) -> bool:
-	for i in range(9):
-		var angle := bearing + lerpf(-ARC_SPAN * 0.5, ARC_SPAN * 0.5, float(i) / 8.0)
-		var p := center + Vector2.from_angle(angle) * ARC_RADIUS
-		if p.distance_to(portal_pos) < 36.0 or p.distance_to(spawn) < 19.0:
-			return false
-		for site in relic_sites:
-			if p.distance_to(site.point) < 12.0:
-				return false
-	return true
