@@ -11,9 +11,11 @@ class Boulder:
 	var material: StandardMaterial3D
 	var velocity := Vector3.ZERO
 	var spin := Vector3.ZERO
+	var orientation := Quaternion.IDENTITY
 	var radius := 3.0
 	var heat := 0.0
 	var breach_cooldown := 0.0
+	var grounded := false
 
 var terrain: Terrain
 var rocks: Array[Boulder] = []
@@ -84,9 +86,14 @@ func _physics_process(delta: float) -> void:
 			_integrate(rock, dt)
 		_collide_rocks()
 	for rock in rocks:
-		var rotation_axis := rock.spin.length()
-		if rotation_axis > 0.001:
-			rock.visual.rotate(rock.spin / rotation_axis, rotation_axis * delta)
+		var speed_sq := rock.velocity.length_squared()
+		if speed_sq < 0.09 and rock.grounded:
+			rock.spin = rock.spin.move_toward(Vector3.ZERO, delta * 12.0)
+		var rotation_speed := rock.spin.length()
+		if rotation_speed > 0.02:
+			var step_q := Quaternion(rock.spin / rotation_speed, minf(rotation_speed * delta, 0.7))
+			rock.orientation = (step_q * rock.orientation).normalized()
+		rock.visual.transform = Transform3D(Basis(rock.orientation).scaled(Vector3.ONE * rock.radius), rock.visual.position)
 		rock.material.emission_energy_multiplier = rock.heat * 1.9
 
 
@@ -113,35 +120,41 @@ func _integrate(rock: Boulder, dt: float) -> void:
 		rock.velocity.z *= -0.52
 	var normal := terrain.get_normal_at_world(next.x, next.z)
 	var floor_y := terrain.get_height_at_world(next.x, next.z)
-	var support := rock.radius / maxf(normal.y, 0.65)
-	if next.y <= floor_y + support:
+	var clearance := (next.y - floor_y) * normal.y
+	rock.grounded = false
+	if clearance <= rock.radius:
 		var incoming := -rock.velocity.dot(normal)
 		var glass := terrain.get_obsidian_at_world(next.x, next.z)
 		var soft := terrain.get_sand_at_world(next.x, next.z)
 		var horizontal := Vector2(rock.velocity.x, rock.velocity.z)
 		var slope := Vector2(normal.x, normal.z)
-		var head_on := -horizontal.normalized().dot(slope.normalized())
-		if incoming > 11.0 and horizontal.length() > 14.0 and head_on > 0.65 and normal.y < 0.82 				and soft > 0.3 and glass < 0.13 and rock.breach_cooldown <= 0.0:
+		var head_on := -horizontal.normalized().dot(slope.normalized()) if horizontal.length_squared() > 0.01 and slope.length_squared() > 0.001 else 0.0
+		if incoming > 11.0 and horizontal.length() > 14.0 and head_on > 0.65 and normal.y < 0.82 \
+				and soft > 0.3 and glass < 0.13 and rock.breach_cooldown <= 0.0:
 			var hit := Vector2(next.x, next.z) + horizontal.normalized() * rock.radius * 0.55
 			terrain.sculpt(hit, rock.radius * 2.1, -minf(8.5, incoming * 0.40))
 			rock.velocity *= 0.76
 			rock.breach_cooldown = 0.20
 			floor_y = terrain.get_height_at_world(next.x, next.z)
 			normal = terrain.get_normal_at_world(next.x, next.z)
-			support = rock.radius / maxf(normal.y, 0.65)
+			clearance = (next.y - floor_y) * normal.y
 			incoming = -rock.velocity.dot(normal)
-		if next.y <= floor_y + support:
-			# Resolve steep face penetration along the surface normal to avoid teleporting up walls.
-			var correction := (floor_y + support - next.y) * maxf(normal.y, 0.45)
-			next += normal * correction
-			if normal.y >= 0.78:
-				next.y = maxf(next.y, terrain.get_height_at_world(next.x, next.z) + rock.radius)
+		if clearance <= rock.radius:
+			rock.grounded = true
+			var penetration := rock.radius - clearance
+			next += normal * penetration
 			if incoming > 0.0:
-				var bounce := 0.55 if glass > 0.13 else (0.24 if incoming > 8.0 else 0.0)
+				var bounce := 0.48 if (glass > 0.13 and incoming > 3.5) else (0.20 if incoming > 7.0 else 0.0)
 				rock.velocity += normal * incoming * (1.0 + bounce)
-				rock.velocity *= exp(-dt * (0.28 + submerged * 0.65))
-			var rolling := normal.cross(rock.velocity) / rock.radius
-			rock.spin = rock.spin.lerp(rolling, minf(dt * 13.0, 1.0))
+			var drag := 0.38 + submerged * 0.75
+			rock.velocity *= exp(-dt * drag)
+			if normal.y > 0.84 and submerged < 0.15 and rock.velocity.length_squared() < 0.36:
+				rock.velocity = rock.velocity.move_toward(Vector3.ZERO, dt * 6.0)
+			if rock.velocity.length_squared() > 0.09:
+				var rolling := normal.cross(rock.velocity) / rock.radius
+				rock.spin = rock.spin.lerp(rolling, minf(dt * 10.0, 1.0))
+			else:
+				rock.spin = rock.spin.move_toward(Vector3.ZERO, dt * 10.0)
 	next.x = clampf(next.x, -limit, limit)
 	next.z = clampf(next.z, -limit, limit)
 	rock.visual.position = next
@@ -161,14 +174,18 @@ func _collide_rocks() -> void:
 			var axis := separation / distance if distance > 0.001 else Vector3.RIGHT
 			var inv_a := 1.0 / pow(a.radius, 3.0)
 			var inv_b := 1.0 / pow(b.radius, 3.0)
-			var correction := axis * (spacing - distance) * 0.62 / (inv_a + inv_b)
+			var correction := axis * (spacing - distance) * 0.52 / (inv_a + inv_b)
 			a.visual.position -= correction * inv_a
 			b.visual.position += correction * inv_b
 			var closing := (a.velocity - b.velocity).dot(axis)
 			if closing > 0.0:
-				var impulse := axis * closing * 1.68 / (inv_a + inv_b)
+				var restitution := 0.32 if closing > 2.2 else 0.0
+				var impulse := axis * closing * (1.0 + restitution) / (inv_a + inv_b)
 				a.velocity -= impulse * inv_a
 				b.velocity += impulse * inv_b
+				if closing < 2.2:
+					a.velocity *= 0.94
+					b.velocity *= 0.94
 
 
 func _rock_mesh() -> ArrayMesh:

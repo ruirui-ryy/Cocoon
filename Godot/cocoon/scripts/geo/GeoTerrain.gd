@@ -13,8 +13,8 @@ const COUNT := SIDE * SIDE
 const TILE_CELLS := 32
 const TILES := 8
 const TILE_SIDE := TILE_CELLS + 1
-const STEP := 1.0 / 26.0
-const FLUID_MESH_BUDGET_USEC := 4000
+const STEP := 1.0 / 20.0
+const FLUID_MESH_BUDGET_USEC := 1800
 const MAX_SAND := 95.0
 const STEAM_RADIUS := 12.0
 const WATER_SOURCE := Vector2(-136.0, -144.0)
@@ -34,6 +34,7 @@ var vent_flow := 8.0
 var erosion_enabled := true
 var conserve_sand := false
 var sand_stock := 0.0 # Sum of vertex depths. Multiply by CELL_AREA for cubic meters.
+var edit_version := 0
 
 class Steam:
 	var remaining := 6.0
@@ -179,7 +180,7 @@ func _process(_delta: float) -> void:
 		if _dirty[slot]:
 			_rebuild(slot)
 			rebuilt += 1
-			if rebuilt == 8 or Time.get_ticks_usec() >= deadline:
+			if rebuilt == 3 or Time.get_ticks_usec() >= deadline:
 				break
 
 
@@ -275,12 +276,14 @@ func raycast_terrain(origin: Vector3, direction: Vector3, max_dist: float) -> Di
 		far = minf(far, maxf(a, b))
 	if near > far:
 		return {}
+	if dir.y > 0.0 and origin.y > 120.0:
+		return {}
 	var previous := near
 	var distance := near
 	while distance <= far:
 		var point := origin + dir * distance
 		if point.y <= get_height_at_world(point.x, point.z):
-			for iteration in range(11):
+			for iteration in range(10):
 				var middle := (previous + distance) * 0.5
 				point = origin + dir * middle
 				if point.y > get_height_at_world(point.x, point.z):
@@ -293,7 +296,7 @@ func raycast_terrain(origin: Vector3, direction: Vector3, max_dist: float) -> Di
 		if distance == far:
 			break
 		previous = distance
-		distance = minf(distance + 0.65, far)
+		distance = minf(distance + clampf(distance * 0.05, 0.8, 4.5), far)
 	return {}
 
 
@@ -366,6 +369,8 @@ func sculpt(center: Vector2, radius: float, amount: float, operation: StringName
 		sand_h[i] += change
 		solid_h[i] += change
 		_mark_solid(i)
+	if not cells.is_empty():
+		edit_version += 1
 	# Route displaced fluid after the whole brush pass, so it sees the new surface.
 	for j in range(cells.size()):
 		if changes[j] > 0.0 and fraction > 0.0:
@@ -484,10 +489,10 @@ func _step_fluids(delta: float) -> void:
 					_surface_flags[i] = flags
 					_mark_vertex(0, i % SIDE, floori(float(i) / SIDE))
 				var shown_water := _shown_water[i]
-				if absf(wet - shown_water) >= 0.022 or (wet >= 0.04) != (shown_water >= 0.04):
+				if absf(wet - shown_water) >= 0.036 or (wet >= 0.04) != (shown_water >= 0.04):
 					_mark_vertex(1, i % SIDE, floori(float(i) / SIDE))
 				var shown_lava := _shown_lava[i]
-				if absf(hot - shown_lava) >= 0.026 or (hot >= 0.04) != (shown_lava >= 0.04):
+				if absf(hot - shown_lava) >= 0.042 or (hot >= 0.04) != (shown_lava >= 0.04):
 					_mark_vertex(2, i % SIDE, floori(float(i) / SIDE))
 				keep_water = keep_water or wet > 0.0001 or water_flow[i] != Vector2.ZERO
 				keep_lava = keep_lava or hot > 0.0001

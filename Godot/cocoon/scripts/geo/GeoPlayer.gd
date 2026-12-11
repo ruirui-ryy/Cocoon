@@ -29,6 +29,12 @@ var _last_stamp := Vector3.ZERO
 var _has_last_stamp := false
 var _projection := ImmediateMesh.new()
 var _projection_material := StandardMaterial3D.new()
+var _proj_has_hit := false
+var _proj_pos := Vector3.ZERO
+var _proj_radius := -1.0
+var _proj_mode := -1
+var _proj_action := 0
+var _proj_edit_version := -1
 
 
 func _ready() -> void:
@@ -263,21 +269,55 @@ func _finish_grade() -> void:
 
 
 func _draw_projection() -> void:
-	_projection.clear_surfaces()
 	if aim.is_empty():
+		if _proj_has_hit:
+			_projection.clear_surfaces()
+			_proj_has_hit = false
 		return
 	var hit: Vector3 = aim["position"]
+	var unchanged := (_proj_has_hit
+		and hit.distance_squared_to(_proj_pos) < 0.0025
+		and absf(brush_radius - _proj_radius) < 0.02
+		and brush_mode == _proj_mode
+		and _action == _proj_action
+		and terrain.edit_version == _proj_edit_version
+		and not (brush_mode == 1 and _action != 0))
+	if unchanged:
+		return
+	_proj_has_hit = true
+	_proj_pos = hit
+	_proj_radius = brush_radius
+	_proj_mode = brush_mode
+	_proj_action = _action
+	_proj_edit_version = terrain.edit_version
+	_projection.clear_surfaces()
 	var center := Vector2(hit.x, hit.z)
 	var color: Color = CUT_COLOR if _action < 0 else MODE_COLORS[brush_mode]
-	var line_width := clampf(camera.global_position.distance_to(hit) * 0.0048, 0.20, 0.90)
+	var line_width := clampf(camera.global_position.distance_to(hit) * 0.0048, 0.16, 0.85)
+	var inner_radius := maxf(0.15, brush_radius - line_width)
+	const SEGMENTS := 36
+	var inner_ring: Array[Vector3] = []
+	var outer_ring: Array[Vector3] = []
+	inner_ring.resize(SEGMENTS)
+	outer_ring.resize(SEGMENTS)
+	for i in range(SEGMENTS):
+		var dir := Vector2.from_angle(TAU * i / SEGMENTS)
+		inner_ring[i] = _projection_vertex(center + dir * inner_radius)
+		outer_ring[i] = _projection_vertex(center + dir * brush_radius)
 	_projection.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _projection_material)
 	_projection.surface_set_color(color)
-	var segments := maxi(64, ceili(TAU * brush_radius / 1.5))
-	for i in range(segments):
-		var a := Vector2.from_angle(TAU * i / segments)
-		var b := Vector2.from_angle(TAU * (i + 1) / segments)
-		_projection_quad(center + a * (brush_radius - line_width),
-			center + a * brush_radius, center + b * brush_radius, center + b * (brush_radius - line_width))
+	for i in range(SEGMENTS):
+		var next := (i + 1) % SEGMENTS
+		var pa := inner_ring[i]
+		var pb := outer_ring[i]
+		var pc := outer_ring[next]
+		var pd := inner_ring[next]
+		_projection.surface_add_vertex(pa)
+		_projection.surface_add_vertex(pb)
+		_projection.surface_add_vertex(pc)
+		_projection.surface_add_vertex(pa)
+		_projection.surface_add_vertex(pc)
+		_projection.surface_add_vertex(pd)
 	_projection_strip(center - Vector2(brush_radius * 0.22, 0), center + Vector2(brush_radius * 0.22, 0), line_width * 0.42)
 	_projection_strip(center - Vector2(0, brush_radius * 0.22), center + Vector2(0, brush_radius * 0.22), line_width * 0.42)
 	if brush_mode == 1 and _action != 0:
