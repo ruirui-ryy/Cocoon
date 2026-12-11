@@ -3,7 +3,8 @@ extends CollisionShape3D
 enum Kind { RAMP, ARC_WALL, SPIRE }
 
 const BACK_DROP := 0.85
-const ARC_STEPS := 48
+const ARC_STEPS := 32
+const ARC_PREVIEW_STEPS := 20
 const RAMP_CURVE_POWER := 1.80
 const QUARTER_PIPE_BLEND := 0.30
 
@@ -47,7 +48,7 @@ var _spire_power := 1.85
 
 static func build_preview_mesh(spec: Dictionary, terrain: StaticBody3D) -> ArrayMesh:
 	var preview = new()
-	preview._configure(spec, terrain)
+	preview._configure(spec, terrain, true)
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, preview._build_arrays(true))
 	preview.free()
@@ -55,7 +56,7 @@ static func build_preview_mesh(spec: Dictionary, terrain: StaticBody3D) -> Array
 
 
 func build(spec: Dictionary, terrain: StaticBody3D, material: Material, render_visual: bool) -> void:
-	_configure(spec, terrain)
+	_configure(spec, terrain, false)
 	_arrays = _build_arrays(false)
 	var vertices: PackedVector3Array = _arrays[Mesh.ARRAY_VERTEX]
 	var indices: PackedInt32Array = _arrays[Mesh.ARRAY_INDEX]
@@ -79,7 +80,7 @@ func build(spec: Dictionary, terrain: StaticBody3D, material: Material, render_v
 	set_process(false)
 
 
-func _configure(spec: Dictionary, terrain: StaticBody3D) -> void:
+func _configure(spec: Dictionary, terrain: StaticBody3D, preview: bool = false) -> void:
 	_terrain = terrain
 	kind = spec.kind
 	if kind == Kind.RAMP:
@@ -116,8 +117,9 @@ func _configure(spec: Dictionary, terrain: StaticBody3D) -> void:
 			_length += points[i].distance_to(points[i - 1])
 			distances.append(_length)
 		var segment := 0
-		for i in ARC_STEPS + 1:
-			var distance := _length * i / ARC_STEPS
+		var arc_steps := ARC_PREVIEW_STEPS if preview else ARC_STEPS
+		for i in arc_steps + 1:
+			var distance := _length * i / arc_steps
 			while segment < points.size() - 2 and distances[segment + 1] <= distance:
 				segment += 1
 			var t := inverse_lerp(distances[segment], distances[segment + 1], distance)
@@ -219,8 +221,11 @@ func _skirt_depth() -> float:
 
 
 func _build_arrays(preview: bool) -> Array:
-	var u_steps := 14 if kind == Kind.SPIRE else (32 if kind == Kind.RAMP else ARC_STEPS)
-	var v_steps := 28 if kind == Kind.SPIRE else (10 if kind == Kind.RAMP else 18)
+	var u_steps := 14 if kind == Kind.SPIRE else ((24 if preview else 32) if kind == Kind.RAMP else (ARC_PREVIEW_STEPS if preview else ARC_STEPS))
+	var v_steps := (24 if preview else 28) if kind == Kind.SPIRE else ((8 if preview else 10) if kind == Kind.RAMP else (10 if preview else 12))
+	var stride := v_steps + 1
+	var vert_count := (u_steps + 1) * stride
+	var index_count := u_steps * v_steps * 6
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
@@ -228,6 +233,15 @@ func _build_arrays(preview: bool) -> Array:
 	var uv2 := PackedVector2Array()
 	var rises := PackedFloat32Array()
 	var indices := PackedInt32Array()
+	vertices.resize(vert_count)
+	normals.resize(vert_count)
+	colors.resize(vert_count)
+	uv.resize(vert_count)
+	uv2.resize(vert_count)
+	rises.resize(vert_count)
+	indices.resize(index_count)
+	var vi := 0
+	var ii := 0
 	for i in u_steps + 1:
 		var uf := float(i) / u_steps
 		var u := uf * _length
@@ -265,22 +279,23 @@ func _build_arrays(preview: bool) -> Array:
 				weight = _weight(u, side)
 			var ground: float = _terrain._sample_base_height_local(xz)
 			var y := _surface_y(base, ground, weight)
-			vertices.append(Vector3(xz.x, y, xz.y))
+			vertices[vi] = Vector3(xz.x, y, xz.y)
 			var rise := maxf(y - ground, 0.0)
 			# The preview shader reads profile and rise in meters from UV.
-			uv.append(Vector2(weight, rise) if preview else Vector2(uf, vf))
-			uv2.append(Vector2.ZERO)
-			colors.append(Color(weight, clampf(rise / maxf(_rise, 0.001), 0.0, 1.0), 1.0, 0.0)
+			uv[vi] = Vector2(weight, rise) if preview else Vector2(uf, vf)
+			uv2[vi] = Vector2.ZERO
+			colors[vi] = (Color(weight, clampf(rise / maxf(_rise, 0.001), 0.0, 1.0), 1.0, 0.0)
 				if preview else Color(1.0, 4.0 * weight * (1.0 - weight), 1.0, 0.0))
-			rises.append(rise)
-			if j == 0 or i == 0:
-				continue
-			var last := vertices.size() - 1
-			var stride := v_steps + 1
-			indices.append_array(PackedInt32Array([last - stride - 1, last - 1, last,
-				last - stride - 1, last, last - stride]))
-
-	normals.resize(vertices.size())
+			rises[vi] = rise
+			if j > 0 and i > 0:
+				indices[ii] = vi - stride - 1
+				indices[ii + 1] = vi - 1
+				indices[ii + 2] = vi
+				indices[ii + 3] = vi - stride - 1
+				indices[ii + 4] = vi
+				indices[ii + 5] = vi - stride
+				ii += 6
+			vi += 1
 	var volume := 0.0
 	for i in range(0, indices.size(), 3):
 		var a := indices[i]
@@ -311,7 +326,6 @@ func _build_arrays(preview: bool) -> Array:
 		approx_volume = maxf(1.0, volume)
 		for i in vertices.size():
 			vertices[i] -= position
-		var stride := v_steps + 1
 		_strip_index_count = v_steps * 6
 		for i in u_steps:
 			var first := i * stride
