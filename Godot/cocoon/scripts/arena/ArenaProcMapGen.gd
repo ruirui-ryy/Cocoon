@@ -71,8 +71,8 @@ func _init(map_seed: int) -> void:
 	_runway_top = rng.randf_range(12.0, 15.0)
 	_sinkhole = _sink_axis * rng.randf_range(140.0, 150.0)
 	_sink_radius = rng.randf_range(60.0, 66.0)
-	_sink_rim = rng.randf_range(14.0, 18.0)
-	_sink_floor = rng.randf_range(-23.0, -20.0)
+	_sink_rim = rng.randf_range(10.0, 12.0)
+	_sink_floor = rng.randf_range(-18.0, -16.2)
 
 	_spawn_local = Vector2.from_angle(-TAU / 6.0) * 46.0
 	spawn = _spawn_local.rotated(_angle)
@@ -153,7 +153,7 @@ func height_at(x: float, z: float) -> float:
 
 	var sink_distance := p.distance_to(_sinkhole)
 	if sink_distance < _sink_radius + 15.0:
-		var wall := smoothstep(22.0, _sink_radius - 2.0, sink_distance)
+		var wall := smoothstep(19.0, _sink_radius - 2.0, sink_distance)
 		var crater := lerpf(_sink_floor, _sink_rim, wall)
 		height = lerpf(crater, height, smoothstep(_sink_radius, _sink_radius + 15.0, sink_distance))
 	return height
