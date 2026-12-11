@@ -3,11 +3,11 @@ extends RefCounted
 enum Kind { VIADUCT, DISH_BOWL, ENERGY_ARCH, HULL_WRECK, REACTOR_RUIN }
 
 var _body: StaticBody3D
-var _steel := _material(Color("46535b"))
-var _armor := _material(Color("252d37"))
-var _rust := _material(Color("93543d"))
-var _cyan := _material(Color("44d8da"), 2.2)
-var _amber := _material(Color("ffab4c"), 1.7)
+var _steel := _material(Color("242c38"))
+var _armor := _material(Color("121721"))
+var _rust := _material(Color("3d272a"))
+var _cyan := _material(Color("44d8da"), 3.0)
+var _amber := _material(Color("ffab4c"), 2.5)
 
 
 func _init() -> void:

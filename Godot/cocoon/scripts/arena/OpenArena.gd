@@ -1,5 +1,6 @@
 extends Node3D
 
+const HorizonBackdrop = preload("res://scripts/arena/ArenaHorizonBackdrop.gd")
 const MegaSetpieces = preload("res://scripts/arena/ArenaMegaSetpieces.gd")
 const ProcMap = preload("res://scripts/arena/ArenaProcMapGen.gd")
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
@@ -202,7 +203,8 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
-	_stone.albedo_color = Color(0.21, 0.18, 0.19)
+	HorizonBackdrop.build(self)
+	_stone.albedo_color = Color(0.09, 0.10, 0.14)
 	_stone.roughness = 0.92
 	_chain_glow = _glow(GOLD, 2.4)
 	_playable_limit = float(_sand_terrain.grid_size - 1) * _sand_terrain.cell_size * 0.5 - 8.0

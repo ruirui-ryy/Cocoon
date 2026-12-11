@@ -8,10 +8,10 @@ static var _accent_mat: StandardMaterial3D
 static func _ensure_materials() -> void:
 	if _stone_mat == null:
 		_stone_mat = StandardMaterial3D.new()
-		_stone_mat.albedo_color = Color(0.56, 0.50, 0.48, 1.0)
-		_stone_mat.metallic = 0.0
+		_stone_mat.albedo_color = Color(0.14, 0.16, 0.22, 1.0)
+		_stone_mat.metallic = 0.18
 		_stone_mat.metallic_specular = 0.22
-		_stone_mat.roughness = 0.95
+		_stone_mat.roughness = 0.84
 		_stone_mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 		_stone_mat.normal_scale = 1.25
 		_stone_mat.ao_light_affect = 0.55
@@ -40,7 +40,7 @@ static func _ensure_materials() -> void:
 		_accent_mat.albedo_color = Color(0.24, 0.88, 1.0, 1.0)
 		_accent_mat.emission_enabled = true
 		_accent_mat.emission = Color(0.20, 0.86, 1.0, 1.0)
-		_accent_mat.emission_energy_multiplier = 2.2
+		_accent_mat.emission_energy_multiplier = 3.2
 		_accent_mat.roughness = 0.35
 
 

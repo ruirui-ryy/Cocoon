@@ -4,21 +4,21 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 instance uniform int magnet_state = 0;
 instance uniform float resonance_glow = 0.0;
 
-uniform vec3 loose_color : source_color = vec3(0.66, 0.29, 0.19);       // Warm terracotta desert iron-sand
-uniform vec3 loose_shadow_tint : source_color = vec3(0.38, 0.16, 0.18); // Rich dusty plum-ochre shadow crevices
-uniform vec3 magnetized_color : source_color = vec3(0.11, 0.14, 0.18);  // Deep obsidian iron-steel
-uniform vec3 em_glow_color : source_color = vec3(0.20, 0.88, 1.0);
+uniform vec3 loose_color : source_color = vec3(0.055, 0.064, 0.092);
+uniform vec3 loose_shadow_tint : source_color = vec3(0.018, 0.024, 0.040);
+uniform vec3 magnetized_color : source_color = vec3(0.022, 0.062, 0.105);
+uniform vec3 em_glow_color : source_color = vec3(0.14, 0.92, 1.0);
 uniform vec3 power_color : source_color = vec3(1.0, 0.82, 0.28);
 uniform vec3 unstable_core_color : source_color = vec3(0.36, 0.26, 1.0);
 uniform vec3 unstable_crack_color : source_color = vec3(0.72, 0.95, 1.0);
-uniform vec3 sun_glint_color : source_color = vec3(1.0, 0.92, 0.72);
+uniform vec3 sun_glint_color : source_color = vec3(0.72, 0.86, 1.0);
 
-uniform float em_rim_strength : hint_range(0.0, 4.0) = 1.15;
-uniform float em_edge_strength : hint_range(0.0, 4.0) = 1.25;
+uniform float em_rim_strength : hint_range(0.0, 4.0) = 0.58;
+uniform float em_edge_strength : hint_range(0.0, 4.0) = 0.78;
 uniform float power_glow_strength : hint_range(0.0, 6.0) = 2.60;
-uniform float grain_strength : hint_range(0.0, 0.35) = 0.11;
-uniform float ripple_strength : hint_range(0.0, 0.45) = 0.20;
-uniform float glint_strength : hint_range(0.0, 2.0) = 0.42;
+uniform float grain_strength : hint_range(0.0, 0.35) = 0.06;
+uniform float ripple_strength : hint_range(0.0, 0.45) = 0.24;
+uniform float glint_strength : hint_range(0.0, 2.0) = 0.09;
 uniform vec3 world_origin_offset = vec3(0.0, 0.0, 0.0);
 
 // Optional PBR maps for loose sand and magnetized iron-sand.
@@ -84,6 +84,14 @@ vec3 triplanar_slope(vec2 x, vec2 y, vec2 z, vec3 sides, vec3 weights) {
 		+ vec3(sides.z * z.x, z.y, 0.0) * weights.z;
 }
 
+// Smooth the edges in screen space while keeping the line centers in world space.
+float elevation_line(float elevation, float spacing, float footprint) {
+	float crest = 1.0 - 2.0 * abs(fract(elevation / spacing + 0.5) - 0.5);
+	float feather = clamp(footprint / spacing, 0.0, 0.08);
+	return smoothstep(0.94 - feather, 0.995, crest)
+		* (1.0 - smoothstep(spacing * 0.25, spacing * 0.60, footprint));
+}
+
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_nrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
@@ -100,6 +108,7 @@ void fragment() {
 	float slope_shade = clamp(COLOR.b, 0.0, 1.0);
 	float powered = clamp(COLOR.a, 0.0, 1.0);
 	vec3 sample_pos = world_pos + world_origin_offset;
+	mag_edge = smoothstep(0.12, 0.88, mag_edge) * (0.82 + 0.18 * value_noise(sample_pos.xz * 0.9));
 	vec3 wn = normalize(world_nrm);
 	vec3 weights = pow(abs(wn), vec3(4.0));
 	weights /= weights.x + weights.y + weights.z;
@@ -129,18 +138,22 @@ void fragment() {
 	float rz = sand_ripples(sample_pos.xz + vec2(0.0, 0.08));
 	vec2 ripple_grad = vec2(rx - r0, rz - r0) / 0.08;
 
-	// Subtle contour / magnetic field lines on magnetized iron-sand
-	float contour = abs(fract(sample_pos.y * 1.15) - 0.5) * 2.0;
-	float contour_line = smoothstep(0.90, 0.99, contour) * mag;
+	// Fade contours on level surfaces to avoid lighting an entire plateau.
+	float footprint = fwidth(sample_pos.y);
+	float contour_slope = smoothstep(0.015, 0.06, length(wn.xz));
+	float fine_line = elevation_line(sample_pos.y, 1.25, footprint) * contour_slope;
+	float major_contour = elevation_line(sample_pos.y, 3.75, footprint) * contour_slope;
+	float contour_pulse = 0.9 + 0.1 * sin(sample_pos.y * 1.8 - TIME * 2.8);
+	float contour_line = max(fine_line * 0.42, major_contour * 0.95) * mag * contour_pulse;
 	float brushed = (value_noise(vec2(grain_uv.x * 16.0, grain_uv.y * 2.5)) - 0.5) * mag;
 
-	// Painterly warm-terracotta loose sand vs sleek obsidian magnetized iron-sand
+	// Obsidian grains and cobalt ferrofluid
 	vec3 base_loose = mix(loose_shadow_tint, loose_color, clamp(slope_shade * 1.08 + r0 * 0.09, 0.0, 1.0));
 	base_loose *= (1.0 + grain * grain_strength * 1.45);
 
 	vec3 base_mag = magnetized_color * (1.0 + grain * grain_strength * 0.55 + brushed * 0.16);
 	float loose_roughness = 0.93 - r0 * 0.03;
-	float mag_roughness = 0.54;
+	float mag_roughness = 0.24;
 	if (custom_detail_blend > 0.001) {
 		vec3 tex_col = mix(sample_triplanar(loose_albedo_tex, uv_x, uv_y, uv_z, weights),
 			sample_triplanar(loose_albedo_tex, secondary_x, secondary_y, secondary_z, weights), 0.28);
@@ -154,7 +167,7 @@ void fragment() {
 		float lum = dot(mag_col, vec3(0.2126, 0.7152, 0.0722));
 		base_mag *= mix(1.0, clamp(lum / 0.35, 0.72, 1.32), 0.35 * custom_detail_blend);
 		float mag_r = sample_triplanar(mag_roughness_tex, mag_x, mag_y, mag_z, weights).r;
-		mag_roughness = clamp(mix(0.54, mag_r * 0.44 + 0.36, custom_detail_blend), 0.38, 0.82);
+		mag_roughness = clamp(mix(mag_roughness, mag_r * 0.44 + 0.18, custom_detail_blend), 0.18, 0.62);
 	}
 	base_mag += em_glow_color * contour_line * 0.08;
 
@@ -183,18 +196,20 @@ void fragment() {
 	albedo_col = mix(albedo_col, vec3(0.10, 0.12, 0.21), unstable * 0.70);
 	ALBEDO = clamp(albedo_col, vec3(0.0), vec3(1.0));
 	ROUGHNESS = mix(loose_roughness, mag_roughness, mag);
-	METALLIC = mix(0.0, 0.46, mag);
+	METALLIC = mix(0.0, 0.72, mag);
 	SPECULAR = mix(0.18, 0.36, mag);
 
-	// Journey-style sun-glint micro sparkles on loose desert sand
+	// Cool rim light and moonlit micro sparkles on loose sand
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float fresnel = pow(1.0 - ndotv, 2.6);
-	float sparkle_cell = hash21(floor(sample_pos.xz * 18.0 + VIEW.xz * 3.5));
-	float sand_glint = smoothstep(0.982, 0.999, sparkle_cell) * (1.0 - mag) * clamp(final_world_nrm.y, 0.0, 1.0) * mix(0.65, 1.0, fresnel) * glint_strength;
+	vec3 twilight_rim = vec3(0.055, 0.075, 0.13) * pow(1.0 - ndotv, 3.2) * (1.0 - mag) * 0.65;
+	float sparkle_cell = hash21(floor(sample_pos.xz * 18.0));
+	float glint_fade = 1.0 - smoothstep(25.0, 95.0, length(world_pos - CAMERA_POSITION_WORLD));
+	float sand_glint = smoothstep(0.994, 0.9995, sparkle_cell) * glint_fade * (1.0 - mag) * clamp(final_world_nrm.y, 0.0, 1.0) * mix(0.65, 1.0, fresnel) * glint_strength;
 
 	// Crisp electromagnetic Fresnel rim + bright transition edge on magnetized sand
 	float pulse = 0.86 + 0.14 * sin(TIME * 3.2 + sample_pos.y * 3.0);
-	float em_factor = (fresnel * mag * em_rim_strength + mag_edge * em_edge_strength + contour_line * 0.24) * pulse;
+	float em_factor = (pow(1.0 - ndotv, 3.4) * mag * em_rim_strength + mag_edge * em_edge_strength) * pulse + contour_line;
 	vec3 em_emission = em_glow_color * em_factor;
 	em_emission *= mix(1.0, 0.45, unstable);
 
@@ -210,19 +225,27 @@ void fragment() {
 	float u_pulse = 0.68 + 0.32 * sin(TIME * 11.0 + world_pos.y * 5.0);
 	vec3 unstable_col = mix(unstable_core_color, unstable_crack_color, crack);
 	vec3 unstable_emission = unstable_col * unstable * (0.22 + fresnel * 1.5 + mag_edge * 0.8 + crack * 4.6) * u_pulse;
-	vec2 plate_uv = vec2(sample_pos.x + sample_pos.y * 0.68, sample_pos.z - sample_pos.y * 0.73) * 1.55;
+	vec2 plate_uv = vec2(sample_pos.x + sample_pos.y * 0.35, sample_pos.z - sample_pos.y * 0.35) * 0.22;
 	plate_uv.x += mod(floor(plate_uv.y), 2.0) * 0.5;
+	vec2 plate_id = floor(plate_uv);
 	vec2 plate_cell = fract(plate_uv);
 	vec2 plate_edge = min(plate_cell, 1.0 - plate_cell);
-	float edge_dist = min(plate_edge.x, plate_edge.y);
-	float seam = 1.0 - smoothstep(0.018, 0.034, edge_dist);
-	float bevel = smoothstep(0.025, 0.045, edge_dist) * (1.0 - smoothstep(0.045, 0.072, edge_dist));
-	vec3 forged_albedo = vec3(0.27, 0.23, 0.20) * (1.0 - seam * 0.64 + bevel * 0.42);
-	vec3 forged_emission = vec3(1.0, 0.56, 0.14) * (0.045 + fresnel * 1.05 + mag_edge * 0.68 + bevel * 0.24 + contour_line * 0.44);
+	vec2 plate_fw = max(fwidth(plate_uv), vec2(0.002));
+	vec2 seam_xy = 1.0 - smoothstep(plate_fw * 0.55, plate_fw * 1.35 + vec2(0.005), plate_edge);
+	float seam = max(seam_xy.x, seam_xy.y);
+	float plate_var = mix(0.84, 1.16, hash21(plate_id));
+	vec3 forged_albedo = vec3(0.085, 0.10, 0.135) * plate_var * (1.0 - seam * 0.60);
+	float hardened_rim = pow(1.0 - ndotv, 3.8);
+	vec3 forged_emission = vec3(1.0, 0.56, 0.14) * (
+		hardened_rim * 0.42
+		+ mag_edge * 0.12
+		+ seam * 0.36
+		+ major_contour * 0.68
+	);
 	ALBEDO = mix(ALBEDO, forged_albedo, hardened);
-	METALLIC = mix(METALLIC, 0.88, hardened);
-	ROUGHNESS = mix(ROUGHNESS, 0.25, hardened);
-	EMISSION = mix(em_emission + power_emission + sun_glint_color * sand_glint + unstable_emission, forged_emission, hardened);
+	METALLIC = mix(METALLIC, 0.62, hardened);
+	ROUGHNESS = mix(ROUGHNESS, 0.38, hardened);
+	EMISSION = mix(em_emission + power_emission + sun_glint_color * sand_glint + unstable_emission + twilight_rim, forged_emission, hardened);
 	if (magnet_state == 2) {
 		float fissure = smoothstep(0.66, 0.93, crack);
 		float pulse = 0.65 + 0.35 * sin(TIME * 34.0 + world_pos.y * 9.0);

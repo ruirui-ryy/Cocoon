@@ -1,8 +1,9 @@
 extends RefCounted
 
 const NAMES := ["赤沙裂谷", "星环群岛", "双脊裂壑", "阶梯遗迹"]
-const FOG := [Color("bd674d"), Color("8575b8"), Color("b59076"), Color("ad829c")]
-const SUN := [Color("ffd0a1"), Color("c6d8ff"), Color("ffe2b6"), Color("ffc4a2")]
+# Obsidian Dusk, Starlight Indigo, Crimson Eclipse, Violet Storm.
+const FOG := [Color("161425"), Color("141c38"), Color("321827"), Color("241b34")]
+const SUN := [Color("c2dbff"), Color("aabfff"), Color("ffc1bd"), Color("d4bbff")]
 const Mega = preload("res://scripts/arena/ArenaMegaSetpieces.gd")
 const UPGRADES := [
 	{"id": "cannon_dmg", "name": "动能过载", "desc": "动能炮与弹片伤害 +25%"},

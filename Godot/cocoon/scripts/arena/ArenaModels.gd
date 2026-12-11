@@ -289,7 +289,7 @@ static func build_fodder_bot(root: Node3D) -> Dictionary:
 
 	var chassis_mat: StandardMaterial3D = _make_pbr_mat(Color(0.16, 0.19, 0.23), 0.72, 0.42)
 	var trim_mat: StandardMaterial3D = _make_pbr_mat(Color(0.30, 0.34, 0.39), 0.80, 0.34)
-	var core_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.62, 0.22), 2.4)
+	var core_mat: StandardMaterial3D = _make_emissive_mat(Color(1.0, 0.62, 0.22), 3.4)
 
 	var shell := _add_sphere(pivot, 0.25, Vector3(0.0, 0.22, 0.0), chassis_mat)
 	shell.scale = Vector3(0.84, 0.44, 1.0)
@@ -318,8 +318,8 @@ static func build_fodder_bot(root: Node3D) -> Dictionary:
 
 static func build_heavy_beetle(root: Node3D) -> Dictionary:
 	var frame := _make_pbr_mat(Color(0.13, 0.15, 0.19), 0.83, 0.36)
-	var armor := _make_pbr_mat(Color(0.29, 0.055, 0.075), 0.77, 0.29)
-	var core := _make_emissive_mat(Color(1.0, 0.28, 0.09), 3.3)
+	var armor := _make_pbr_mat(Color(0.38, 0.06, 0.09), 0.77, 0.29)
+	var core := _make_emissive_mat(Color(1.0, 0.28, 0.09), 4.2)
 	var hull := _add_sphere(root, 0.49, Vector3(0.0, 0.47, 0.04), frame)
 	hull.scale = Vector3(1.08, 0.62, 1.14)
 	_add_cyl(root, 0.13, 0.13, 0.09, Vector3(0.0, 0.48, -0.48), core, Vector3(90.0, 0.0, 0.0), 8)
@@ -343,8 +343,8 @@ static func build_heavy_beetle(root: Node3D) -> Dictionary:
 
 static func build_flying_wasp(root: Node3D) -> Dictionary:
 	var titanium := _make_pbr_mat(Color(0.12, 0.16, 0.23), 0.83, 0.28)
-	var core := _make_emissive_mat(Color(0.35, 0.85, 1.0), 3.0)
-	var violet := _make_emissive_mat(Color(0.60, 0.27, 1.0), 2.8)
+	var core := _make_emissive_mat(Color(0.35, 0.85, 1.0), 3.6)
+	var violet := _make_emissive_mat(Color(0.60, 0.27, 1.0), 3.4)
 	var fuselage := _add_cyl(root, 0.12, 0.23, 0.68, Vector3(0.0, 0.34, 0.0), titanium, Vector3(90.0, 0.0, 0.0), 6)
 	fuselage.scale = Vector3(0.88, 1.0, 0.74)
 	_add_box(root, Vector3(0.21, 0.09, 0.05), Vector3(0.0, 0.35, -0.35), core)
