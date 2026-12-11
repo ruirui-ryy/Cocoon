@@ -1,21 +1,32 @@
 shader_type spatial;
 render_mode cull_disabled, depth_prepass_alpha;
 
+uniform sampler2D height_tex : filter_linear, repeat_disable;
+uniform sampler2D fluid_tex : filter_linear, repeat_disable;
 uniform bool molten = false;
-varying vec3 world_pos;
-varying vec2 fluid_data;
+
+varying vec3 v_world_pos;
+varying float v_depth;
+varying float v_speed;
 
 void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	fluid_data = UV;
+	vec2 grid_uv = (VERTEX.xz + vec2(256.0)) / 512.0;
+	vec2 terrain_uv = (grid_uv * 256.0 + vec2(0.5)) / 257.0;
+	vec2 fluid_uv = (grid_uv * 128.0 + vec2(0.5)) / 129.0;
+	float solid_h = texture(height_tex, terrain_uv).r;
+	vec4 f = texture(fluid_tex, fluid_uv);
+	v_depth = molten ? f.g : f.r;
+	v_speed = f.b;
+	VERTEX.y = solid_h + (v_depth >= 0.04 ? v_depth + 0.03 : -0.15);
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
-	float depth = fluid_data.x;
-	if (depth < 0.04) {
+	if (v_depth < 0.038) {
 		discard;
 	}
-	vec2 p = world_pos.xz;
+	float depth = v_depth;
+	vec2 p = v_world_pos.xz;
 	float t = TIME;
 	if (molten) {
 		float fold = sin(p.x * 0.53 + sin(p.y * 0.48) * 2.1 - t * 0.52);
@@ -29,8 +40,8 @@ void fragment() {
 		float swell = sin(p.x * 0.37 - p.y * 0.61 + t * 1.27);
 		float ripple = sin(p.y * 1.03 + p.x * 0.51 - t * 2.7 + swell * 1.6);
 		float chop = sin(p.x * 1.43 - p.y * 1.62 + t * 1.8 + ripple * 0.6);
-		float foam = smoothstep(0.72, 1.26, swell * 0.35 + ripple * 0.40 + chop * 0.25 + fluid_data.y * 0.46) *
-			smoothstep(0.12, 0.85, fluid_data.y + 0.20) * (1.0 - smoothstep(0.35, 2.7, depth));
+		float foam = smoothstep(0.72, 1.26, swell * 0.35 + ripple * 0.40 + chop * 0.25 + v_speed * 0.46) *
+			smoothstep(0.12, 0.85, v_speed + 0.20) * (1.0 - smoothstep(0.35, 2.7, depth));
 		float fresnel = pow(1.0 - abs(dot(NORMAL, VIEW)), 3.0);
 		vec3 water = mix(vec3(0.017, 0.45, 0.65), vec3(0.012, 0.19, 0.39), smoothstep(0.1, 4.0, depth));
 		ALBEDO = mix(water * (0.91 + ripple * 0.09), vec3(0.78, 0.96, 1.0), foam * 0.83 + fresnel * 0.13);
