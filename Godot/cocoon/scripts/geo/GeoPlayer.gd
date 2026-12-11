@@ -12,8 +12,8 @@ var velocity := Vector3.ZERO
 var enabled := true
 var state := "RUN"
 var brush_mode := 0
-var radius_target := 14.0
-var brush_radius := 14.0
+var radius_target := 10.0
+var brush_radius := 10.0
 var brush_strength := 12.0
 var brush_range := 220.0
 var aim: Dictionary = {}
@@ -89,8 +89,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		camera.rotation.x = clampf(camera.rotation.x - event.screen_relative.y * sensitivity * invert, -1.54, 1.54)
 	elif event is InputEventMouseButton:
 		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			var change := 2.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -2.0
-			radius_target = clampf(radius_target + change, 6.0, 36.0)
+			var step := 1.0 if radius_target <= 10.0 else 2.0
+			var change := step if event.button_index == MOUSE_BUTTON_WHEEL_UP else -step
+			radius_target = clampf(radius_target + change, 2.5, 36.0)
 		elif event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 			var action := 1 if event.button_index == MOUSE_BUTTON_LEFT else -1
 			_update_aim()
@@ -119,12 +120,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _vault() -> void:
-	var center := Vector2(position.x, position.z)
-	terrain.sculpt(center, 15.5, 16.0)
-	position.y = maxf(position.y, terrain.get_height_at_world(position.x, position.z) + 0.12)
-	velocity.y = maxf(velocity.y, 24.0)
+	velocity.y = maxf(velocity.y, 26.0)
 	_grounded = false
-	_vault_glide = 3.3
+	_vault_glide = 4.5
 
 
 func _process(delta: float) -> void:
@@ -234,7 +232,7 @@ func _update_aim() -> void:
 func _paint_stroke(point: Vector3, dt: float) -> void:
 	var from := _last_stamp if _has_last_stamp else point
 	var gap := Vector2(point.x - from.x, point.z - from.z).length()
-	var steps := maxi(1, ceili(gap / maxf(1.5, brush_radius * 0.25)))
+	var steps := maxi(1, ceili(gap / maxf(0.75, brush_radius * 0.22)))
 	for step in range(1, steps + 1):
 		var stamp := from.lerp(point, float(step) / steps)
 		var center := Vector2(stamp.x, stamp.z)

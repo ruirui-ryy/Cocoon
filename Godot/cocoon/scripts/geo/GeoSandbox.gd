@@ -5,6 +5,13 @@ const GeoPlayerScript = preload("res://scripts/geo/GeoPlayer.gd")
 const Boulders = preload("res://scripts/geo/GeoBoulderManager.gd")
 const PauseMenu = preload("res://scripts/ui/ScenePauseMenu.gd")
 const MODES := ["1  自由塑形", "2  拖拽拉坡", "3  抹平"]
+const MOVEMENT_LABELS := {
+	"RUN": "奔跑",
+	"SLIDE": "滑行",
+	"WATER SURF": "踏浪冲浪",
+	"GLIDE": "滑翔",
+	"STEAM": "蒸汽升空",
+}
 const INK := Color("#edf6f7")
 const ACCENT := Color("#87e9f1")
 
@@ -70,10 +77,11 @@ func _sound(duration: float, frequency: float, rumble: float) -> AudioStreamPlay
 func _process(_delta: float) -> void:
 	var speed := Vector2(player.velocity.x, player.velocity.z).length()
 	_readout.text = "%s    ·    %.1f m\n%s    %.1f m/s    ·    %d / %d 巨石" % [
-		MODES[player.brush_mode], player.brush_radius, player.state, speed, boulders.rocks.size(), Boulders.LIMIT]
+		MODES[player.brush_mode], player.brush_radius, MOVEMENT_LABELS[player.state],
+		speed, boulders.rocks.size(), Boulders.LIMIT]
 	_sand_box.visible = terrain.conserve_sand
 	if terrain.conserve_sand:
-		var volume := terrain.sand_stock * Terrain.CELL * Terrain.CELL
+		var volume := terrain.sand_stock * Terrain.CELL_AREA
 		_sand_readout.text = "沙量   %.0f m³" % volume
 		_sand_meter.value = volume
 
@@ -172,7 +180,7 @@ func _build_hud() -> void:
 	footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	footer.offset_top = -24.0
 	footer.offset_bottom = -24.0
-	var keys := _label(footer, "WASD 移动  ·  Shift 滑行/冲浪  ·  Space 跳跃/滑翔  ·  E 起峰\nL/R 塑形  ·  滚轮 半径  ·  B 落石  ·  V 投石  ·  F 调参  ·  R 重置  ·  Esc 暂停", 14)
+	var keys := _label(footer, "WASD 移动  ·  Shift 滑行/冲浪  ·  Space 跳跃/滑翔  ·  E 升空\nL/R 塑形  ·  滚轮 半径  ·  B 落石  ·  V 投石  ·  F 调参  ·  R 重置  ·  Esc 暂停", 14)
 	keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	_tuning = _card(root)
@@ -183,26 +191,26 @@ func _build_hud() -> void:
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 8)
 	_tuning.add_child(rows)
-	var title := _label(rows, "地质沙盒  /  Tuning", 21)
+	var title := _label(rows, "地质沙盒 · 调参", 21)
 	title.add_theme_color_override("font_color", ACCENT)
-	_radius = _slider(rows, "Brush radius", 6.0, 36.0, 0.5, player.radius_target,
+	_radius = _slider(rows, "笔刷半径", 2.5, 36.0, 0.5, player.radius_target,
 		func(value: float) -> void: player.radius_target = value, " m")
-	_slider(rows, "Brush strength", 2.0, 32.0, 0.5, player.brush_strength,
+	_slider(rows, "塑形强度", 2.0, 32.0, 0.5, player.brush_strength,
 		func(value: float) -> void: player.brush_strength = value)
-	_slider(rows, "Brush range", 40.0, 220.0, 5.0, player.brush_range,
+	_slider(rows, "笔刷射程", 40.0, 220.0, 5.0, player.brush_range,
 		func(value: float) -> void: player.brush_range = value, " m")
-	_slider(rows, "Water spring", 0.0, 42.0, 0.5, terrain.spring_flow,
+	_slider(rows, "水源流量", 0.0, 42.0, 0.5, terrain.spring_flow,
 		func(value: float) -> void: terrain.spring_flow = value)
-	_slider(rows, "Lava vent", 0.0, 28.0, 0.5, terrain.vent_flow,
+	_slider(rows, "熔岩流量", 0.0, 28.0, 0.5, terrain.vent_flow,
 		func(value: float) -> void: terrain.vent_flow = value)
-	_toggle(rows, "Sand conservation", terrain.conserve_sand,
+	_toggle(rows, "沙量守恒", terrain.conserve_sand,
 		func(value: bool) -> void: terrain.conserve_sand = value)
-	_toggle(rows, "Water erosion", terrain.erosion_enabled,
+	_toggle(rows, "水流冲蚀", terrain.erosion_enabled,
 		func(value: bool) -> void: terrain.erosion_enabled = value)
 	rows.add_child(HSeparator.new())
-	_button(rows, "Spawn Boulder Wave", boulders.spawn_wave)
-	_button(rows, "Flood Surge", terrain.flood_surge)
-	_button(rows, "Reset Canyon", _restart)
+	_button(rows, "释放滚石潮", boulders.spawn_wave)
+	_button(rows, "释放洪峰", terrain.flood_surge)
+	_button(rows, "重置峡谷", _restart)
 	_tuning.hide()
 
 

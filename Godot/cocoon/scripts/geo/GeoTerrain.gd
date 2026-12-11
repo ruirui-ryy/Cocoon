@@ -5,14 +5,16 @@ signal flood_released
 const TERRAIN_SHADER = preload("res://shaders/geo_terrain.gdshader")
 const FLUID_SHADER = preload("res://shaders/geo_fluid.gdshader")
 
-const SIDE := 129
-const CELL := 4.0
+const SIDE := 257
+const CELL := 2.0
+const CELL_AREA := CELL * CELL
 const EDGE := 256.0
 const COUNT := SIDE * SIDE
 const TILE_CELLS := 32
-const TILES := 4
+const TILES := 8
 const TILE_SIDE := TILE_CELLS + 1
 const STEP := 1.0 / 26.0
+const FLUID_MESH_BUDGET_USEC := 4000
 const MAX_SAND := 95.0
 const STEAM_RADIUS := 12.0
 const WATER_SOURCE := Vector2(-136.0, -144.0)
@@ -31,7 +33,7 @@ var spring_flow := 14.0
 var vent_flow := 8.0
 var erosion_enabled := true
 var conserve_sand := false
-var sand_stock := 0.0 # Sum of vertex depths. Multiply by CELL squared for cubic meters.
+var sand_stock := 0.0 # Sum of vertex depths. Multiply by CELL_AREA for cubic meters.
 
 class Steam:
 	var remaining := 6.0
@@ -43,7 +45,12 @@ var _steam_process: ParticleProcessMaterial
 var _nodes: Array[MeshInstance3D] = []
 var _dirty := PackedByteArray()
 var _indices := PackedInt32Array()
+var _fluid_normals := PackedVector3Array()
 var _delta_depth := PackedFloat32Array()
+var _delta_cells := PackedInt32Array()
+# A nonempty rectangle records the portion of each simulation tile to visit.
+var _active_water_tiles: Array[Rect2i] = []
+var _active_lava_tiles: Array[Rect2i] = []
 var _shown_water := PackedFloat32Array()
 var _shown_lava := PackedFloat32Array()
 var _surface_flags := PackedByteArray()
@@ -59,6 +66,8 @@ func _ready() -> void:
 			var a := z * TILE_SIDE + x
 			_indices.append_array(PackedInt32Array([a, a + 1, a + TILE_SIDE,
 				a + 1, a + TILE_SIDE + 1, a + TILE_SIDE]))
+	_fluid_normals.resize(TILE_SIDE * TILE_SIDE)
+	_fluid_normals.fill(Vector3.UP)
 	for layer in range(3):
 		var material := ShaderMaterial.new()
 		material.shader = TERRAIN_SHADER if layer == 0 else FLUID_SHADER
@@ -88,6 +97,11 @@ func reset_canyon() -> void:
 	_shown_water.fill(0.0)
 	_shown_lava.fill(0.0)
 	_surface_flags.fill(0)
+	for active in [_active_water_tiles, _active_lava_tiles]:
+		active.resize(TILES * TILES)
+		active.fill(Rect2i())
+	_delta_depth.fill(0.0)
+	_delta_cells.clear()
 	for geyser in _steam.values():
 		geyser.plume.queue_free()
 	_steam.clear()
@@ -126,6 +140,10 @@ func reset_canyon() -> void:
 					water[index] = 0.86 * rill
 				else:
 					lava[index] = 0.72 * rill
+			if water[index] > 0.0:
+				_activate(_active_water_tiles, index)
+			if lava[index] > 0.0:
+				_activate(_active_lava_tiles, index)
 	# Let the spring and vent establish visible headwaters before handing over control.
 	for tick in range(30):
 		_step_fluids(STEP)
@@ -154,13 +172,14 @@ func _process(_delta: float) -> void:
 			_rebuild(tile)
 	var rebuilt := 0
 	var tile_count := TILES * TILES
+	var deadline := Time.get_ticks_usec() + FLUID_MESH_BUDGET_USEC
 	for scan in range(tile_count * 2):
 		var slot := tile_count + _fluid_cursor
 		_fluid_cursor = (_fluid_cursor + 1) % (tile_count * 2)
 		if _dirty[slot]:
 			_rebuild(slot)
 			rebuilt += 1
-			if rebuilt == 4:
+			if rebuilt == 8 or Time.get_ticks_usec() >= deadline:
 				break
 
 
@@ -274,7 +293,7 @@ func raycast_terrain(origin: Vector3, direction: Vector3, max_dist: float) -> Di
 		if distance == far:
 			break
 		previous = distance
-		distance = minf(distance + 0.85, far)
+		distance = minf(distance + 0.65, far)
 	return {}
 
 
@@ -303,6 +322,17 @@ func sculpt(center: Vector2, radius: float, amount: float, operation: StringName
 			var i := _index(x, z)
 			var change := amount * weight
 			match operation:
+				&"add":
+					# A light, simultaneous relaxation of the brush result, within its footprint.
+					var average := 0.0
+					for direction: Vector2i in DIRECTIONS:
+						var nx := clampi(x + direction.x, 0, SIDE - 1)
+						var nz := clampi(z + direction.y, 0, SIDE - 1)
+						var neighbor_weight := 1.0 - smoothstep(0.0, radius, _world(nx, nz).distance_to(center))
+						average += sand_h[_index(nx, nz)] + amount * neighbor_weight
+					var relaxation := (average * 0.25 - sand_h[i] - change) * 0.08 * weight
+					var limit := absf(change) * 0.08
+					change += clampf(relaxation, -limit, limit)
 				&"level":
 					change = (target - solid_h[i]) * clampf(amount * weight, 0.0, 1.0)
 				&"smooth":
@@ -340,11 +370,11 @@ func sculpt(center: Vector2, radius: float, amount: float, operation: StringName
 	for j in range(cells.size()):
 		if changes[j] > 0.0 and fraction > 0.0:
 			var i := cells[j]
-			_displace(water, 1, i, minf(water_before[j], changes[j] * fraction))
-			_displace(lava, 2, i, minf(lava_before[j], changes[j] * fraction))
+			_displace(water, _active_water_tiles, 1, i, minf(water_before[j], changes[j] * fraction))
+			_displace(lava, _active_lava_tiles, 2, i, minf(lava_before[j], changes[j] * fraction))
 
 
-func _displace(field: PackedFloat32Array, layer: int, i: int, displaced: float) -> void:
+func _displace(field: PackedFloat32Array, active: Array[Rect2i], layer: int, i: int, displaced: float) -> void:
 	if displaced < 0.001:
 		return
 	var x := i % SIDE
@@ -367,6 +397,7 @@ func _displace(field: PackedFloat32Array, layer: int, i: int, displaced: float) 
 		var j: int = i + OFFSETS[k]
 		var share := displaced * weights[k] / total
 		field[j] += share
+		_activate(active, j)
 		if layer == 1:
 			water_flow[j] = (water_flow[j] + Vector2(DIRECTIONS[k]) * sqrt(share) * 9.0).limit_length(28.0)
 		_mark_vertex(layer, j % SIDE, floori(float(j) / SIDE))
@@ -374,93 +405,159 @@ func _displace(field: PackedFloat32Array, layer: int, i: int, displaced: float) 
 
 func flood_surge() -> void:
 	for z in [-140.0, -132.0, -124.0, -116.0, -108.0]:
-		_feed(water, Vector2(-_channel_center(z), z), 42.0)
+		_feed(water, _active_water_tiles, Vector2(-_channel_center(z), z), 42.0)
 	flood_released.emit()
 
 
-func _feed(field: PackedFloat32Array, origin: Vector2, amount: float) -> void:
+func _activate(active: Array[Rect2i], i: int) -> void:
+	@warning_ignore("integer_division")
+	var p := Vector2i(i % SIDE, i / SIDE)
+	var tile := mini(p.y >> 5, TILES - 1) * TILES + mini(p.x >> 5, TILES - 1)
+	var bounds := active[tile]
+	if not bounds.has_area():
+		active[tile] = Rect2i(p, Vector2i.ONE)
+	elif not bounds.has_point(p):
+		active[tile] = bounds.merge(Rect2i(p, Vector2i.ONE))
+
+
+func _feed(field: PackedFloat32Array, active: Array[Rect2i], origin: Vector2, amount: float) -> void:
+	if amount <= 0.0:
+		return
 	var p := Vector2i(_grid(origin.x, origin.y).round())
-	field[_index(p.x, p.y)] += amount * 0.48
+	# Preserve the volume and spread of the original 4 m source stencil.
+	var depth := amount * (16.0 / CELL_AREA)
+	var i := _index(p.x, p.y)
+	field[i] += depth * 0.24
+	_activate(active, i)
 	for direction: Vector2i in DIRECTIONS:
-		var q := p + direction
-		field[_index(q.x, q.y)] += amount * 0.13
+		for distance in range(1, 3):
+			var q := p + direction * distance
+			i = _index(q.x, q.y)
+			field[i] += depth * (0.11 if distance == 1 else 0.08)
+			_activate(active, i)
 
 
 func _step_fluids(delta: float) -> void:
 	var dt := clampf(delta, 0.0, STEP)
-	_feed(water, WATER_SOURCE, spring_flow * dt)
-	_feed(lava, LAVA_SOURCE, vent_flow * dt)
-	_transport(water, dt, 6.0, 0.52, true)
-	_transport(lava, dt, 0.87, 0.20, false)
-	for i in range(COUNT):
-		var wet := water[i]
-		var hot := lava[i]
-		if wet > 0.08 and hot > 0.08:
-			var mixed := minf(wet, hot) * minf(dt * 5.0, 1.0)
-			water[i] -= mixed
-			lava[i] -= mixed
-			var solidified := (1.0 - smoothstep(13.0, 24.0, obsidian_h[i])) * mixed * 1.25
-			if solidified > 0.0:
-				obsidian_h[i] += solidified
-				solid_h[i] += solidified
-				_mark_solid(i)
-			_refresh_steam(i)
-		var flags := int(water[i] >= 0.055) | (int(lava[i] >= 0.055) << 1)
-		if flags != _surface_flags[i]:
-			_surface_flags[i] = flags
-			_mark_vertex(0, i % SIDE, floori(float(i) / SIDE))
-		if absf(water[i] - _shown_water[i]) >= 0.022 or (water[i] >= 0.04) != (_shown_water[i] >= 0.04):
-			_mark_vertex(1, i % SIDE, floori(float(i) / SIDE))
-		if absf(lava[i] - _shown_lava[i]) >= 0.026 or (lava[i] >= 0.04) != (_shown_lava[i] >= 0.04):
-			_mark_vertex(2, i % SIDE, floori(float(i) / SIDE))
+	_feed(water, _active_water_tiles, WATER_SOURCE, spring_flow * dt)
+	_feed(lava, _active_lava_tiles, LAVA_SOURCE, vent_flow * dt)
+	_transport(water, _active_water_tiles, dt, 6.0, 0.52, true)
+	_transport(lava, _active_lava_tiles, dt, 0.87, 0.20, false)
+	for tile in range(TILES * TILES):
+		var water_bounds := _active_water_tiles[tile]
+		var lava_bounds := _active_lava_tiles[tile]
+		var bounds := water_bounds
+		if lava_bounds.has_area():
+			bounds = bounds.merge(lava_bounds) if bounds.has_area() else lava_bounds
+		if not bounds.has_area():
+			continue
+		var keep_water := false
+		var keep_lava := false
+		for z in range(bounds.position.y, bounds.end.y):
+			var row := _index(bounds.position.x, z)
+			for i in range(row, row + bounds.size.x):
+				var wet := water[i]
+				var hot := lava[i]
+				if erosion_enabled and wet > 0.24 and water_flow[i].length_squared() > 66.0 \
+						and sand_h[i] > 0.0 and obsidian_h[i] < 0.13:
+					var p := _world(i % SIDE, i / SIDE)
+					var downhill := get_normal_at_world(p.x, p.y)
+					if downhill.y < 0.82:
+						var lost := minf(sand_h[i], dt * 0.36 * (1.0 - downhill.y))
+						sand_h[i] -= lost
+						solid_h[i] -= lost
+						_mark_solid(i)
+				if wet > 0.08 and hot > 0.08:
+					var mixed := minf(wet, hot) * minf(dt * 5.0, 1.0)
+					water[i] -= mixed
+					lava[i] -= mixed
+					var solidified := (1.0 - smoothstep(13.0, 24.0, obsidian_h[i])) * mixed * 1.25
+					if solidified > 0.0:
+						obsidian_h[i] += solidified
+						solid_h[i] += solidified
+						_mark_solid(i)
+					_refresh_steam(i)
+					wet = water[i]
+					hot = lava[i]
+				var flags := int(wet >= 0.055) | (int(hot >= 0.055) << 1)
+				if flags != _surface_flags[i]:
+					_surface_flags[i] = flags
+					_mark_vertex(0, i % SIDE, floori(float(i) / SIDE))
+				var shown_water := _shown_water[i]
+				if absf(wet - shown_water) >= 0.022 or (wet >= 0.04) != (shown_water >= 0.04):
+					_mark_vertex(1, i % SIDE, floori(float(i) / SIDE))
+				var shown_lava := _shown_lava[i]
+				if absf(hot - shown_lava) >= 0.026 or (hot >= 0.04) != (shown_lava >= 0.04):
+					_mark_vertex(2, i % SIDE, floori(float(i) / SIDE))
+				keep_water = keep_water or wet > 0.0001 or water_flow[i] != Vector2.ZERO
+				keep_lava = keep_lava or hot > 0.0001
+		if not keep_water:
+			_active_water_tiles[tile] = Rect2i()
+		if not keep_lava:
+			_active_lava_tiles[tile] = Rect2i()
 
 
-func _transport(field: PackedFloat32Array, dt: float, rate: float, fraction: float, is_water: bool) -> void:
+func _transport(field: PackedFloat32Array, active: Array[Rect2i],
+		dt: float, rate: float, fraction: float, is_water: bool) -> void:
 	if dt <= 0.0:
 		return
-	_delta_depth.fill(0.0)
-	for i in range(COUNT):
-		var depth := field[i]
-		if depth <= 0.0001:
-			if is_water and water_flow[i] != Vector2.ZERO:
-				water_flow[i] *= 0.65
+	for tile in range(TILES * TILES):
+		var bounds := active[tile]
+		if not bounds.has_area():
 			continue
-		var x := i % SIDE
-		var surface := solid_h[i] + depth
-		var flow := Vector4.ZERO
-		var total := 0.0
-		var velocity := water_flow[i] if is_water else Vector2.ZERO
-		for k in range(4):
-			var j: int = i + OFFSETS[k]
-			if j < 0 or j >= COUNT or (k == 0 and x == 0) or (k == 1 and x == SIDE - 1):
-				continue
-			var sill := maxf(solid_h[i], solid_h[j])
-			var head := surface - maxf(sill, solid_h[j] + field[j])
-			if is_water and surface > sill:
-				var momentum := velocity[k >> 1] * (-0.036 if k % 2 == 0 else 0.036)
-				head += clampf(momentum, -0.48, minf(0.60, surface - sill))
-			flow[k] = maxf(head, 0.0) * rate * dt
-			total += flow[k]
-		var scale := minf(1.0, depth * fraction / maxf(total, 0.00001))
-		_delta_depth[i] -= total * scale
-		for k in range(4):
-			if flow[k] > 0.0:
-				_delta_depth[i + OFFSETS[k]] += flow[k] * scale
-		if is_water:
-			var current := Vector2(flow.y - flow.x, flow.w - flow.z) * (CELL * scale / (depth * dt))
-			water_flow[i] = velocity.lerp(current.limit_length(27.0), 0.30)
-	for i in range(COUNT):
-		if _delta_depth[i] != 0.0:
-			field[i] = maxf(field[i] + _delta_depth[i], 0.0)
-		if is_water and erosion_enabled and field[i] > 0.24 and water_flow[i].length_squared() > 66.0 \
-				and sand_h[i] > 0.0 and obsidian_h[i] < 0.13:
-			var p := _world(i % SIDE, i / SIDE)
-			var downhill := get_normal_at_world(p.x, p.y)
-			if downhill.y < 0.82:
-				var lost := minf(sand_h[i], dt * 0.36 * (1.0 - downhill.y))
-				sand_h[i] -= lost
-				solid_h[i] -= lost
-				_mark_solid(i)
+		for z in range(bounds.position.y, bounds.end.y):
+			var row := _index(bounds.position.x, z)
+			for i in range(row, row + bounds.size.x):
+				var depth := field[i]
+				if depth <= 0.0001:
+					if is_water and water_flow[i] != Vector2.ZERO:
+						water_flow[i] *= 0.65
+						if water_flow[i].length_squared() < 0.0001:
+							water_flow[i] = Vector2.ZERO
+					continue
+				var x := i % SIDE
+				var surface := solid_h[i] + depth
+				var flow := Vector4.ZERO
+				var total := 0.0
+				var velocity := water_flow[i] if is_water else Vector2.ZERO
+				for k in range(4):
+					var j: int = i + OFFSETS[k]
+					if j < 0 or j >= COUNT or (k == 0 and x == 0) or (k == 1 and x == SIDE - 1):
+						continue
+					var sill := maxf(solid_h[i], solid_h[j])
+					var head := surface - maxf(sill, solid_h[j] + field[j])
+					if is_water and surface > sill:
+						var momentum := velocity[k >> 1] * (-0.036 if k % 2 == 0 else 0.036)
+						head += clampf(momentum, -0.48, minf(0.60, surface - sill))
+					flow[k] = maxf(head, 0.0) * rate * dt
+					total += flow[k]
+				var scale := minf(1.0, depth * fraction / maxf(total, 0.00001))
+				if total > 0.0:
+					_accumulate_depth(i, -total * scale)
+				for k in range(4):
+					if flow[k] > 0.0:
+						_accumulate_depth(i + OFFSETS[k], flow[k] * scale)
+				if is_water:
+					var current := Vector2(flow.y - flow.x, flow.w - flow.z) * (CELL * scale / (depth * dt))
+					water_flow[i] = velocity.lerp(current.limit_length(27.0), 0.30)
+	# Apply only touched cells, including the one-cell spill across tile boundaries.
+	# Newly wet tiles participate in the surface pass now and in transport next tick.
+	for i in _delta_cells:
+		var change := _delta_depth[i]
+		if change == 0.0:
+			continue
+		var previous := field[i]
+		field[i] = maxf(previous + change, 0.0)
+		_delta_depth[i] = 0.0
+		if previous <= 0.0001 and change > 0.0:
+			_activate(active, i)
+	_delta_cells.clear()
+
+
+func _accumulate_depth(i: int, change: float) -> void:
+	if _delta_depth[i] == 0.0:
+		_delta_cells.append(i)
+	_delta_depth[i] += change
 
 
 func _mark_solid(i: int) -> void:
@@ -499,13 +596,10 @@ func _rebuild(slot: int) -> void:
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var uvs := PackedVector2Array()
-	var field := water if layer == 1 else lava
-	var visible_fluid := false
-	for z in range(z0, z0 + TILE_SIDE):
-		for x in range(x0, x0 + TILE_SIDE):
-			var i := _index(x, z)
-			var height := solid_h[i]
-			if layer == 0:
+	if layer == 0:
+		for z in range(z0, z0 + TILE_SIDE):
+			for x in range(x0, x0 + TILE_SIDE):
+				var i := _index(x, z)
 				var dx := solid_h[_index(mini(x + 1, SIDE - 1), z)] - solid_h[_index(maxi(x - 1, 0), z)]
 				var dz := solid_h[_index(x, mini(z + 1, SIDE - 1))] - solid_h[_index(x, maxi(z - 1, 0))]
 				normals.append(Vector3(-dx, CELL * 2.0, -dz).normalized())
@@ -513,21 +607,29 @@ func _rebuild(slot: int) -> void:
 				var heat := 0.86 if _surface_flags[i] & 2 else 0.0
 				colors.append(Color(clampf(sand_h[i] / 4.0, 0.0, 1.0),
 					clampf(obsidian_h[i] / 1.3, 0.0, 1.0), wetness, heat))
-			else:
+				vertices.append(Vector3(x * CELL - EDGE, solid_h[i], z * CELL - EDGE))
+	else:
+		var is_water := layer == 1
+		var field := water if is_water else lava
+		var shown := _shown_water if is_water else _shown_lava
+		var visible_fluid := false
+		for z in range(z0, z0 + TILE_SIDE):
+			var world_z := z * CELL - EDGE
+			var row := z * SIDE
+			for x in range(x0, x0 + TILE_SIDE):
+				var i := row + x
 				var depth := field[i]
-				var speed := water_flow[i].length() if layer == 1 else 0.0
-				if layer == 1:
-					_shown_water[i] = depth
-				else:
-					_shown_lava[i] = depth
-				visible_fluid = visible_fluid or depth >= 0.04
-				height += depth + 0.025 if depth >= 0.04 else -0.1
-				uvs.append(Vector2(depth, clampf(speed / 12.0, 0.0, 1.0)))
-				normals.append(Vector3.UP)
-			vertices.append(Vector3(x * CELL - EDGE, height, z * CELL - EDGE))
-	if layer != 0 and not visible_fluid:
-		_nodes[slot].mesh = null
-		return
+				shown[i] = depth
+				var wet := depth >= 0.04
+				visible_fluid = visible_fluid or wet
+				var height := solid_h[i] + (depth + 0.025 if wet else -0.1)
+				var speed := water_flow[i].length() if is_water else 0.0
+				uvs.append(Vector2(depth, minf(speed / 12.0, 1.0)))
+				vertices.append(Vector3(x * CELL - EDGE, height, world_z))
+		if not visible_fluid:
+			_nodes[slot].mesh = null
+			return
+		normals = _fluid_normals
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices
