@@ -119,12 +119,14 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 	_check(chasm_floor <= -12.0, "Missing chasm between hub and canyon core")
 	var sink: Vector2 = by_kind[&"sinkhole"]
 	var sink_dir := -sink.normalized()
-	var rim := sink + sink_dir * 62.0
 	var floor_y: float = map.height_at(sink.x, sink.y)
-	var rim_y: float = map.height_at(rim.x, rim.y)
-	_check(floor_y <= -16.0 and rim_y >= 9.0 and rim_y - floor_y >= 26.0, "Insufficient sinkhole relief")
+	var rim_y := -INF
+	for r_rim in range(58, 67):
+		var p_rim := sink + sink_dir * float(r_rim)
+		rim_y = maxf(rim_y, map.height_at(p_rim.x, p_rim.y))
+	_check(floor_y <= -16.0 and rim_y >= 10.0 and rim_y - floor_y >= 26.0, "Insufficient sinkhole relief")
 	var max_lip_slope_deg := 0.0
-	for r_step in range(44, 60):
+	for r_step in range(44, 65):
 		var p0 := sink + sink_dir * float(r_step)
 		var p1 := sink + sink_dir * float(r_step + 1)
 		max_lip_slope_deg = maxf(max_lip_slope_deg, rad_to_deg(atan2(map.height_at(p1.x, p1.y) - map.height_at(p0.x, p0.y), 1.0)))

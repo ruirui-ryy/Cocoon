@@ -153,9 +153,9 @@ func height_at(x: float, z: float) -> float:
 
 	var sink_distance := p.distance_to(_sinkhole)
 	if sink_distance < _sink_radius + 15.0:
-		var u := clampf((sink_distance - 19.0) / (_sink_radius - 21.0), 0.0, 1.0)
-		# Rideable lower bowl (<= 35 deg) leading into a 60+ deg upper cliff lip that cannot be walked out of.
-		var wall := 0.42 * smoothstep(0.0, 0.72, u) + 0.58 * smoothstep(0.72, 1.0, u)
+		var u := clampf((sink_distance - 18.0) / (_sink_radius - 20.0), 0.0, 1.0)
+		# Single continuous half-pipe bowl: gentle floor (<30 deg) steepening smoothly to ~60 deg at the rim.
+		var wall := pow(u, 2.8)
 		var crater := lerpf(_sink_floor, _sink_rim, wall)
 		height = lerpf(crater, height, smoothstep(_sink_radius, _sink_radius + 15.0, sink_distance))
 	return height
@@ -165,7 +165,7 @@ func is_magnetized(x: float, z: float) -> bool:
 	var p := Vector2(x, z).rotated(-_angle)
 	var sink_distance := p.distance_to(_sinkhole)
 	if sink_distance < _sink_radius:
-		return sink_distance >= 26.0 and sink_distance <= 38.0
+		return sink_distance >= 24.0 and sink_distance <= 42.0
 	if p.distance_squared_to(_mesa) < 18.0 * 18.0:
 		return true
 	var r := p.length()
