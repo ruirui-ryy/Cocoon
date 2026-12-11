@@ -374,6 +374,14 @@ func _resolve_slide_collisions() -> void:
 		var id := collider.get_instance_id()
 		if _impact_damage_cd.has(id):
 			continue
+		if active and collider.has_method("take_fodder_impact"):
+			var speed := maxf(incident.dot(-normal), 0.0)
+			if speed >= 12.0 and incident.length() >= 12.0:
+				collider.take_fodder_impact(speed, physics_mass, contact)
+				velocity = incident.bounce(normal) * 0.35
+				_impact_damage_cd[id] = 0.75
+				_impact_effect(contact, normal, speed, Color(1.0, 0.72, 0.24), true)
+				return
 		if collider is ArenaFodder:
 			var other := collider as ArenaFodder
 			if other._dead:

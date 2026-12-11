@@ -124,6 +124,7 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 		action.charge = charge
 		player.get_build_event_bus().dispatch_core_action(&"cannon_fire", action)
 	var affected := _push_enemies(player, origin, forward, charge)
+	affected += int(_hit_boss(hit, charge, false))
 	var wall_action := "none"
 	var prompt := "动能霰弹炮"
 	var boost_res: Dictionary = {}
@@ -194,7 +195,10 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 	if wall_action == "hardened_blocked":
 		prompt = "钢化磁体 · 动能反射"
 		var reflected_dir := forward.bounce(hit.normal)
-		affected += _push_enemies(player, hit.position, reflected_dir, maxf(charge, 0.35) * 0.9)
+		var reflected_charge := maxf(charge, 0.35) * 0.9
+		affected += _push_enemies(player, hit.position, reflected_dir, reflected_charge)
+		var reflected_hit := _ray_terrain(player, hit.position + hit.normal * 0.28, reflected_dir, ArenaPhysicsConfig.blast_range)
+		affected += int(_hit_boss(reflected_hit, reflected_charge, true))
 		for distance: float in [0.8, 2.4]:
 			ArenaVFX.spawn_shockwave_ring(host, hit.position + reflected_dir * distance, 1.0 + distance * 0.5, Color(1.0, 0.65, 0.25), 0.28, reflected_dir)
 		ArenaVFX.spawn_enemy_hit_sparks(host, hit.position, hit.normal, Color(1.0, 0.77, 0.45), 13)
@@ -356,6 +360,14 @@ func _grounded(obj: Node) -> bool:
 	return obj.has_method("is_airborne") and not bool(obj.call("is_airborne"))
 
 
+func _hit_boss(hit: Dictionary, charge: float, reflected: bool) -> bool:
+	var collider: Object = hit.get("collider")
+	if not is_instance_valid(collider) or not collider.has_method("take_cannon_hit"):
+		return false
+	collider.take_cannon_hit(hit.position, lerpf(45.0, 165.0, charge), charge, reflected)
+	return true
+
+
 func _ray_terrain(player: Player, origin: Vector3, forward: Vector3, reach: float) -> Dictionary:
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, 1 | 2, [player.get_rid()])
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, 1 | 2 | 16, [player.get_rid()])
 	return player.get_world_3d().direct_space_state.intersect_ray(query)

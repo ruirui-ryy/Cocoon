@@ -479,7 +479,7 @@ func _physics_process(delta: float) -> void:
 				if _manual_visuals:
 					_spawn_impact_flash(end_pos, vel.normalized(), (int(hit.collider.collision_layer) & 12) != 0)
 			else:
-				_impact(hit, vel.normalized())
+				_impact(hit, vel.normalized(), int(pellet.bounces))
 			_free_pellet(pellet, end_pos)
 			continue
 
@@ -526,8 +526,16 @@ func _try_ricochet(pellet: Dictionary, hit: Dictionary, vel: Vector3) -> bool:
 			target = candidate
 			break
 	var reflected := vel.bounce(normal)
-	if is_instance_valid(target):
-		var aim := origin.direction_to(target.global_position + _enemy_aim_offset(target))
+	var aim_at := target.global_position + _enemy_aim_offset(target) if is_instance_valid(target) else Vector3.INF
+	if not _manual:
+		var boss := get_tree().get_first_node_in_group("arena_boss")
+		if is_instance_valid(boss) and not boss.is_queued_for_deletion():
+			var core: Vector3 = boss.get_ricochet_target()
+			var offset := core - origin
+			if offset.dot(normal) > 0.15 and offset.length() <= ArenaPhysicsConfig.shrapnel_lock_range and offset.length_squared() < origin.distance_squared_to(aim_at):
+				aim_at = core
+	if aim_at.is_finite():
+		var aim := origin.direction_to(aim_at)
 		if not aim.is_zero_approx():
 			reflected = _spread_direction(aim, deg_to_rad(ArenaPhysicsConfig.shrapnel_spread_deg) * 0.5) * vel.length() * 1.05
 	pellet.bounces += 1
@@ -566,7 +574,14 @@ func _free_pellet(pellet: Dictionary, end_pos: Vector3) -> void:
 		node.queue_free()
 
 
-func _impact(hit: Dictionary, dir: Vector3) -> void:
+func _impact(hit: Dictionary, dir: Vector3, bounce_count: int) -> void:
+	var boss: Object = hit.get("collider")
+	if is_instance_valid(boss) and boss.has_method("take_shrapnel_hit"):
+		boss.take_shrapnel_hit(hit.position, ArenaPhysicsConfig.shrapnel_pellet_damage * _damage_scale, bounce_count)
+		_total_enemy_hits += 1
+		if _total_enemy_hits == 1 or boss.is_queued_for_deletion():
+			_confirm_hit(false, boss.is_queued_for_deletion())
+		return
 	var collider: Object = hit.get("collider")
 	var point: Vector3 = hit.get("position", global_position)
 	var hit_enemy := false

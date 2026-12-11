@@ -203,6 +203,9 @@ func step_anvil(player: Player, sand: SandTerrain, sound: SoundManager, delta: f
 		return
 	_anvil_remaining = 0.0
 	var at: Vector3 = hit.position
+	var collider: Object = hit.collider
+	if is_instance_valid(collider) and collider.has_method("take_fodder_impact"):
+		collider.take_fodder_impact(_anvil_velocity.length(), 22.0, at)
 	var host: Node = player.cannon_effects_root if is_instance_valid(player.cannon_effects_root) else player.get_parent()
 	Effects.spawn_gravity_well(host, at, 11.0, 15.0, Color(1.0, 0.45, 0.18), 0.58)
 	for enemy in player.get_tree().get_nodes_in_group("arena_enemies"):

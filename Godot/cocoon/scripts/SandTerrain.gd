@@ -5,6 +5,7 @@ const MeshTile = preload("res://scripts/SandMeshTile.gd")
 const SculptedMagnetBody = preload("res://scripts/sculpt/SculptedMagnetBody.gd")
 const MAX_SCULPTED_MAGNETS: int = 24
 
+signal magnet_shattered(center: Vector3, volume: float)
 signal power_circuit_changed(is_powered: bool)
 
 @export var use_parametric_sculpt_meshes: bool = false
@@ -1566,6 +1567,7 @@ func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float =
 			"surface_normal": (global_basis * surface.normal).normalized(),
 			"closest_surface_pos": to_global(surface.point), "closest_surface_dist": sqrt(surface.dist_sq)}
 		_remove_sculpted_magnet(magnet)
+		magnet_shattered.emit(result.origin, result.volume)
 		return result
 	var cluster := _collect_raised_magnet_cluster(world_pos, max_radius)
 	if cluster.is_empty():
@@ -1637,6 +1639,7 @@ func shatter_magnet_cluster_at_world_pos(world_pos: Vector3, max_radius: float =
 		"radius": maxf(radius, 1.5),
 		"cell_count": expanded.size(),
 	})
+	magnet_shattered.emit(result.origin, result.volume)
 	return result
 
 
@@ -3170,6 +3173,7 @@ func shatter_vertical_magnetic_wall(wall: VerticalMagneticWall, ref_world_pos: V
 		result.merge({"surface_normal": wall.normal_toward(chest), "closest_surface_pos": contact,
 			"closest_surface_dist": contact.distance_to(chest)})
 	_remove_vertical_wall(wall)
+	magnet_shattered.emit(result.origin, result.volume)
 	return result
 
 

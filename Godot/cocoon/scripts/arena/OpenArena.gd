@@ -1,6 +1,7 @@
 extends Node3D
 
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
+const Boss = preload("res://scripts/arena/ArenaBoss.gd")
 const RunDirector = preload("res://scripts/arena/ArenaRunDirector.gd")
 const TuningPresets = preload("res://scripts/movement/TuningPresets.gd")
 const UserSettings = preload("res://scripts/ui/UserSettings.gd")
@@ -13,7 +14,7 @@ const MAGNET_PILLAR_RADIUS := 3.8
 const MAGNET_PILLAR_HEIGHT := 5.0
 const MAGNET_RESPAWN_SEC := 10.0
 const GATE_SPEED := 30.0
-const GATE_HALF_WIDTH := 5.2
+const GATE_HALF_WIDTH := 5.2 * Presets.HORIZONTAL_SCALE
 const GATE_HEIGHT := 6.0
 const CHAIN_WINDOW := 5.0
 const CHAIN_RESPAWN := 4.0
@@ -30,6 +31,12 @@ class Gate:
 	var broken := false
 
 
+var _boss: Boss
+var _boss_panel: PanelContainer
+var _boss_hp: ProgressBar
+var _boss_armor: ProgressBar
+var _boss_phase: Label
+var _boss_summon: Button
 var _preset: Presets
 var _props: Node3D
 var _enemies_root: Node3D
@@ -163,6 +170,8 @@ func _ready() -> void:
 	_chain_glow = _glow(GOLD, 2.4)
 	_playable_limit = float(_sand_terrain.grid_size - 1) * _sand_terrain.cell_size * 0.5 - 8.0
 	_player.set_sand_terrain(_sand_terrain)
+	_player.collision_mask |= Boss.BODY_LAYER
+	_sand_terrain.magnet_shattered.connect(_on_magnet_shattered)
 	_player.set_sound_manager(_sound)
 	_player.sand_sliced.connect(_on_sand_sliced)
 	_player.target_prompt_changed.connect(_on_weapon_prompt)
@@ -291,12 +300,11 @@ func _physics_process(delta: float) -> void:
 	if survival:
 		var tick := _run.step(delta, _player.velocity.length())
 		if tick.phase_changed:
-			_show_feedback("阶段 %d/4 · %s" % [_run.phase_index + 1, _run.get_phase().name], GOLD)
+			_show_feedback("阶段 %d/3 · %s" % [_run.phase_index + 1, _run.get_phase().name], GOLD)
 			for archetype: int in tick.elite_burst:
 				_spawn_bug_outer_ring(archetype, 1.55, 1.22)
-		if tick.ended:
-			_finish_run(tick.victory)
-			return
+		if tick.spawn_boss:
+			_spawn_boss()
 	if _recovery != null and _recovery.is_running():
 		return
 	var pos := _player.global_position
@@ -314,6 +322,8 @@ func _physics_process(delta: float) -> void:
 	if not _magnet_pads.is_empty() and _bug_rate_scale > 0.01:
 		var rate_mult := _run.get_effective_spawn_rate_mult() if survival else 1.0
 		var cap := _run.get_effective_max_bugs(_bug_max_count) if survival else _bug_max_count
+		if _boss_active() and not _boss.is_enraged:
+			cap = maxi(0, cap - 4)
 		var interval := BUG_RESPAWN_INTERVAL / (_bug_rate_scale * rate_mult)
 		_bug_spawn_timer += delta
 		if _bug_spawn_timer >= interval:
@@ -336,6 +346,7 @@ func _restart() -> void:
 func _load_map(id: Presets.MapId) -> void:
 	if _run_overlay.visible:
 		_set_run_ended_pause(false)
+	_clear_boss()
 	_run.reset()
 	_run_damage_flash.color.a = 0.0
 	_player.kinetic_cannon_enabled = true
@@ -359,7 +370,6 @@ func _load_map(id: Presets.MapId) -> void:
 	_preview_active = false
 
 	_preset = Presets.new(id)
-	_sand_terrain.maximum_height = maxf(_sand_terrain.maximum_height, 55.0)
 	_sand_terrain.reset_world_origin_offset()
 	_sand_terrain.set_terrain_preset(_preset.height_at, _preset.is_magnetized)
 	_respawn(true)
@@ -372,6 +382,8 @@ func _load_map(id: Presets.MapId) -> void:
 
 func _respawn(rolling_start: bool) -> void:
 	var spawn := _surface(_preset.spawn.x, _preset.spawn.y, 0.32)
+	if rolling_start and _preset.id == Presets.MapId.CRATER_BOWL:
+		spawn.y = maxf(spawn.y, 58.0)
 	_player.teleport_to(spawn, _preset.spawn_yaw)
 	_player.reset_physics_interpolation()
 	if rolling_start:
@@ -484,16 +496,13 @@ func _rebuild_props() -> void:
 	_bug_spawn_timer = 0.0
 	_magnet_pads.clear()
 	var is_crater := _preset.id == Presets.MapId.CRATER_BOWL
-	if is_crater:
-		_sand_terrain.maximum_height = maxf(_sand_terrain.maximum_height, 75.0)
 	for spawn_point: Vector2 in _preset.magnet_spawns:
-		_magnet_pads.append({"pos_xz": spawn_point, "active": true, "timer": 0.0})
-		_sand_terrain.spawn_magnet_pillar(_surface(spawn_point.x, spawn_point.y), MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
+		_add_magnet_pad(spawn_point)
 	if is_crater:
 		var crater_center := _surface(0.0, 0.0)
-		_sand_terrain.spawn_hardened_spire(crater_center, 14.0, 38.0)
+		_sand_terrain.spawn_hardened_spire(crater_center, 21.7, 38.0)
 		for bearing: float in [30.0, 150.0, 270.0]:
-			_sand_terrain.spawn_hardened_arc_wall(crater_center, deg_to_rad(bearing), 78.0, 1.48, 30.0, 14.5)
+			_sand_terrain.spawn_hardened_arc_wall(crater_center, deg_to_rad(bearing), 121.0, 1.48, 46.5, 14.5)
 	if not _preset.magnet_spawns.is_empty():
 		var console_root := Node3D.new()
 		console_root.name = "BattlefieldConsole"
@@ -541,8 +550,10 @@ func _spawn_bug_outer_ring(archetype: int = -1, hp_mult: float = 1.0, size_mult:
 	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
 	for attempt in range(16):
 		var angle := randf_range(0.0, TAU)
-		var candidate := (player_xz + Vector2.from_angle(angle) * randf_range(22.0, 50.0)).limit_length(88.0)
-		if candidate.distance_squared_to(player_xz) < 18.0 * 18.0:
+		var candidate := (player_xz + Vector2.from_angle(angle) * randf_range(34.0, 77.5)).limit_length(_playable_limit - 12.0)
+		if candidate.distance_squared_to(player_xz) < 27.0 * 27.0:
+			continue
+		if _boss_active() and candidate.distance_to(Vector2(_boss.position.x, _boss.position.z)) < 10.0:
 			continue
 		var bug := ArenaFodder.new()
 		var kind := _next_bug_archetype() if archetype < 0 else archetype
@@ -642,6 +653,12 @@ func _on_sand_sliced(at_pos: Vector3, _chunk: Node3D) -> void:
 			pad.timer = MAGNET_RESPAWN_SEC
 
 
+func _add_magnet_pad(point: Vector2) -> void:
+	var result := _sand_terrain.spawn_magnet_pillar(_surface(point.x, point.y), MAGNET_PILLAR_RADIUS, MAGNET_PILLAR_HEIGHT)
+	if result.ok:
+		_magnet_pads.append({"pos_xz": point, "active": true, "timer": 0.0})
+
+
 func _update_magnet_pads(delta: float) -> void:
 	var player_xz := Vector2(_player.global_position.x, _player.global_position.z)
 	for pad in _magnet_pads:
@@ -692,12 +709,12 @@ func _build_gate(base: Vector3, yaw: float) -> void:
 	_gates.append(gate)
 
 	for side: float in [-1.0, 1.0]:
-		var x := side * (GATE_HALF_WIDTH + 0.75)
+		var x := side * (GATE_HALF_WIDTH + 0.75 * Presets.HORIZONTAL_SCALE)
 		var foot := gate.root.to_global(Vector3(x, 0, 0))
 		var floor_y := _surface(foot.x, foot.z, -0.55).y - base.y
 		var pier_height := maxf(GATE_HEIGHT + 0.85 - floor_y, 2.0)
-		_stone_box(gate.root, Vector3(x, floor_y + pier_height * 0.5, 0), Vector3(1.45, pier_height, 2.4))
-		var lintel := _stone_box(gate.root, Vector3(side * 4.6, GATE_HEIGHT + 0.54, 0), Vector3(4.0, 1.05, 2.5))
+		_stone_box(gate.root, Vector3(x, floor_y + pier_height * 0.5, 0), Vector3(1.45 * Presets.HORIZONTAL_SCALE, pier_height, 2.4 * Presets.HORIZONTAL_SCALE))
+		var lintel := _stone_box(gate.root, Vector3(side * 4.6 * Presets.HORIZONTAL_SCALE, GATE_HEIGHT + 0.54, 0), Vector3(4.0 * Presets.HORIZONTAL_SCALE, 1.05, 2.5 * Presets.HORIZONTAL_SCALE))
 		lintel.rotation.z = side * 0.07
 		_box_mesh(gate.energy, Vector3(side * GATE_HALF_WIDTH, GATE_HEIGHT * 0.5, 0), Vector3(0.16, GATE_HEIGHT, 0.19), gate.material)
 	_box_mesh(gate.energy, Vector3(0, GATE_HEIGHT, 0), Vector3(GATE_HALF_WIDTH * 2.0, 0.16, 0.19), gate.material)
@@ -736,8 +753,8 @@ func _build_figure_eight() -> void:
 	var trail_glow := _glow(Color(0.96, 0.57, 0.16), 0.55)
 	for i: int in range(36):
 		var angle := TAU * float(i) / 36.0
-		var x := 39.0 * sin(angle)
-		var z := 15.0 * sin(2.0 * angle)
+		var x := 60.45 * sin(angle)
+		var z := 23.25 * sin(2.0 * angle)
 		_torus(_props, _surface(x, z, 0.14), 0.22, 0.38, trail_glow)
 
 
@@ -987,6 +1004,7 @@ func _build_hud() -> void:
 	_run_damage_flash.color = Color(0.8, 0.06, 0.04, 0.0)
 	root.add_child(_run_damage_flash)
 	_run_damage_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_build_boss_hud(root)
 	_build_run_overlay(root)
 
 
@@ -1030,10 +1048,14 @@ func _build_run_overlay(root: Control) -> void:
 
 
 func _survival_enabled() -> bool:
-	return _run.enabled and not _magnet_pads.is_empty()
+	return _run.enabled
 
 
 func _set_survival_enabled(enabled: bool) -> void:
+	if not enabled:
+		_clear_boss()
+		if _run.state == RunDirector.ACTIVE and _run.boss_spawned:
+			_run.reset()
 	if enabled and _run.state != RunDirector.ACTIVE:
 		_run.reset()
 	_run.enabled = enabled
@@ -1042,6 +1064,7 @@ func _set_survival_enabled(enabled: bool) -> void:
 
 
 func _update_run_hud() -> void:
+	_update_boss_hud()
 	var enabled := _survival_enabled()
 	_run_pill.visible = enabled
 	_run_shield.visible = enabled
@@ -1049,10 +1072,10 @@ func _update_run_hud() -> void:
 	if not enabled:
 		_run_damage_flash.color.a = 0.0
 		return
-	var remaining := _run.get_remaining_time()
+	var remaining := _run.elapsed if _run.boss_spawned else _run.get_remaining_time()
 	_run_clock.text = "%s   ·   %s" % [_run.get_phase().name, _format_run_time(ceili(remaining))]
 	var timer_color := CYAN
-	if remaining <= 15.0:
+	if not _run.boss_spawned and remaining <= 15.0:
 		timer_color = GOLD if remaining > 5.0 else AMBER
 	_run_clock.add_theme_color_override("font_color", timer_color)
 	var cores := "◆ ".repeat(_run.integrity) + "◇ ".repeat(RunDirector.MAX_INTEGRITY - _run.integrity)
@@ -1066,7 +1089,7 @@ func _format_run_time(seconds: int) -> String:
 
 func _finish_run(victory: bool) -> void:
 	var stats := _run.get_summary()
-	_run_title.text = "突围成功 · 3 分钟存活" if victory else "核心过载 · 失速陨落"
+	_run_title.text = "巨像击破 · 战场胜利" if victory else "核心过载 · 失速陨落"
 	_run_title.add_theme_color_override("font_color", GOLD if victory else AMBER)
 	_run_stats.text = ("存活时长   %s\n总击杀   %d\n物理连锁击杀   %d（%.0f%%）\n最高物理连杀   ×%d\n最高时速   %.1f km/h\n护盾过载次数   %d" % [
 		_format_run_time(floori(stats.elapsed)), stats.total_kills, stats.physics_kills,
@@ -1165,10 +1188,14 @@ func _build_console_panel() -> void:
 	rows.add_child(pages)
 	var battlefield := _add_console_page(pages, true)
 	_run_toggle = CheckButton.new()
-	_run_toggle.text = "3 分钟生存模式"
+	_run_toggle.text = "巨像挑战模式"
 	_run_toggle.set_pressed_no_signal(_run.enabled)
 	_run_toggle.toggled.connect(_set_survival_enabled)
 	battlefield.add_child(_run_toggle)
+	_boss_summon = Button.new()
+	_boss_summon.text = "立即召唤 Boss"
+	_boss_summon.pressed.connect(_summon_boss_now)
+	battlefield.add_child(_boss_summon)
 	_bug_rate_value_label = Label.new()
 	_bug_rate_slider = _add_console_slider(battlefield, "噬铁虫刷新速率", _bug_rate_value_label, 0.0, 4.0, 0.1)
 	_bug_rate_slider.set_value_no_signal(_bug_rate_scale)
@@ -1681,3 +1708,138 @@ func _refresh_mag_tuning() -> void:
 		var control: Dictionary = _mag_tuning_controls[stat]
 		control.slider.set_value_no_signal(values[stat])
 		control.value_label.text = "%.1f %s" % [values[stat], MAG_TUNING[stat][4]]
+
+
+func _boss_active() -> bool:
+	return is_instance_valid(_boss) and not _boss.is_queued_for_deletion() and _boss.hp > 0.0
+
+
+func _summon_boss_now() -> void:
+	_set_survival_enabled(true)
+	_run.trigger_boss_now()
+	_set_console_open(false)
+
+
+func _spawn_boss() -> void:
+	_boss = Boss.new()
+	_boss.player = _player
+	_boss.terrain = _sand_terrain
+	_boss.sound = _sound
+	_boss.arena_limit = _playable_limit - 8.0
+	var player_xz := Vector2(_player.position.x, _player.position.z)
+	var sites: Array[Vector2] = [Vector2(68, 48), Vector2(-64, 48), Vector2(55, -63), Vector2(-64, -57)]
+	var site := sites[0]
+	var best_score := INF
+	for candidate in sites:
+		var distance := candidate.distance_to(player_xz)
+		var score := absf(distance - 64.0) + (100.0 if distance < 28.0 else 0.0)
+		if score < best_score:
+			best_score = score
+			site = candidate
+	_boss.position = _surface(site.x, site.y, 0.05)
+	var facing := player_xz - site
+	_boss.rotation.y = atan2(facing.x, facing.y)
+	_boss.defeated.connect(_on_boss_defeated)
+	_boss.enraged.connect(_on_boss_enraged)
+	_boss.player_hit.connect(_on_bug_hit_player)
+	_boss.callout.connect(_show_feedback)
+	_props.add_child(_boss)
+	_trim_boss_companions(maxi(0, _run.get_effective_max_bugs(_bug_max_count) - 4))
+	_show_feedback("巨像降临 · BOSS 决战", GOLD)
+	_update_boss_hud()
+
+
+func _trim_boss_companions(cap: int) -> void:
+	var bugs: Array[ArenaFodder] = []
+	for child in _enemies_root.get_children():
+		if child is ArenaFodder and not child._dead and not child.is_queued_for_deletion():
+			bugs.append(child)
+	var at := _player.global_position
+	bugs.sort_custom(func(a: ArenaFodder, b: ArenaFodder) -> bool:
+		return a.global_position.distance_squared_to(at) < b.global_position.distance_squared_to(at))
+	for i in range(cap, bugs.size()):
+		bugs[i].queue_free()
+
+
+func _on_boss_enraged() -> void:
+	_show_feedback("磁核过载 · 双重冲击波 · 增援抵达", AMBER)
+	var cap := _run.get_effective_max_bugs(_bug_max_count)
+	for archetype: int in [1, 1, 0, 2]:
+		if _living_bug_count() >= cap:
+			break
+		_spawn_bug_outer_ring(archetype)
+	var center := Vector2(_boss.position.x, _boss.position.z)
+	var flank := Vector2(_boss.basis.x.x, _boss.basis.x.z)
+	var limit := _playable_limit - 8.0
+	for side: float in [-1.0, 1.0]:
+		var point := (center + flank * 16.0 * side).clamp(Vector2.ONE * -limit, Vector2.ONE * limit)
+		_add_magnet_pad(point)
+		ArenaVFX.spawn_shockwave_ring(_props, _surface(point.x, point.y), 5.0, AMBER, 0.55)
+
+
+func _on_boss_defeated() -> void:
+	if _run.register_boss_defeated():
+		_finish_run(true)
+
+
+func _on_magnet_shattered(center: Vector3, volume: float) -> void:
+	if _boss_active():
+		_boss.take_magnet_explosion(center, clampf(sqrt(volume) / 12.0, 0.45, 1.8))
+
+
+func _clear_boss() -> void:
+	if is_instance_valid(_boss) and not _boss.is_queued_for_deletion():
+		_boss.clear_projectiles()
+		_boss.queue_free()
+	_boss = null
+
+
+func _build_boss_hud(root: Control) -> void:
+	_boss_panel = PanelContainer.new()
+	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_boss_panel)
+	_boss_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_boss_panel.offset_left = -208.0
+	_boss_panel.offset_right = 208.0
+	_boss_panel.offset_top = 62.0
+	var surface := _console_tab_style(Color(0.046, 0.066, 0.091, 0.92), Color(0.29, 0.45, 0.55, 0.8))
+	_boss_panel.add_theme_stylebox_override("panel", surface)
+	var rows := VBoxContainer.new()
+	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_panel.add_child(rows)
+	var title := _label(rows, "磁核巨像 · MAGNET COLOSSUS", 18, GOLD)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_phase = _label(rows, "", 14, CYAN)
+	_boss_phase.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_hp = _add_boss_bar(rows, AMBER, 12.0)
+	_boss_armor = _add_boss_bar(rows, CYAN, 5.0)
+	_boss_panel.hide()
+
+
+func _add_boss_bar(rows: VBoxContainer, color: Color, height: float) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.custom_minimum_size.y = height
+	bar.show_percentage = false
+	bar.add_theme_stylebox_override("fill", _console_tab_style(color, color))
+	bar.add_theme_stylebox_override("background", _console_tab_style(Color(0.10, 0.13, 0.17), Color(0.16, 0.21, 0.27)))
+	rows.add_child(bar)
+	return bar
+
+
+func _update_boss_hud() -> void:
+	var active := _boss_active() and _run.state == RunDirector.ACTIVE
+	_boss_panel.visible = active
+	if is_instance_valid(_boss_summon):
+		_boss_summon.disabled = active
+	if not active:
+		return
+	_boss_hp.max_value = _boss.max_hp
+	_boss_hp.value = _boss.hp
+	var broken := _boss.stagger_left > 0.0
+	_boss_armor.max_value = _boss.stagger_duration if broken else _boss.stagger_threshold
+	_boss_armor.value = _boss.stagger_left if broken else _boss.stagger
+	var phase := "狂暴 II" if _boss.is_enraged else "装甲 I"
+	var status := "破防硬直! %.1fs" % _boss.stagger_left if broken else "装甲硬直"
+	_boss_phase.text = "%s   ·   %.0f / %.0f HP   ·   %s" % [phase, _boss.hp, _boss.max_hp, status]
+	_boss_phase.add_theme_color_override("font_color", GOLD if broken else CYAN)
