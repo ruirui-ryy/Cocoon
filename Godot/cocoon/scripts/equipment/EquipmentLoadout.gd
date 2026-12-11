@@ -10,7 +10,8 @@ var primary_id: StringName = &"kinetic_cannon"
 var transmuter_id: StringName = &"hardening_gun"
 var throwable_id: StringName = &"magnetic_gun"
 var brush_id: StringName = &"brush_smart"
-var weapon_cores: Dictionary = {&"kinetic_cannon": &"core_shatter_boost"}
+var weapon_cores: Dictionary = {}
+var unlocked_cores: Array[StringName] = []
 var active_weapon_index: int:
 	get:
 		return 0
@@ -32,18 +33,44 @@ var equipped_modifiers: Array[StringName] = []
 func get_active_core_id(weapon_id: StringName = &"") -> StringName:
 	if weapon_id == &"":
 		weapon_id = primary_id
-	return weapon_cores.get(weapon_id, Registry.get_item(weapon_id).get("default_core", &""))
+	return weapon_cores.get(weapon_id, &"")
+
+
+func is_core_unlocked(core_id: StringName) -> bool:
+	return core_id in unlocked_cores
+
+
+func unlock_core(core_id: StringName, auto_equip_if_empty: bool = true) -> bool:
+	var entry := Registry.get_item(core_id)
+	if entry.get("category") != Registry.Category.WEAPON_CORE:
+		return false
+	if not is_core_unlocked(core_id):
+		unlocked_cores.append(core_id)
+	var weapon_id: StringName = entry.weapon_id
+	if auto_equip_if_empty and get_active_core_id(weapon_id) == &"":
+		weapon_cores[weapon_id] = core_id
+	loadout_changed.emit()
+	return true
 
 
 func set_weapon_core(weapon_id: StringName, core_id: StringName) -> bool:
-	var entry := Registry.get_item(core_id)
-	if entry.get("category") != Registry.Category.WEAPON_CORE or entry.get("weapon_id") != weapon_id:
-		return false
 	if get_active_core_id(weapon_id) == core_id:
 		return false
-	weapon_cores[weapon_id] = core_id
+	if core_id == &"":
+		weapon_cores.erase(weapon_id)
+	else:
+		if not is_core_unlocked(core_id) or Registry.get_item(core_id).get("weapon_id") != weapon_id:
+			return false
+		weapon_cores[weapon_id] = core_id
 	loadout_changed.emit()
 	return true
+
+
+func reset_weapon_cores() -> void:
+	weapon_cores.clear()
+	unlocked_cores.clear()
+	loadout_changed.emit()
+
 
 
 func get_listener_script(id: StringName) -> Script:
@@ -138,7 +165,8 @@ func reset_defaults() -> void:
 	transmuter_id = &"hardening_gun"
 	throwable_id = &"magnetic_gun"
 	brush_id = &"brush_smart"
-	weapon_cores = {&"kinetic_cannon": &"core_shatter_boost"}
+	weapon_cores.clear()
+	unlocked_cores.clear()
 	equipped_modifiers.clear()
 	_notify_loadout_changed(previous)
 

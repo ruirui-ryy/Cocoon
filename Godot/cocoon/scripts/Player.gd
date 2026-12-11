@@ -2166,7 +2166,7 @@ func get_weapon_aim_hint() -> Dictionary:
 		var smart := get_smart_brush_hud_state()
 		return {"text": smart.icon + " " + smart.label, "crosshair": "+", "color": smart.color}
 	if _can_reverse_off_wall():
-		return {"text": "左键 · 碎墙反跳", "crosshair": "◎", "color": EquipmentController.GOLD}
+		return {"text": "", "boost_ready": true, "crosshair": "◎", "color": EquipmentController.GOLD}
 	if is_mag_tethering():
 		var hint: String
 		match ArenaPhysicsConfig.mag_gun_mode:
@@ -2320,7 +2320,7 @@ func _update_weapon_aim(sand_hit: Vector3, primary: bool) -> void:
 	elif ArenaPhysicsConfig.explosion_boost_enabled:
 		_boost_ready_aim = _sand_terrain.is_magnet_within_boost_radius(sand_hit, global_position, _effective_boost_radius())
 		if _boost_ready_aim:
-			_aim_hint = {"text": "爆破推进", "crosshair": "◎", "color": EquipmentController.GOLD}
+			_aim_hint = {"text": "", "boost_ready": true, "crosshair": "◎", "color": EquipmentController.GOLD}
 
 
 func _get_ramp_height_limit() -> float:

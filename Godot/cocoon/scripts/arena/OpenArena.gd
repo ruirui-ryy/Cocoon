@@ -25,7 +25,6 @@ const CHAIN_RADIUS := 3.4
 const GOLD := Color(1.0, 0.74, 0.20)
 const CYAN := Color(0.47, 0.92, 1.0)
 const AMBER := Color(1.0, 0.28, 0.08)
-const BRUSH_NAMES := ["磁弧墙", "磁坡", "", "", "智能笔刷"]
 
 class Gate:
 	var root: Node3D
@@ -109,6 +108,7 @@ var _stone := StandardMaterial3D.new()
 var _chain_glow: StandardMaterial3D
 var _console_parts: Dictionary = {}
 const EquipmentPanel = preload("res://scripts/ui/EquipmentPanel.gd")
+const MagBoostIndicator = preload("res://scripts/arena/MagBoostIndicator.gd")
 const EquipmentRegistry = preload("res://scripts/equipment/EquipmentRegistry.gd")
 const CANNON_TUNING := {
 	"kinetic_max_speed": ["高速满代偿速度", 12.0, 36.0, 1.0, "m/s"],
@@ -160,16 +160,14 @@ var _mag_soft_cap_slider: HSlider
 var _mag_soft_cap_value_label: Label
 var _mag_speed_lines_mat: ShaderMaterial
 var _mag_speed_lines_intensity: float = 0.0
-var _mag_boost_badge: Label
+var _boost_indicator: MagBoostIndicator
 var _bug_rate_scale: float = BUG_DEFAULT_RATE_SCALE
 
 var _map_badge: Label
-var _subtitle: Label
 var _speed: Label
 var _progress: Label
 var _feedback: Label
 var _crosshair: Label
-var _boost_aim_hint: Label
 var _fade: ColorRect
 var _interact_prompt: Label
 var _console_hint: Label
@@ -407,6 +405,7 @@ func _restart() -> void:
 	if _proc_map:
 		_load_proc_stage(_proc_first_seed, 1)
 	else:
+		_player.get_equipment_loadout().reset_weapon_cores()
 		_load_map(_preset.id)
 
 
@@ -450,15 +449,13 @@ func _load_map(id: Presets.MapId) -> void:
 	_respawn(true)
 	_rebuild_props()
 	_run_toggle.disabled = _proc_map != null or _magnet_pads.is_empty()
-	_map_badge.text = "F%d  %s" % [int(id) + 1, Presets.NAMES[id]]
-	_subtitle.text = Presets.SUBTITLES[id]
+	_map_badge.text = Presets.NAMES[id]
 	$WorldEnvironment.environment.fog_light_color = _classic_fog
 	$Sun.light_color = _classic_sun
 	if _proc_map:
 		$WorldEnvironment.environment.fog_light_color = ProcMap.FOG[_proc_map.biome]
 		$Sun.light_color = ProcMap.SUN[_proc_map.biome]
-		_map_badge.text = "STAGE %d · %s #%d" % [_proc_stage, ProcMap.NAMES[_proc_map.biome], _proc_map.seed_value]
-		_subtitle.text = "N 随机新图 · F 控制台 · F1-F3 经典图"
+		_map_badge.text = "STAGE %d" % _proc_stage
 	_update_hud()
 
 
@@ -508,7 +505,7 @@ func _set_pause_open(open: bool) -> void:
 	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
 	_player.set_mouse_captured(not open and _capture_before_pause)
 	_crosshair.visible = not open
-	_boost_aim_hint.hide()
+	_boost_indicator.hide()
 	_interact_prompt.hide()
 	if not open:
 		_refresh_console_shortcuts()
@@ -539,7 +536,7 @@ func _set_console_open(open: bool) -> void:
 	_player.set_controls_paused(open or (_recovery != null and _recovery.is_running()))
 	_player.set_mouse_captured(not open and _capture_before_pause)
 	_crosshair.visible = not open
-	_boost_aim_hint.hide()
+	_boost_indicator.hide()
 	_interact_prompt.hide()
 	if open:
 		_console_tab_buttons[_console_tab].grab_focus()
@@ -990,7 +987,6 @@ func _build_hud() -> void:
 	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(rows)
 	_map_badge = _label(rows, "", 21, CYAN)
-	_subtitle = _label(rows, "", 13, Color(0.74, 0.84, 0.86))
 	_speed = _label(rows, "", 18, Color.WHITE)
 	_progress = _label(rows, "", 14, Color(0.86, 0.92, 0.93))
 	_run_shield = VBoxContainer.new()
@@ -1007,8 +1003,6 @@ func _build_hud() -> void:
 	shield_fill.set_corner_radius_all(3)
 	_run_shield_bar.add_theme_stylebox_override("fill", shield_fill)
 	_run_shield.add_child(_run_shield_bar)
-	_feedback = _label(rows, "", 14, GOLD)
-	_feedback.hide()
 
 	var clock_row := CenterContainer.new()
 	clock_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1025,23 +1019,18 @@ func _build_hud() -> void:
 	_crosshair.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_crosshair.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	_boost_aim_hint = _label(root, "爆破推进", 13, GOLD)
-	_boost_aim_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_boost_aim_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_boost_aim_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	_boost_aim_hint.offset_bottom += 18.0 - _boost_aim_hint.offset_top
-	_boost_aim_hint.offset_top = 18.0
-	_boost_aim_hint.hide()
-	_mag_boost_badge = _label(root, "", 16, CYAN)
-	_mag_boost_badge.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_mag_boost_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_mag_boost_badge.add_theme_constant_override("outline_size", 5)
-	_mag_boost_badge.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	_mag_boost_badge.offset_bottom += 44.0 - _mag_boost_badge.offset_top
-	_mag_boost_badge.offset_top = 44.0
-	_mag_boost_badge.hide()
-	var hint := _label(root, "左键主武器 · Q 钢化 · E 发射磁力球 · 按住E钩爪牵引 · 右键智能塑形(点按放坡/拖拽调坡弯墙) · 1–2 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
-	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
+	_boost_indicator = MagBoostIndicator.new()
+	root.add_child(_boost_indicator)
+	_boost_indicator.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var feedback_row := CenterContainer.new()
+	feedback_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(feedback_row)
+	feedback_row.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	feedback_row.offset_top = 64.0
+	feedback_row.offset_bottom = 64.0
+	_feedback = _label(feedback_row, "", 14, GOLD)
+	_feedback.hide()
 
 	_interact_prompt = _label(root, "", 18, CYAN)
 	_interact_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1160,7 +1149,9 @@ func _update_run_hud() -> void:
 	_update_boss_hud()
 	var enabled := _survival_enabled()
 	_run_pill.visible = enabled
-	_run_shield.visible = enabled
+	_run_shield_label.text = "动能护盾  %.0f / %.0f" % [_run.shield, _run.max_shield]
+	_run_shield_bar.max_value = _run.max_shield
+	_run_shield_bar.value = _run.shield
 	_run_damage_flash.visible = enabled
 	if not enabled:
 		_run_damage_flash.color.a = 0.0
@@ -1176,10 +1167,6 @@ func _update_run_hud() -> void:
 	if not _proc_map and not _run.boss_spawned and remaining <= 15.0:
 		timer_color = GOLD if remaining > 5.0 else AMBER
 	_run_clock.add_theme_color_override("font_color", timer_color)
-	var cores := "◆ ".repeat(_run.integrity) + "◇ ".repeat(RunDirector.MAX_INTEGRITY - _run.integrity)
-	_run_shield_label.text = "动能护盾  %.0f / %.0f   %s" % [_run.shield, _run.max_shield, cores.strip_edges()]
-	_run_shield_bar.max_value = _run.max_shield
-	_run_shield_bar.value = _run.shield
 
 
 func _format_run_time(seconds: int) -> String:
@@ -1209,7 +1196,7 @@ func _set_run_ended_pause(ended: bool) -> void:
 	_player.set_controls_paused(ended or (_recovery != null and _recovery.is_running()))
 	_player.set_mouse_captured(not ended)
 	_crosshair.visible = not ended
-	_boost_aim_hint.hide()
+	_boost_indicator.hide()
 	_interact_prompt.hide()
 	if ended:
 		_run_retry.grab_focus()
@@ -1358,7 +1345,7 @@ func _build_console_panel() -> void:
 		_refresh_console_labels()
 	)
 	_build_weapon_controls(_add_console_page(pages, true))
-	_build_equipment_controls(_add_console_page(pages, false))
+	_build_equipment_controls(_add_console_page(pages, true))
 	_select_console_tab(0)
 
 	rows.add_child(HSeparator.new())
@@ -1678,65 +1665,22 @@ func _update_hud() -> void:
 	var aim := _player.get_weapon_aim_hint()
 	_crosshair.text = aim.crosshair
 	_crosshair.add_theme_color_override("font_color", aim.color)
-	_boost_aim_hint.text = aim.text
-	_boost_aim_hint.add_theme_color_override("font_color", aim.color)
-	_boost_aim_hint.visible = not aim.text.is_empty() and not _paused and not _console_open
 
 	var data := _player.get_movement_telemetry()
-	var state := "地面" if bool(data.get("on_floor", false)) else "腾空"
-	if bool(data.get("on_mag_curve", false)):
-		state = "磁弧"
-	elif bool(data.get("is_sliding", false)):
-		state = "滑行"
-	var slowmo := " · 慢放" if Engine.time_scale < 0.95 else ""
-	var shape := _player.sculpt_shape
-	var brush_name: String = BRUSH_NAMES[shape] if shape >= 0 and shape < BRUSH_NAMES.size() else "—"
-	if shape == Player.SculptShape.SMART:
-		var smart := _player.get_smart_brush_hud_state()
-		brush_name = "智能笔刷 [%s]" % (smart.label if smart.dragging else smart.ready_text)
-		var wall_recharge := _player.get_vertical_wall_recharge_remaining()
-		if wall_recharge > 0.0:
-			brush_name += " · %.1f 秒后恢复 1 次" % wall_recharge
-	elif shape == Player.SculptShape.RAMP:
-		if _player.is_sculpting_ramp_preview():
-			var height := _player.get_sculpt_ramp_height()
-			var slope_deg := _player.get_sculpt_ramp_slope_deg()
-			if _player.is_sculpting_reverse_ramp():
-				brush_name = "反坡 %.1fm (%.0f°) · 接住高空下落" % [absf(height), slope_deg]
-			else:
-				brush_name = "正坡 %.1fm (%.0f°) · 起跳" % [height, slope_deg]
-		else:
-			brush_name = "磁坡 %.0f m · 按住右键上调正坡 / 下调反坡" % Player.SCULPT_RAMP_LENGTH
-	var mag_boost_active := bool(data.get("mag_boost_active", false)) and not _paused and not _console_open
-	var mag_boost_kind := str(data.get("mag_boost_kind", ""))
+	var show_boost := _crosshair.visible
+	var mag_boost_active := bool(data.get("mag_boost_active", false)) and show_boost
+	_boost_indicator.mag_boost_kind = str(data.get("mag_boost_kind", "")) if mag_boost_active else ""
+	_boost_indicator.explosion_boost_ready = show_boost and bool(aim.get("boost_ready", false))
+	_boost_indicator.visible = show_boost
 	var target_lines := 0.68 if mag_boost_active else 0.0
 	_mag_speed_lines_intensity = move_toward(_mag_speed_lines_intensity, target_lines, 0.12)
 	if _mag_speed_lines_mat != null:
 		_mag_speed_lines_mat.set_shader_parameter("intensity", _mag_speed_lines_intensity)
-	if mag_boost_active:
-		match mag_boost_kind:
-			"ramp_up": _mag_boost_badge.text = "▲ 磁坡弹射"
-			"ramp_down": _mag_boost_badge.text = "▼ 磁坡俯冲"
-			"mag_curve": _mag_boost_badge.text = "↻ 磁轨加速"
-			_: _mag_boost_badge.text = ""
-		_mag_boost_badge.visible = not _mag_boost_badge.text.is_empty()
-	else:
-		_mag_boost_badge.hide()
 
-	var boost_arrow := " »" if mag_boost_active else ""
-	var speed := _player.velocity.length()
-	_speed.text = "%.1f m/s%s  %s  ·  %s  ·  %s%s" % [
-		speed, boost_arrow, _player.movement_config.get_speed_tier(speed), state, brush_name, slowmo,
-	]
+	_speed.text = "速度 %.1f m/s" % _player.velocity.length()
 	_speed.add_theme_color_override("font_color", CYAN if mag_boost_active else Color.WHITE)
 	if _proc_map:
-		var summary := PackedStringArray()
-		for upgrade in ProcMap.UPGRADES:
-			if _proc_upgrades.has(upgrade.id):
-				summary.append("%s ×%d" % [upgrade.name, _proc_upgrades[upgrade.id]])
-		_progress.text = "高地祭坛 %d/%d" % [_proc_map.relic_count - _relics.size(), _proc_map.relic_count]
-		if not summary.is_empty():
-			_progress.text += "   ·   " + "  ".join(summary)
+		_progress.text = "祭坛 %d/%d" % [_proc_map.relic_count - _relics.size(), _proc_map.relic_count]
 		return
 	if not _magnet_pads.is_empty():
 		var active_pads := 0
@@ -1984,6 +1928,8 @@ func _new_proc_seed() -> int:
 
 
 func _load_proc_stage(map_seed: int, stage: int) -> void:
+	if stage == 1:
+		_player.get_equipment_loadout().reset_weapon_cores()
 	_proc_map = ProcMap.new(map_seed)
 	_proc_stage = stage
 	_load_map(Presets.MapId.CRATER_BOWL)
@@ -2122,7 +2068,20 @@ func _collect_relic(relic: RelicTarget) -> void:
 	_sound.play_collect()
 	_shatter_relic(relic.crystal.global_position)
 	_player.launch_from_relic()
-	_show_feedback("获得强化: %s (%s)" % [upgrade.name, upgrade.desc], GOLD)
+	var feedback := "获得强化: %s (%s)" % [upgrade.name, upgrade.desc]
+	var loadout := _player.get_equipment_loadout()
+	var unlock_id: StringName = &""
+	for core_id in EquipmentRegistry.get_ids(EquipmentRegistry.Category.WEAPON_CORE):
+		if loadout.is_core_unlocked(core_id):
+			continue
+		if EquipmentRegistry.get_item(core_id).weapon_id == loadout.primary_id:
+			unlock_id = core_id
+			break
+		if unlock_id == &"":
+			unlock_id = core_id
+	if unlock_id != &"" and loadout.unlock_core(unlock_id):
+		feedback += " · 解锁核心：%s" % EquipmentRegistry.get_item(unlock_id).name
+	_show_feedback(feedback, GOLD)
 
 
 func _shatter_relic(world_center: Vector3) -> void:

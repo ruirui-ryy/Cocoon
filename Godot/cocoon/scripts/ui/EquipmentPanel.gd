@@ -14,11 +14,12 @@ var _loadout: Loadout
 var _on_changed := Callable()
 var _cards: Dictionary = {}
 var _surface_style := StyleBoxFlat.new()
-var _core_label: Label
+var _core_sockets: Dictionary = {}
 var _title_font := FontVariation.new()
 
 
 func _init() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 6)
 	_surface_style.bg_color = SURFACE
 	_surface_style.set_corner_radius_all(8)
@@ -47,8 +48,20 @@ func bind_loadout(loadout: Loadout, on_changed: Callable = Callable()) -> void:
 func refresh() -> void:
 	if _loadout == null:
 		return
-	var core := Registry.get_item(_loadout.get_active_core_id())
-	_core_label.text = "主武器 T3 核心  //  %s" % core.get("name", "")
+	for weapon_id: StringName in _core_sockets:
+		var socket: Dictionary = _core_sockets[weapon_id]
+		var active_core := _loadout.get_active_core_id(weapon_id)
+		var status: Label = socket.status
+		if active_core == &"":
+			status.text = "核心槽位：空（探索地图祭坛解锁）"
+		else:
+			status.text = "核心槽位：%s" % Registry.get_item(active_core).name
+		for core_id: StringName in socket.chips:
+			var chip: Button = socket.chips[core_id]
+			var core := Registry.get_item(core_id)
+			chip.disabled = not _loadout.is_core_unlocked(core_id)
+			chip.text = "🔒 %s · 祭坛解锁" % core.name if chip.disabled else core.name
+			_style_button(chip, core.get("color", STEEL), active_core == core_id)
 	for id: StringName in _cards:
 		var card: Dictionary = _cards[id]
 		var item := Registry.get_item(id)
@@ -56,10 +69,7 @@ func refresh() -> void:
 		var is_weapon: bool = item.category == Registry.Category.WEAPON
 		var equipped: bool = id in _loadout.equipped_weapons if is_weapon else id == _loadout.get_active_brush_id()
 		var category: int = item.category
-		if category == Registry.Category.WEAPON_CORE:
-			card.panel.visible = item.weapon_id == _loadout.primary_id
-			equipped = id == _loadout.get_active_core_id()
-		elif category == Registry.Category.MODIFIER:
+		if category == Registry.Category.MODIFIER:
 			equipped = _loadout.has_modifier(id)
 		var toggle: Button = card.toggle
 		if is_weapon:
@@ -94,10 +104,6 @@ func _active_weapon_updated(_id: StringName) -> void:
 
 func _build() -> void:
 	_add_weapon_row("主武器 · 左键", &"primary")
-	_core_label = _label(self, "", 13, Color(0.78, 0.87, 0.90))
-	var cores := _add_row()
-	for id in Registry.get_ids(Registry.Category.WEAPON_CORE):
-		_add_equipment_card(cores, id, false)
 	_add_weapon_row("改态 · Q", &"transmuter")
 	_add_weapon_row("投掷 · E", &"throwable")
 
@@ -153,7 +159,7 @@ func _add_card(parent: Container, height: int) -> PanelContainer:
 	return card
 
 
-func _card_content(card: PanelContainer) -> HBoxContainer:
+func _card_content(card: Container) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_theme_constant_override("separation", 8)
@@ -165,7 +171,10 @@ func _add_equipment_card(parent: Container, id: StringName, is_weapon: bool) -> 
 	var item := Registry.get_item(id)
 	var accent: Color = item.get("color", STEEL)
 	var panel := _add_card(parent, 88 if is_weapon else 84)
-	var row := _card_content(panel)
+	var content := VBoxContainer.new()
+	content.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.add_child(content)
+	var row := _card_content(content)
 	var icon := _add_icon(row, id, accent)
 	var copy := _copy_column(row)
 	var title_row := HFlowContainer.new()
@@ -190,16 +199,36 @@ func _add_equipment_card(parent: Container, id: StringName, is_weapon: bool) -> 
 	if Loadout.is_primary_weapon(id):
 		select = _add_action(actions, 68)
 		select.pressed.connect(func() -> void: _loadout.select_weapon_by_id(id))
+		_add_core_socket(content, id)
 	_cards[id] = {"panel": panel, "icon": icon, "toggle": toggle, "select": select, "hovered": false}
 	panel.mouse_entered.connect(_set_hover.bind(id, true))
 	panel.mouse_exited.connect(_set_hover.bind(id, false))
 
 
+func _add_core_socket(parent: VBoxContainer, weapon_id: StringName) -> void:
+	var status := _label(parent, "", 11, TEXT)
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var chips := HFlowContainer.new()
+	chips.mouse_filter = Control.MOUSE_FILTER_PASS
+	chips.add_theme_constant_override("h_separation", 5)
+	parent.add_child(chips)
+	var buttons: Dictionary = {}
+	for core_id in Registry.get_ids(Registry.Category.WEAPON_CORE):
+		if Registry.get_item(core_id).weapon_id != weapon_id:
+			continue
+		var chip := _add_action(chips, 0)
+		chip.pressed.connect(_toggle_core.bind(weapon_id, core_id))
+		buttons[core_id] = chip
+	_core_sockets[weapon_id] = {"status": status, "chips": buttons}
+
+
+func _toggle_core(weapon_id: StringName, core_id: StringName) -> void:
+	_loadout.set_weapon_core(weapon_id, &"" if _loadout.get_active_core_id(weapon_id) == core_id else core_id)
+
+
 func _toggle_item(id: StringName, is_weapon: bool) -> void:
 	if is_weapon:
 		_loadout.set_weapon_equipped(id, id not in _loadout.equipped_weapons)
-	elif Registry.get_item(id).category == Registry.Category.WEAPON_CORE:
-		_loadout.set_weapon_core(_loadout.primary_id, id)
 	elif Registry.get_item(id).category == Registry.Category.MODIFIER:
 		_loadout.set_modifier_equipped(id, not _loadout.has_modifier(id))
 	else:
