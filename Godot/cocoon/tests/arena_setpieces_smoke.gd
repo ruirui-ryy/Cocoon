@@ -118,10 +118,17 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 		chasm_floor = minf(chasm_floor, map.height_at(point.x, point.y))
 	_check(chasm_floor <= -12.0, "Missing chasm between hub and canyon core")
 	var sink: Vector2 = by_kind[&"sinkhole"]
-	var rim := sink - sink.normalized() * 62.0
+	var sink_dir := -sink.normalized()
+	var rim := sink + sink_dir * 62.0
 	var floor_y: float = map.height_at(sink.x, sink.y)
 	var rim_y: float = map.height_at(rim.x, rim.y)
-	_check(floor_y <= -16.0 and rim_y >= 8.0 and rim_y - floor_y >= 24.0, "Insufficient sinkhole relief")
+	_check(floor_y <= -16.0 and rim_y >= 9.0 and rim_y - floor_y >= 26.0, "Insufficient sinkhole relief")
+	var max_lip_slope_deg := 0.0
+	for r_step in range(44, 60):
+		var p0 := sink + sink_dir * float(r_step)
+		var p1 := sink + sink_dir * float(r_step + 1)
+		max_lip_slope_deg = maxf(max_lip_slope_deg, rad_to_deg(atan2(map.height_at(p1.x, p1.y) - map.height_at(p0.x, p0.y), 1.0)))
+	_check(max_lip_slope_deg >= 56.0, "Sinkhole upper cliff lip is walkable (%.1f deg)" % max_lip_slope_deg)
 	var spawn: Vector2 = map.spawn
 	_check(spawn.is_finite() and is_finite(map.spawn_yaw) and map.height_at(spawn.x, spawn.y) >= 12.0
 		and arena._player.global_position.is_finite(), "Spawn overlook is unsafe")
