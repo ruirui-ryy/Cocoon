@@ -1000,6 +1000,23 @@ func get_height_at_world_pos(world_pos: Vector3) -> float:
 	return global_position.y + height
 
 
+func get_sculpt_surface_height_at_world_pos(world_pos: Vector3, ref_y: float = INF) -> float:
+	var sand_y := get_height_at_world_pos(world_pos)
+	if not is_inside_tree() or get_world_3d() == null or not world_pos.is_finite():
+		return sand_y
+	var ray_top := minf(ref_y + 4.0, sand_y + 80.0) if is_finite(ref_y) else sand_y + 80.0
+	if ray_top <= sand_y + 0.05:
+		return sand_y
+	var query := PhysicsRayQueryParameters3D.create(
+		Vector3(world_pos.x, ray_top, world_pos.z),
+		Vector3(world_pos.x, sand_y - 0.5, world_pos.z), 1, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var collider := hit.get("collider") as Node
+	if collider != null and collider.is_in_group("arena_setpiece") and hit.get("normal", Vector3.ZERO).y >= 0.35:
+		return maxf(sand_y, float(hit.position.y))
+	return sand_y
+
+
 func _sample_base_height_local(local_pos: Vector2) -> float:
 	if not local_pos.is_finite() or heights.is_empty():
 		return 0.0
@@ -2989,7 +3006,7 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 				if not spine.is_empty() and spine[-1].distance_squared_to(xz) < 0.000001:
 					continue
 				spine.append(xz)
-				bases.append(_sample_base_height_local(xz))
+				bases.append(maxf(_sample_base_height_local(xz), p.y - global_position.y))
 			if spine.size() >= 2:
 				var rise := clampf(wall_height, 0.8, 15.0)
 				return _preview_parametric_sculpt({"kind": SculptedMagnetBody.Kind.ARC_WALL,
@@ -3209,7 +3226,7 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 	var local_top_y: float = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
 	var hw: float = clampf(half_width, 0.8, 4.4)
 	if use_parametric_sculpt_meshes:
-		base_y = _sample_base_height_local(a_xz)
+		base_y = maxf(_sample_base_height_local(a_xz), point_a.y - global_position.y)
 		local_top_y = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
 		return _preview_parametric_sculpt({"kind": SculptedMagnetBody.Kind.RAMP,
 			"a_xz": a_xz, "b_xz": b_xz, "base_y": base_y, "top_y": local_top_y,

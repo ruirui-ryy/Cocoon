@@ -114,20 +114,24 @@ func _quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3)
 		surface.add_vertex(point)
 
 
-func _surface(surface: SurfaceTool, material: Material) -> void:
+func _surface(surface: SurfaceTool, material: Material, solid := true) -> void:
 	surface.generate_normals()
 	surface.index()
 	var mesh := surface.commit()
 	_mesh(mesh, Transform3D.IDENTITY, material)
-	var shape := mesh.create_trimesh_shape()
-	shape.backface_collision = true
-	_shape(shape, Transform3D.IDENTITY)
+	if solid:
+		var shape := mesh.create_trimesh_shape()
+		shape.backface_collision = true
+		_shape(shape, Transform3D.IDENTITY)
 
 
 func _deck(profile: PackedVector3Array, material: Material, offset := Vector3.ZERO) -> void:
 	# Each sample stores half-width, surface height, and longitudinal position.
+	var down := Vector3.UP * 1.1
 	var surface := SurfaceTool.new()
+	var shell := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	shell.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(profile.size() - 1):
 		var p := profile[i]
 		var q := profile[i + 1]
@@ -136,13 +140,19 @@ func _deck(profile: PackedVector3Array, material: Material, offset := Vector3.ZE
 		var c := q + offset
 		var d := Vector3(-q.x, q.y, q.z) + offset
 		_quad(surface, a, b, c, d)
-		_quad(surface, b, b - Vector3.UP * 1.1, c - Vector3.UP * 1.1, c)
-		_quad(surface, a, d, d - Vector3.UP * 1.1, a - Vector3.UP * 1.1)
+		_quad(surface, b, b - down, c - down, c)
+		_quad(surface, a, d, d - down, a - down)
+		_quad(shell, d - down, c - down, b - down, a - down)
+		if i == 0:
+			_quad(shell, a, a - down, b - down, b)
+		if i == profile.size() - 2:
+			_quad(shell, d, c, c - down, d - down)
 		for sign_: float in [-1.0, 1.0]:
 			var inset := Vector3(sign_ * 0.32, -0.16, 0.0)
 			_beam(Vector3(sign_ * p.x, p.y, p.z) + offset - inset,
 				Vector3(sign_ * q.x, q.y, q.z) + offset - inset, 0.25, 0.16, _cyan)
 	_surface(surface, material)
+	_surface(shell, material, false)
 
 
 func _viaduct(height_at: Callable) -> Vector3:
@@ -188,21 +198,38 @@ func _dish_point(radius: float, angle: float) -> Vector3:
 func _dish() -> Vector3:
 	const SECTORS := 64
 	const ROWS := 18
+	const SHELL_OFFSET := Vector3.DOWN * 0.85
 	var surface := SurfaceTool.new()
+	var shell := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	shell.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hub := _dish_point(0.0, 0.0)
 	for sector in range(SECTORS):
 		var a := TAU * sector / SECTORS
 		var b := TAU * ((sector + 1) % SECTORS) / SECTORS
-		surface.add_vertex(_dish_point(0.0, 0.0))
-		surface.add_vertex(_dish_point(23.0 / ROWS, a))
-		surface.add_vertex(_dish_point(23.0 / ROWS, b))
+		var first_a := _dish_point(23.0 / ROWS, a)
+		var first_b := _dish_point(23.0 / ROWS, b)
+		surface.add_vertex(hub)
+		surface.add_vertex(first_a)
+		surface.add_vertex(first_b)
+		shell.add_vertex(hub + SHELL_OFFSET)
+		shell.add_vertex(first_b + SHELL_OFFSET)
+		shell.add_vertex(first_a + SHELL_OFFSET)
 		for row in range(1, ROWS):
 			var inner := 23.0 * row / ROWS
 			var outer := 23.0 * (row + 1) / ROWS
-			_quad(surface, _dish_point(inner, a), _dish_point(outer, a),
-				_dish_point(outer, b), _dish_point(inner, b))
-		_beam(_dish_point(23.0, a) + Vector3.DOWN * 0.28,
-			_dish_point(23.0, b) + Vector3.DOWN * 0.28, 0.58, 0.6,
+			var inner_a := _dish_point(inner, a)
+			var outer_a := _dish_point(outer, a)
+			var outer_b := _dish_point(outer, b)
+			var inner_b := _dish_point(inner, b)
+			_quad(surface, inner_a, outer_a, outer_b, inner_b)
+			_quad(shell, inner_b + SHELL_OFFSET, outer_b + SHELL_OFFSET,
+				outer_a + SHELL_OFFSET, inner_a + SHELL_OFFSET)
+		var rim_a := _dish_point(23.0, a)
+		var rim_b := _dish_point(23.0, b)
+		_quad(shell, rim_b, rim_a, rim_a + SHELL_OFFSET, rim_b + SHELL_OFFSET)
+		_beam(rim_a + Vector3.DOWN * 0.28,
+			rim_b + Vector3.DOWN * 0.28, 0.58, 0.6,
 			_cyan if sector % 8 < 3 else _armor)
 		if sector % 4 == 0:
 			for row in range(4, ROWS):
@@ -213,7 +240,7 @@ func _dish() -> Vector3:
 					_dish_point(outer, a) + rib_depth, 0.72, 0.76,
 					_cyan if row == 8 and sector % 8 == 0 else _rust)
 	_surface(surface, _steel)
-	var hub := _dish_point(0.0, 0.0)
+	_surface(shell, _steel, false)
 	_box(hub + Vector3(0.0, 3.1, -1.5), Vector3(0.7, 7.2, 0.7), _armor, true)
 	_beam(hub + Vector3(0.0, 5.0, -1.5), hub + Vector3(0.0, 9.0, -1.5), 0.35, 0.35, _cyan)
 	var mount := Vector3(0.0, 0.5, 2.4)

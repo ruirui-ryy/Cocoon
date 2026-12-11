@@ -1175,7 +1175,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 				_vacuum_lockout = true
 				_weapon_fire_lockout = true
 				return
-			_smart_aim_ground = hit_pos if on_sand else Vector3.INF
+			_smart_aim_ground = hit_pos if _is_sculpt_surface_hit(hit) else Vector3.INF
 			_step_smart_brush(primary)
 			return
 	elif _smart_state != SmartState.IDLE:
@@ -1190,7 +1190,7 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		return
 
 	if _sculpt_dragging:
-		if not heading_aligned_sculpt and sculpt_shape == SculptShape.WALL and on_sand:
+		if not heading_aligned_sculpt and sculpt_shape == SculptShape.WALL and _is_sculpt_surface_hit(hit):
 			_update_sculpt_tip(hit_pos)
 		_update_vector_preview()
 		if not primary:
@@ -1231,7 +1231,17 @@ func _handle_interaction_and_sculpting(delta: float) -> void:
 		_clear_highlight()
 		_set_prompt(LIFT_PROMPT if on_sand and lift_enabled and _sand_terrain.get_height_at_world_pos(hit_pos) > 0.12 else "")
 
-	if not on_sand or not brush_enabled:
+	if not brush_enabled:
+		_stop_brush_effects()
+		return
+
+	if not on_sand:
+		if primary_pressed and not secondary and sculpt_shape in [SculptShape.WALL, SculptShape.RAMP] \
+				and is_sculpt_shape_allowed(sculpt_shape) and _is_sculpt_surface_hit(hit):
+			_begin_vector_drag(hit_pos)
+			if not primary:
+				_commit_vector_drag()
+			return
 		_stop_brush_effects()
 		return
 
@@ -1365,9 +1375,16 @@ func _smart_brush_selected() -> bool:
 	return sculpt_shape == SculptShape.SMART and is_sculpt_shape_allowed(SculptShape.SMART)
 
 
+func _is_sculpt_surface_hit(hit: Dictionary) -> bool:
+	var collider: Object = hit.get("collider")
+	return (collider != null and collider == _sand_terrain) or (
+		collider is Node and (collider as Node).is_in_group("arena_setpiece")
+		and hit.get("normal", Vector3.UP).y >= 0.35)
+
+
 func _get_smart_default_intent() -> SmartSculpt.SmartIntent:
 	if _sand_terrain != null and not is_on_floor() and not _on_mag_curve:
-		var clearance := global_position.y - _sand_terrain.get_height_at_world_pos(global_position)
+		var clearance := global_position.y - _sand_terrain.get_sculpt_surface_height_at_world_pos(global_position, global_position.y)
 		if SmartSculpt.should_use_catch_ramp(is_on_floor(), _on_mag_curve, is_mag_tethering(),
 				_coyote_remaining, _air_elapsed, clearance, velocity.y):
 			return SmartSculpt.SmartIntent.CATCH_RAMP
@@ -1724,16 +1741,17 @@ func _update_vector_preview() -> void:
 			var tip := _sand_terrain.clamp_world_pos_to_bounds(start + run, margin)
 			# Shift the whole ramp at the boundary to keep its run and heading.
 			start = tip - run
-			tip.y = _sand_terrain.get_height_at_world_pos(tip)
+			var ref_y := _sculpt_anchor.y
+			start.y = _sand_terrain.get_sculpt_surface_height_at_world_pos(start, ref_y)
+			tip.y = _sand_terrain.get_sculpt_surface_height_at_world_pos(tip, ref_y)
 			_sculpt_tip = tip
 			if is_reverse:
 				var catch_height := clampf(-use_height, RAMP_REVERSE_HEIGHT_MIN, RAMP_REVERSE_HEIGHT_MAX)
-				var base_y := maxf(_sand_terrain.get_height_at_world_pos(start), tip.y)
+				var base_y := maxf(start.y, tip.y)
 				_sand_terrain.preview_sculpt_ramp(tip, start, base_y + catch_height, half_w)
 			else:
 				use_height = clampf(use_height, RAMP_HEIGHT_MIN, _get_ramp_height_limit())
-				var base_y := _sand_terrain.get_height_at_world_pos(start)
-				_sand_terrain.preview_sculpt_ramp(start, tip, base_y + use_height, half_w)
+				_sand_terrain.preview_sculpt_ramp(start, tip, start.y + use_height, half_w)
 		return
 
 	var points: PackedVector3Array = _sculpt_points.duplicate()
@@ -1751,7 +1769,8 @@ static func build_heading_wall_arc(anchor: Vector3, forward: Vector3, curve: flo
 
 
 func _build_heading_wall_points() -> PackedVector3Array:
-	return build_heading_wall_arc(_sculpt_anchor, _sculpt_forward, _sculpt_wall_curve, sculpt_wall_length, sculpt_wall_height, _sand_terrain, 1.05)
+	return SmartSculpt.build_heading_wall_arc(_sculpt_anchor, _sculpt_forward, _sculpt_wall_curve,
+		sculpt_wall_length, sculpt_wall_height, _sand_terrain, 1.05, _sculpt_anchor.y)
 
 
 func _commit_vector_drag() -> void:

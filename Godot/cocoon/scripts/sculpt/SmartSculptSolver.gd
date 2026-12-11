@@ -41,12 +41,12 @@ static func should_use_catch_ramp(on_floor: bool, on_mag_curve: bool, tethering:
 static func predict_ballistic_landing(p0: Vector3, v0: Vector3, g_air: float, terrain: SandTerrain, bound_margin: float = 3.5) -> Dictionary:
 	if g_air <= 0.0 or not p0.is_finite() or not v0.is_finite():
 		return {"valid": false, "t_land": 0.0, "p_land": p0, "v_land": v0, "clamped": false}
-	var previous_gap := p0.y - terrain.get_height_at_world_pos(terrain.clamp_world_pos_to_bounds(p0, bound_margin))
+	var previous_gap := p0.y - terrain.get_sculpt_surface_height_at_world_pos(terrain.clamp_world_pos_to_bounds(p0, bound_margin), p0.y)
 	var t_land := 0.0
 	for step in range(1, CATCH_MAX_STEPS + 1):
 		var t := step * CATCH_STEP_DT
 		var p := _ballistic_point(p0, v0, g_air, t)
-		var ground := terrain.get_height_at_world_pos(terrain.clamp_world_pos_to_bounds(p, bound_margin))
+		var ground := terrain.get_sculpt_surface_height_at_world_pos(terrain.clamp_world_pos_to_bounds(p, bound_margin), p.y)
 		var gap := p.y - ground
 		if gap <= 0.0:
 			var fraction := previous_gap / (previous_gap - gap) if previous_gap > 0.0 else 0.0
@@ -59,7 +59,7 @@ static func predict_ballistic_landing(p0: Vector3, v0: Vector3, g_air: float, te
 			t_land = maxf(t, (v0.y + sqrt(maxf(discriminant, 0.0))) / g_air)
 	var raw := _ballistic_point(p0, v0, g_air, t_land)
 	var landing := terrain.clamp_world_pos_to_bounds(raw, bound_margin)
-	landing.y = terrain.get_height_at_world_pos(landing)
+	landing.y = terrain.get_sculpt_surface_height_at_world_pos(landing, raw.y + 2.0)
 	return {"valid": true, "t_land": t_land, "p_land": landing,
 		"v_land": v0 - Vector3.UP * g_air * t_land,
 		"clamped": Vector2(raw.x, raw.z).distance_squared_to(Vector2(landing.x, landing.z)) > 0.0001}
@@ -106,8 +106,8 @@ static func compute_catch_ramp(p0: Vector3, v0: Vector3, g_air: float, view_fwd:
 		var trial_start := _fit_run(anchor, run, terrain, half_w + 1.1)
 		var trial_tip := trial_start + run
 		var trial_touch := trial_start + fwd * d_crest
-		trial_start.y = terrain.get_height_at_world_pos(trial_start)
-		trial_tip.y = terrain.get_height_at_world_pos(trial_tip)
+		trial_start.y = terrain.get_sculpt_surface_height_at_world_pos(trial_start, contact_y + 2.0)
+		trial_tip.y = terrain.get_sculpt_surface_height_at_world_pos(trial_tip, contact_y + 2.0)
 		var base_y := maxf(trial_start.y, trial_tip.y)
 		var crest_time := maxf((trial_start - p0).dot(fwd) / maxf(v_h, 0.5), 0.0) if moving else 0.0
 		var back_time := maxf(crest_time - (0.25 + SculptedMagnetBody.BACK_DROP) / maxf(v_h, 0.5), 0.0)
@@ -150,8 +150,9 @@ static func compute_launch_ramp(p0: Vector3, v_h: float, fwd: Vector3, pitch_rad
 	var anchor := _aim_or_lead(p0, fwd, clampf(v_h * LAUNCH_LEAD_TIME, 2.5, 7.5), aimed_ground, 1.8, 18.0)
 	var start := _fit_run(anchor, run, terrain, base_half_w + 1.1)
 	var tip := start + run
-	start.y = terrain.get_height_at_world_pos(start)
-	tip.y = terrain.get_height_at_world_pos(tip)
+	var ref_y := aimed_ground.y if aimed_ground.is_finite() else p0.y
+	start.y = terrain.get_sculpt_surface_height_at_world_pos(start, ref_y)
+	tip.y = terrain.get_sculpt_surface_height_at_world_pos(tip, ref_y)
 	var height_cap := minf(max_h, _height_room(start.y, terrain))
 	var height := clampf(launch_auto_height(v_h, pitch_rad, min_h) + height_offset, minf(min_h, height_cap), height_cap)
 	var lip := Vector3(tip.x, start.y + height, tip.z)
@@ -183,7 +184,8 @@ static func compute_adaptive_wall_params(p0: Vector3, v_h: float, fwd: Vector3, 
 	var anchor := _aim_or_lead(p0, fwd, clampf(v_h * 0.18, 2.0, 5.5), aimed_ground, 2.0, 22.0)
 	if v_h >= CATCH_MIN_HORIZ_SPEED:
 		anchor = p0 + fwd * clampf((anchor - p0).dot(fwd), 2.0, 22.0)
-	var points := build_heading_wall_arc(anchor, fwd, curve, wall_len, wall_height, terrain, half_thickness)
+	anchor.y = aimed_ground.y if aimed_ground.is_finite() else p0.y
+	var points := build_heading_wall_arc(anchor, fwd, curve, wall_len, wall_height, terrain, half_thickness, anchor.y)
 	var trajectory := PackedVector3Array()
 	for point in points:
 		trajectory.append(point + Vector3.UP * 1.2)
@@ -228,7 +230,7 @@ static func compute_heading_wall_lateral_offset(curve: float, wall_height: float
 	return apron_offset * clampf(-curve / 0.10, -1.0, 1.0)
 
 
-static func build_heading_wall_arc(anchor: Vector3, forward: Vector3, curve: float, total_len: float, wall_height: float, sand_terrain: SandTerrain = null, half_thickness: float = 1.05) -> PackedVector3Array:
+static func build_heading_wall_arc(anchor: Vector3, forward: Vector3, curve: float, total_len: float, wall_height: float, sand_terrain: SandTerrain = null, half_thickness: float = 1.05, ref_y: float = INF) -> PackedVector3Array:
 	const STEPS := SculptedMagnetBody.ARC_STEPS
 	var curvature := PackedFloat32Array()
 	var integral := 0.0
@@ -270,7 +272,7 @@ static func build_heading_wall_arc(anchor: Vector3, forward: Vector3, curve: flo
 		var offset := Vector3(fit_x.x - center.x, 0.0, fit_z.z - center.z)
 		for i in pts.size():
 			var point := sand_terrain.to_global(sand_terrain.to_local(pts[i]) + offset)
-			point.y = sand_terrain.get_height_at_world_pos(point)
+			point.y = sand_terrain.get_sculpt_surface_height_at_world_pos(point, ref_y)
 			pts[i] = point
 	return pts
 
@@ -281,8 +283,9 @@ static func compute_manual_reverse_ramp(p0: Vector3, fwd: Vector3, requested_hei
 	var anchor := _aim_or_lead(p0, fwd, 4.2, aim, 1.8, 18.0)
 	var start := _fit_run(anchor, run, terrain, half_w + 1.1)
 	var tip := start + run
-	start.y = terrain.get_height_at_world_pos(start)
-	tip.y = terrain.get_height_at_world_pos(tip)
+	var ref_y := aim.y if aim.is_finite() else p0.y
+	start.y = terrain.get_sculpt_surface_height_at_world_pos(start, ref_y)
+	tip.y = terrain.get_sculpt_surface_height_at_world_pos(tip, ref_y)
 	var base_y := maxf(start.y, tip.y)
 	var height := minf(clampf(requested_height, min_h, max_h), _height_room(base_y, terrain))
 	var top_y := base_y + height

@@ -278,9 +278,10 @@ func _build_arrays(preview: bool) -> Array:
 				xz = center + lateral * (side * width / _outer_width)
 				weight = _weight(u, side)
 			var ground: float = _terrain._sample_base_height_local(xz)
-			var y := _surface_y(base, ground, weight)
+			var effective_ground := maxf(ground, base - 0.18) if base > ground + 0.15 else ground
+			var y := _surface_y(base, effective_ground, weight)
 			vertices[vi] = Vector3(xz.x, y, xz.y)
-			var rise := maxf(y - ground, 0.0)
+			var rise := maxf(y - effective_ground, 0.0)
 			# The preview shader reads profile and rise in meters from UV.
 			uv[vi] = Vector2(weight, rise) if preview else Vector2(uf, vf)
 			uv2[vi] = Vector2.ZERO

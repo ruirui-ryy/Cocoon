@@ -3,6 +3,7 @@ extends SceneTree
 const Arena = preload("res://scenes/arena/OpenArena.tscn")
 const Mega = preload("res://scripts/arena/ArenaMegaSetpieces.gd")
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
+const SmartSculpt = preload("res://scripts/sculpt/SmartSculptSolver.gd")
 
 var failed := false
 
@@ -74,6 +75,7 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 		names[body.name] = true
 		_check(body.collision_layer == (1 | 2), "Incorrect collision layer on %s" % body.name)
 		var shapes := 0
+		var has_underside := false
 		for other: StaticBody3D in setpieces:
 			if body != other:
 				_check(body.position.distance_to(other.position) >= 110.0, "Setpiece separation too small")
@@ -89,7 +91,10 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 				if child.mesh is ArrayMesh:
 					for vertex: Vector3 in child.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
 						_check(vertex.is_finite(), "Invalid procedural mesh vertex")
+					has_underside = has_underside or _has_downward_face(child.mesh)
 		_check(shapes > 0, "Missing setpiece collision on %s" % body.name)
+		if body.name in [&"VIADUCT", &"DISH_BOWL", &"HULL_WRECK", &"REACTOR_RUIN"]:
+			_check(has_underside, "Missing downward-facing shell on %s" % body.name)
 	_check(names.size() == Mega.Kind.size(), "Setpiece types repeated")
 	_check(arena._relics.size() == 4, "Expected four relics")
 	_check(arena._arch_zones.size() == 1, "Expected one arch zone")
@@ -103,6 +108,8 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 		_check(on_setpiece, "Relic mount does not touch setpiece collision in seed %d at %s" % [map_seed, mount])
 		if on_setpiece:
 			mount_bodies[hit.collider.name] = true
+			if hit.collider.name == &"VIADUCT":
+				_check_elevated_sculpt(arena.get_node("SandTerrain"), mount, hit.collider)
 	_check(mount_bodies.size() == 4, "Relics should occupy four distinct structures")
 	var beacon_count := 0
 	for mesh: MeshInstance3D in arena._props.find_children("*", "MeshInstance3D", true, false):
@@ -110,6 +117,44 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 			beacon_count += 1
 			_check(mesh.get_parent() == arena._props, "Relic has a distant beacon")
 	_check(beacon_count == 1, "Expected only one portal beacon")
+
+
+func _has_downward_face(mesh: ArrayMesh) -> bool:
+	var faces := mesh.get_faces()
+	for i in range(0, faces.size(), 3):
+		var normal := (faces[i + 2] - faces[i]).cross(faces[i + 1] - faces[i]).normalized()
+		if normal.y < -0.2:
+			return true
+	return false
+
+
+func _check_elevated_sculpt(terrain: SandTerrain, mount: Vector3, bridge: StaticBody3D) -> void:
+	var sand_y := terrain.get_height_at_world_pos(mount)
+	var surface_y := terrain.get_sculpt_surface_height_at_world_pos(mount, mount.y)
+	_check(surface_y > sand_y + 5.0 and absf(surface_y - mount.y) < 0.3, "Sculpt query missed the viaduct mount")
+	_check(is_equal_approx(terrain.get_sculpt_surface_height_at_world_pos(mount, mount.y - 5.0), sand_y),
+		"Sculpt query snapped to the viaduct from below")
+	var forward := bridge.global_basis.z
+	var ramp := SmartSculpt.compute_launch_ramp(mount - forward * 3.0, 8.0, forward,
+		0.0, 0.0, terrain, 1.5, 5.0, 1.0, 6.0, mount)
+	var start: Vector3 = ramp.start
+	_check(ramp.valid and absf(start.y - mount.y) < 0.3, "Launch ramp did not start on the viaduct")
+	var preview := terrain.preview_sculpt_ramp(start, ramp.tip, ramp.target_top_y, ramp.half_width)
+	_check(preview.cell_count > 0, "Could not preview a ramp on the viaduct")
+	if preview.cell_count > 0:
+		var ramp_bounds := terrain._parametric_preview_inst.mesh.get_aabb()
+		_check(ramp_bounds.position.y + terrain.global_position.y > surface_y - 1.0,
+			"Viaduct ramp preview extends below the deck")
+	var wall_points := SmartSculpt.build_heading_wall_arc(mount - forward * 3.0, forward,
+		0.1, 5.0, 2.0, terrain, 1.05, mount.y)
+	_check(absf(wall_points[0].y - mount.y) < 0.3, "Arc wall did not start on the viaduct")
+	var wall_preview := terrain.preview_sculpt_wall(wall_points, 2.0, 1.05, 1.45, 1.0)
+	_check(wall_preview.cell_count > 0, "Could not preview an arc wall on the viaduct")
+	if wall_preview.cell_count > 0:
+		var wall_bounds := terrain._parametric_preview_inst.mesh.get_aabb()
+		_check(wall_bounds.position.y + terrain.global_position.y > surface_y - 1.0,
+			"Viaduct arc wall preview extends below the deck")
+	terrain.clear_sculpt_preview()
 
 
 func _check_ride_surfaces(arena: Node3D) -> void:
