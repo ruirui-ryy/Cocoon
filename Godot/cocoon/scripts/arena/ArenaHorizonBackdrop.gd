@@ -1,6 +1,6 @@
 extends RefCounted
 
-const RING_RADIUS := 430.0
+const RING_RADIUS := 470.0
 const RING_STEPS := 48
 const RING_HALF_WIDTH := 14.0
 const RING_HALF_HEIGHT := 2.6
@@ -35,7 +35,7 @@ static func build(parent: Node3D) -> Node3D:
 		var angle := TAU * float(i) / radii.size() + 0.16
 		var tower := Node3D.new()
 		tower.name = "PerimeterTower%d" % (i + 1)
-		tower.position = Vector3(sin(angle) * radii[i], -20.0, cos(angle) * radii[i])
+		tower.position = Vector3(sin(angle) * (radii[i] + 40.0), -20.0, cos(angle) * (radii[i] + 40.0))
 		tower.rotation.y = angle
 		backdrop.add_child(tower)
 		_build_tower(tower, heights[i], obsidian, crimson if i % 2 == 0 else cyan)
@@ -90,14 +90,14 @@ static func _mountain_skirt() -> ArrayMesh:
 	for i in range(SKIRT_SECTORS):
 		var angle := TAU * float(i) / SKIRT_SECTORS
 		var radial := Vector3(cos(angle), 0.0, sin(angle))
-		var crest_radius := rng.randf_range(279.0, 325.0)
+		var crest_radius := rng.randf_range(319.0, 365.0)
 		var crest_height := rng.randf_range(18.0, 62.0)
 		sections.append(PackedVector3Array([
-			radial * 225.0 + Vector3.UP * SKIRT_BASE,
-			radial * 225.0 + Vector3.UP * rng.randf_range(-16.0, -5.0),
+			radial * 265.0 + Vector3.UP * SKIRT_BASE,
+			radial * 265.0 + Vector3.UP * rng.randf_range(-16.0, -5.0),
 			radial * crest_radius + Vector3.UP * crest_height,
-			radial * rng.randf_range(358.0, 388.0) + Vector3.UP * rng.randf_range(18.0, 42.0),
-			radial * 410.0 + Vector3.UP * SKIRT_BASE,
+			radial * rng.randf_range(398.0, 428.0) + Vector3.UP * rng.randf_range(18.0, 42.0),
+			radial * 450.0 + Vector3.UP * SKIRT_BASE,
 		]))
 	for i in range(SKIRT_SECTORS):
 		var current := sections[i]

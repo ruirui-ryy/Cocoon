@@ -36,8 +36,8 @@ fog_enabled = true
 fog_light_color = Color(0.068, 0.065, 0.12, 1)
 fog_light_energy = 1.05
 fog_sun_scatter = 0.26
-fog_density = 0.0023
-fog_aerial_perspective = 0.45
+fog_density = 0.0038
+fog_aerial_perspective = 0.52
 fog_sky_affect = 0.55
 
 [node name="OpenArena" type="Node3D"]
@@ -61,8 +61,8 @@ script = ExtResource("2_sand")
 use_parametric_sculpt_meshes = true
 grid_size = 160
 mesh_tile_size = 32
-cell_size = 2.55
-minimum_height = -12.0
+cell_size = 3.0
+minimum_height = -28.0
 maximum_height = 88.0
 power_network_enabled = false
 sculpt_erupt_duration = 0.14
