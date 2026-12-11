@@ -4,7 +4,7 @@ enum Kind { RAMP, ARC_WALL, SPIRE }
 
 const BACK_DROP := 0.85
 const ARC_STEPS := 48
-const RAMP_CURVE_POWER := 2.05
+const RAMP_CURVE_POWER := 1.80
 const QUARTER_PIPE_BLEND := 0.30
 
 var kind: int = Kind.RAMP
@@ -158,12 +158,11 @@ static func arc_apron_width(height: float, half_thickness: float) -> float:
 
 
 static func ramp_profile(t: float) -> float:
-	return lerpf(pow(t, RAMP_CURVE_POWER), 1.0 - sqrt(maxf(0.0, 1.0 - t * t)), QUARTER_PIPE_BLEND)
+	return pow(clampf(t, 0.0, 1.0), RAMP_CURVE_POWER)
 
 
 static func ramp_profile_derivative(t: float) -> float:
-	return lerpf(RAMP_CURVE_POWER * pow(t, RAMP_CURVE_POWER - 1.0),
-		t / sqrt(1.0 - t * t), QUARTER_PIPE_BLEND)
+	return RAMP_CURVE_POWER * pow(clampf(t, 0.0, 1.0), RAMP_CURVE_POWER - 1.0)
 
 
 func eval_ramp_weight(u: float, v_abs: float) -> float:
