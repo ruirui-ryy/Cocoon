@@ -2,6 +2,7 @@ extends RefCounted
 
 const CONFIG_PATH := "user://settings.cfg"
 const DEFAULT_MOUSE_SENSITIVITY := 0.0022
+const DEFAULT_BGM_VOLUME := 0.72
 const REBINDABLE_ACTIONS := [
 	{"action": &"arena_console", "label": "战场控制台"},
 	{"action": &"equipment_menu", "label": "装备配置"},
@@ -20,6 +21,7 @@ const REBINDABLE_ACTIONS := [
 
 static var mouse_sensitivity: float = DEFAULT_MOUSE_SENSITIVITY
 static var invert_y: bool = false
+static var bgm_volume: float = DEFAULT_BGM_VOLUME
 static var _loaded: bool = false
 static var _defaults_captured: bool = false
 static var _default_events: Dictionary = {}
@@ -47,6 +49,7 @@ static func ensure_loaded() -> void:
 		return
 	mouse_sensitivity = clampf(float(config.get_value("controls", "mouse_sensitivity", DEFAULT_MOUSE_SENSITIVITY)), 0.0005, 0.0080)
 	invert_y = bool(config.get_value("controls", "invert_y", false))
+	bgm_volume = clampf(float(config.get_value("audio", "bgm_volume", DEFAULT_BGM_VOLUME)), 0.0, 1.0)
 	var default_bindings: Array = config.get_value("controls", "default_bindings", [])
 	for entry: Dictionary in REBINDABLE_ACTIONS:
 		var action: StringName = entry["action"]
@@ -63,6 +66,7 @@ static func save() -> void:
 	var config := ConfigFile.new()
 	config.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
 	config.set_value("controls", "invert_y", invert_y)
+	config.set_value("audio", "bgm_volume", bgm_volume)
 	# Preserve all original events for actions that still use their defaults.
 	var default_bindings: Array[StringName] = []
 	for entry: Dictionary in REBINDABLE_ACTIONS:
@@ -90,6 +94,12 @@ static func set_invert_y(enabled: bool) -> void:
 	save()
 
 
+static func set_bgm_volume(value: float) -> void:
+	ensure_loaded()
+	bgm_volume = clampf(value, 0.0, 1.0)
+	save()
+
+
 static func rebind_action(action: StringName, event: InputEvent) -> void:
 	ensure_loaded()
 	if not _default_events.has(action):
@@ -106,6 +116,7 @@ static func reset_defaults() -> void:
 	ensure_loaded()
 	mouse_sensitivity = DEFAULT_MOUSE_SENSITIVITY
 	invert_y = false
+	bgm_volume = DEFAULT_BGM_VOLUME
 	for action: StringName in _default_events:
 		InputMap.action_erase_events(action)
 		for event: InputEvent in _default_events[action]:

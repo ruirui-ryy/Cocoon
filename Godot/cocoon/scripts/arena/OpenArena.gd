@@ -225,6 +225,7 @@ func _ready() -> void:
 	$WorldEnvironment.environment = $WorldEnvironment.environment.duplicate()
 	_classic_fog = $WorldEnvironment.environment.fog_light_color
 	_classic_sun = $Sun.light_color
+	_sound.start_bgm()
 	_randomize_proc_map()
 
 
@@ -1859,6 +1860,7 @@ func _spawn_boss() -> void:
 	_props.add_child(_boss)
 	_trim_boss_companions(maxi(0, _run.get_effective_max_bugs(_bug_max_count) - 4))
 	_show_feedback("巨像降临 · BOSS 决战", GOLD)
+	_sound.set_bgm_mode(&"boss")
 	_update_boss_hud()
 
 
@@ -1893,6 +1895,7 @@ func _on_boss_enraged() -> void:
 func _on_boss_defeated() -> void:
 	if not _run.register_boss_defeated():
 		return
+	_sound.set_bgm_mode(&"explore")
 	if _proc_map:
 		_set_portal_state(PortalState.WARP_READY)
 		_show_feedback("传送门已充能！冲入传送门跃迁至 Stage %d" % (_proc_stage + 1), GOLD)
@@ -1910,6 +1913,8 @@ func _clear_boss() -> void:
 		_boss.clear_projectiles()
 		_boss.queue_free()
 	_boss = null
+	if _sound != null:
+		_sound.set_bgm_mode(&"explore")
 
 
 func _build_boss_hud(root: Control) -> void:

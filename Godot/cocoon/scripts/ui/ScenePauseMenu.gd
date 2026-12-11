@@ -31,6 +31,8 @@ var _main_panel: PanelContainer
 var _settings_panel: PanelContainer
 var _sensitivity_slider: HSlider
 var _sensitivity_value: Label
+var _bgm_slider: HSlider
+var _bgm_value: Label
 var _invert_y_toggle: CheckButton
 var _binding_buttons: Dictionary[StringName, Button] = {}
 var _rebinding_action: StringName = &""
@@ -206,6 +208,22 @@ func _build_settings(center: CenterContainer) -> void:
 	_sensitivity_value.custom_minimum_size.x = 54.0
 	_sensitivity_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
+	var bgm_row := HBoxContainer.new()
+	bgm_row.add_theme_constant_override("separation", 12)
+	rows.add_child(bgm_row)
+	_label(bgm_row, "BGM 音量", 16)
+	_bgm_slider = HSlider.new()
+	_bgm_slider.min_value = 0.0
+	_bgm_slider.max_value = 100.0
+	_bgm_slider.step = 2.0
+	_bgm_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bgm_slider.custom_minimum_size.y = 26.0
+	_bgm_slider.value_changed.connect(_on_bgm_volume_changed)
+	bgm_row.add_child(_bgm_slider)
+	_bgm_value = _label(bgm_row, "72%", 16, ACCENT)
+	_bgm_value.custom_minimum_size.x = 54.0
+	_bgm_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
 	_invert_y_toggle = CheckButton.new()
 	_invert_y_toggle.text = "反转 Y 轴视角"
 	_invert_y_toggle.toggled.connect(UserSettings.set_invert_y)
@@ -249,6 +267,9 @@ func _sync_settings() -> void:
 	var multiplier := UserSettings.mouse_sensitivity / UserSettings.DEFAULT_MOUSE_SENSITIVITY
 	_sensitivity_slider.set_value_no_signal(multiplier)
 	_sensitivity_value.text = "%.2fx" % multiplier
+	var bgm_pct := roundf(UserSettings.bgm_volume * 100.0)
+	_bgm_slider.set_value_no_signal(bgm_pct)
+	_bgm_value.text = "%d%%" % int(bgm_pct)
 	_invert_y_toggle.set_pressed_no_signal(UserSettings.invert_y)
 	_finish_rebind()
 
@@ -256,6 +277,11 @@ func _sync_settings() -> void:
 func _on_sensitivity_changed(multiplier: float) -> void:
 	UserSettings.set_mouse_sensitivity(multiplier * UserSettings.DEFAULT_MOUSE_SENSITIVITY)
 	_sensitivity_value.text = "%.2fx" % multiplier
+
+
+func _on_bgm_volume_changed(percent: float) -> void:
+	UserSettings.set_bgm_volume(percent / 100.0)
+	_bgm_value.text = "%d%%" % int(roundf(percent))
 
 
 func _reset_settings() -> void:

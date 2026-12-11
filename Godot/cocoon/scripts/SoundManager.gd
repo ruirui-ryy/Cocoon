@@ -1,6 +1,12 @@
 class_name SoundManager
 extends Node
 
+const UserSettings = preload("res://scripts/ui/UserSettings.gd")
+const BGM_EXPLORE_PATH := "res://assets/audio/bgm_explore.ogg"
+const BGM_BOSS_PATH := "res://assets/audio/bgm_boss.ogg"
+const BGM_BASE_DB := -6.0
+const BGM_MUTE_DB := -80.0
+
 var _equipment_clips: Dictionary = {}
 var _mag_tether_player: AudioStreamPlayer
 var _mag_tether_clip: AudioStreamWAV
@@ -22,6 +28,13 @@ const CLIP_FIELDS := [
 ]
 
 static var _shared_clips := {}
+static var _shared_bgm_streams := {}
+
+var _bgm_explore_player: AudioStreamPlayer
+var _bgm_boss_player: AudioStreamPlayer
+var _bgm_mode: StringName = &"explore"
+var _bgm_active: bool = false
+var _bgm_boss_mix: float = 0.0
 
 var _charge_player: AudioStreamPlayer
 var _charge_active: bool = false
@@ -75,9 +88,11 @@ func _ready() -> void:
 		for field: StringName in CLIP_FIELDS:
 			set(field, _shared_clips[field])
 	_setup_players()
+	_setup_bgm()
 
 
 func _process(delta: float) -> void:
+	_update_bgm(delta)
 	_update_charge_voice(delta)
 	var clip: AudioStreamWAV
 	var target: Vector2 = SILENT_LOOP
@@ -134,6 +149,84 @@ func set_slide_loop(intensity: float, speed_norm: float) -> void:
 		lerpf(-34.0, -22.0, clampf(intensity, 0.0, 1.0)),
 		lerpf(0.85, 1.38, clampf(speed_norm, 0.0, 1.0))
 	) if intensity > 0.02 else SILENT_LOOP
+
+
+func start_bgm() -> void:
+	if _bgm_explore_player == null:
+		_setup_bgm()
+	_bgm_active = true
+	_bgm_mode = &"explore"
+	if _bgm_explore_player != null and _bgm_explore_player.stream != null and not _bgm_explore_player.playing:
+		_bgm_explore_player.play()
+	if _bgm_boss_player != null and _bgm_boss_player.stream != null and not _bgm_boss_player.playing:
+		_bgm_boss_player.play()
+	_apply_bgm_volumes()
+
+
+func set_bgm_mode(mode: StringName) -> void:
+	_bgm_mode = &"boss" if mode == &"boss" else &"explore"
+	if _bgm_active:
+		_apply_bgm_volumes()
+
+
+func _setup_bgm() -> void:
+	if _bgm_explore_player != null:
+		return
+	UserSettings.ensure_loaded()
+	_bgm_explore_player = AudioStreamPlayer.new()
+	_bgm_explore_player.name = "BgmExplorePlayer"
+	_bgm_explore_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	_bgm_explore_player.volume_db = BGM_MUTE_DB
+	_bgm_explore_player.stream = _load_bgm_stream(BGM_EXPLORE_PATH)
+	add_child(_bgm_explore_player)
+
+	_bgm_boss_player = AudioStreamPlayer.new()
+	_bgm_boss_player.name = "BgmBossPlayer"
+	_bgm_boss_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	_bgm_boss_player.volume_db = BGM_MUTE_DB
+	_bgm_boss_player.stream = _load_bgm_stream(BGM_BOSS_PATH)
+	add_child(_bgm_boss_player)
+
+
+func _load_bgm_stream(res_path: String) -> AudioStream:
+	if _shared_bgm_streams.has(res_path):
+		return _shared_bgm_streams[res_path]
+	var stream: AudioStream = null
+	var global_path := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(global_path):
+		var ogg := AudioStreamOggVorbis.load_from_file(global_path)
+		if ogg != null:
+			ogg.loop = true
+			stream = ogg
+	if stream == null and ResourceLoader.exists(res_path):
+		var loaded := ResourceLoader.load(res_path)
+		if loaded is AudioStream:
+			if loaded is AudioStreamOggVorbis:
+				(loaded as AudioStreamOggVorbis).loop = true
+			elif loaded is AudioStreamMP3:
+				(loaded as AudioStreamMP3).loop = true
+			stream = loaded
+	_shared_bgm_streams[res_path] = stream
+	return stream
+
+
+func _update_bgm(delta: float) -> void:
+	if not _bgm_active:
+		return
+	var target_mix := 1.0 if (_bgm_mode == &"boss" and _bgm_boss_player != null and _bgm_boss_player.stream != null) else 0.0
+	_bgm_boss_mix = move_toward(_bgm_boss_mix, target_mix, delta / 1.4)
+	_apply_bgm_volumes()
+
+
+func _apply_bgm_volumes() -> void:
+	if _bgm_explore_player == null:
+		return
+	var master := clampf(UserSettings.bgm_volume, 0.0, 1.0)
+	var explore_gain := master * (1.0 - _bgm_boss_mix)
+	var boss_gain := master * _bgm_boss_mix
+	_bgm_explore_player.volume_db = (BGM_BASE_DB + linear_to_db(explore_gain)) if explore_gain > 0.002 else BGM_MUTE_DB
+	if _bgm_boss_player != null:
+		_bgm_boss_player.volume_db = (BGM_BASE_DB + linear_to_db(boss_gain)) if boss_gain > 0.002 else BGM_MUTE_DB
 
 
 func set_air_wind_loop(intensity: float, speed_norm: float) -> void:
