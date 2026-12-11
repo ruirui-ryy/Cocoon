@@ -35,6 +35,7 @@ var _torso: Node3D
 var _core: Node3D
 var _torso_collisions: Dictionary[CollisionShape3D, Vector3] = {}
 var _shield: MeshInstance3D
+var _shield_collider: CollisionShape3D
 var _pylons: Array[Node3D] = []
 var _core_material: StandardMaterial3D
 var _pylon_material: StandardMaterial3D
@@ -73,7 +74,9 @@ func _physics_process(delta: float) -> void:
 	_impact_fx_timer = maxf(0.0, _impact_fx_timer - delta)
 	if stagger_left > 0.0:
 		stagger_left = maxf(0.0, stagger_left - delta)
-		_shield.visible = stagger_left <= 0.0
+		if stagger_left <= 0.0:
+			_shield.show()
+			_shield_collider.set_deferred("disabled", false)
 	else:
 		_step_attack(delta)
 	_step_waves(delta)
@@ -127,7 +130,7 @@ func take_fodder_impact(impact_speed: float, mass: float, hit_pos: Vector3) -> v
 func _take_weapon_hit(hit_pos: Vector3, damage: float, stagger_scale: float, reflected: bool) -> void:
 	var local := to_local(hit_pos)
 	var torso_hit := _torso.transform.affine_inverse() * local
-	var core_hit := torso_hit.y >= 10.2 or (torso_hit.y >= 6.0 and torso_hit.z <= -3.0)
+	var core_hit := torso_hit.y >= 10.2 and local.z <= 2.2
 	var behind := Vector2(local.x, local.z).normalized().y < -0.2
 	var vulnerable := core_hit or behind
 	var multiplier := 1.0 if stagger_left > 0.0 else (3.0 if vulnerable else 0.30)
@@ -173,6 +176,7 @@ func _enter_stagger() -> void:
 	stagger = 0.0
 	stagger_left = stagger_duration
 	_shield.hide()
+	_shield_collider.set_deferred("disabled", true)
 	_telegraph.hide()
 	attack = Attack.IDLE
 	_phase_time = 0.75
@@ -452,17 +456,18 @@ func _build_model() -> void:
 	var shield_mesh := ImmediateMesh.new()
 	shield_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
 	for i in range(33):
-		var angle := lerpf(-1.17, 1.17, i / 32.0)
-		var rim := Vector3(sin(angle) * 6.35, 0, cos(angle) * 5.6)
-		shield_mesh.surface_add_vertex(rim + Vector3.UP * 3.5)
-		shield_mesh.surface_add_vertex(rim + Vector3.UP * 13.2)
+		var angle := lerpf(-1.42, 1.42, i / 32.0)
+		var rim := Vector3(sin(angle) * 7.4, 0, cos(angle) * 6.4)
+		shield_mesh.surface_add_vertex(rim + Vector3.UP * 1.0)
+		shield_mesh.surface_add_vertex(rim + Vector3.UP * 19.2)
 	shield_mesh.surface_end()
 	_shield = _mesh(self, Vector3.ZERO, shield_mesh, shield_material)
+	_shield_collider = _add_box_collision(Vector3(0.0, 10.1, 5.4), Vector3(13.6, 18.2, 1.4))
 	_telegraph = _mesh(self, Vector3.ZERO, _rush_beam, _red_material)
 	_telegraph.hide()
 
 
-func _add_box_collision(at: Vector3, size: Vector3, follows_torso: bool = false) -> void:
+func _add_box_collision(at: Vector3, size: Vector3, follows_torso: bool = false) -> CollisionShape3D:
 	var shape := BoxShape3D.new()
 	shape.size = size
 	var collision := CollisionShape3D.new()
@@ -471,6 +476,7 @@ func _add_box_collision(at: Vector3, size: Vector3, follows_torso: bool = false)
 	add_child(collision)
 	if follows_torso:
 		_torso_collisions[collision] = at - _torso.position
+	return collision
 
 
 func _mesh(parent: Node3D, at: Vector3, geometry: Mesh, material: Material) -> MeshInstance3D:

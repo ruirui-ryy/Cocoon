@@ -2313,14 +2313,18 @@ func _clear_weapon_aim() -> void:
 
 func _update_weapon_aim(sand_hit: Vector3, primary: bool) -> void:
 	_clear_weapon_aim()
-	if primary or not sand_hit.is_finite():
+	if primary:
 		return
-	if _sand_terrain.is_hardened_at_world_pos(sand_hit):
-		_aim_hint = {"text": "钢化磁体 · 无法摧毁", "crosshair": "×", "color": EquipmentController.GOLD}
-	elif ArenaPhysicsConfig.explosion_boost_enabled:
-		_boost_ready_aim = _sand_terrain.is_magnet_within_boost_radius(sand_hit, global_position, _effective_boost_radius())
+	if sand_hit.is_finite():
+		if _sand_terrain.is_hardened_at_world_pos(sand_hit):
+			_aim_hint = {"text": "", "crosshair": "×", "color": EquipmentController.GOLD}
+			return
+		_boost_ready_aim = ArenaPhysicsConfig.explosion_boost_enabled and _sand_terrain.is_magnet_within_boost_radius(sand_hit, global_position, _effective_boost_radius())
 		if _boost_ready_aim:
-			_aim_hint = {"text": "", "boost_ready": true, "crosshair": "◎", "color": EquipmentController.GOLD}
+			_aim_hint = {"text": "", "crosshair": "◎", "color": EquipmentController.GOLD, "boost_ready": true}
+			return
+	if equipment_loadout.primary_id == &"kinetic_cannon" and ArenaPushPull.has_wave_target(self, camera.global_position, -camera.global_basis.z, _sand_terrain):
+		_aim_hint = {"text": "", "crosshair": "◈", "color": EquipmentController.CYAN, "target_in_range": true}
 
 
 func _get_ramp_height_limit() -> float:

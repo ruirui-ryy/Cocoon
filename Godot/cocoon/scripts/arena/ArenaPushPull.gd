@@ -221,21 +221,54 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 	}
 
 
+static func has_wave_target(player: Player, origin: Vector3, forward: Vector3, sand: SandTerrain = null) -> bool:
+	forward = forward.normalized()
+	var reach := ArenaPhysicsConfig.blast_range
+	var cos_half := cos(deg_to_rad(ArenaPhysicsConfig.blast_cone_angle_deg))
+	for candidate in player.get_tree().get_nodes_in_group("arena_enemies"):
+		if not _is_wave_enemy(candidate):
+			continue
+		var offset: Vector3 = candidate.global_position + Vector3.UP * 0.45 - origin
+		if _wave_alignment(offset, offset.length(), forward, reach) >= cos_half:
+			return true
+	var hit := _ray_terrain(player, origin, forward, reach)
+	var collider := hit.get("collider") as CollisionObject3D
+	if not is_instance_valid(collider) or collider.is_queued_for_deletion():
+		return false
+	if collider.is_in_group("arena_boss") or (collider.collision_layer & RELIC_TARGET_LAYER) != 0:
+		return true
+	# Sculpted magnet shapes are owned by the terrain body.
+	if sand == null:
+		sand = collider as SandTerrain
+	return sand != null and collider == sand \
+		and _find_raised_magnet_pos(sand, hit.position).is_finite()
+
+
+static func _is_wave_enemy(candidate: Node) -> bool:
+	return candidate is Node3D and not candidate.is_queued_for_deletion() \
+		and candidate.get("_dead") != true and candidate.has_method("apply_magnetic_impulse")
+
+
+static func _wave_alignment(offset: Vector3, distance: float, forward: Vector3, reach: float) -> float:
+	return forward.dot(offset / distance) if distance > 0.001 and distance <= reach else -INF
+
+
 func _push_enemies(player: Player, origin: Vector3, forward: Vector3, charge: float) -> int:
 	forward = forward.normalized()
 	var reach := ArenaPhysicsConfig.blast_range
 	var cos_half := cos(deg_to_rad(ArenaPhysicsConfig.blast_cone_angle_deg))
 	var base_impulse := ArenaPhysicsConfig.push_blast_impulse * lerpf(1.0, ArenaPhysicsConfig.cannon_full_charge_impulse_scale, charge)
+	var damage_mult := player.get_equipment_loadout().get_stat_mult("cannon_damage_mult")
 	var affected := 0
+	var hit_enemy := false
+	var killed := false
 	for candidate in player.get_tree().get_nodes_in_group("arena_enemies"):
 		var enemy := candidate as Node3D
-		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion() or enemy.get("_dead") == true or not enemy.has_method("apply_magnetic_impulse"):
+		if not _is_wave_enemy(enemy):
 			continue
 		var offset := enemy.global_position + Vector3.UP * 0.45 - origin
 		var distance := offset.length()
-		if distance <= 0.001 or distance > reach:
-			continue
-		var align := forward.dot(offset / distance)
+		var align := _wave_alignment(offset, distance, forward, reach)
 		if align < cos_half:
 			continue
 		var dir := (forward * 0.78 + offset / distance * 0.22).normalized()
@@ -252,11 +285,18 @@ func _push_enemies(player: Player, origin: Vector3, forward: Vector3, charge: fl
 		var speed_limit := lerpf(16.0, 38.0, charge)
 		var launch_speed := speed_limit * tanh(raw_speed / speed_limit) * lerpf(0.5, 0.75, charge)
 		enemy.call("apply_magnetic_impulse", dir * launch_speed * mass, &"push")
+		if enemy.has_method("take_damage"):
+			var wave_damage := lerpf(16.0, 34.0, charge) * distance_factor * angle_factor * damage_mult
+			enemy.call("take_damage", wave_damage, "动能冲击波", dir * 6.0, true, ArenaVFX.DamageType.PHYSICAL, false)
+			hit_enemy = true
+			killed = killed or enemy.get("_dead") == true
 		affected += 1
+	if hit_enemy:
+		player.notify_hitmarker(clampf(0.45 + charge * 0.45, 0.45, 1.0), false, killed)
 	return affected
 
 
-func _find_raised_magnet_pos(sand: SandTerrain, hit_pos: Vector3) -> Vector3:
+static func _find_raised_magnet_pos(sand: SandTerrain, hit_pos: Vector3) -> Vector3:
 	if sand.has_method("find_raised_magnet_pos"):
 		return sand.call("find_raised_magnet_pos", hit_pos)
 	var best := Vector3.INF
@@ -370,6 +410,6 @@ func _hit_cannon_target(hit: Dictionary, charge: float, reflected: bool, player:
 	return true
 
 
-func _ray_terrain(player: Player, origin: Vector3, forward: Vector3, reach: float) -> Dictionary:
+static func _ray_terrain(player: Player, origin: Vector3, forward: Vector3, reach: float) -> Dictionary:
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, 1 | 2 | 16 | RELIC_TARGET_LAYER, [player.get_rid()])
 	return player.get_world_3d().direct_space_state.intersect_ray(query)

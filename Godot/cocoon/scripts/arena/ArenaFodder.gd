@@ -25,14 +25,11 @@ var hp: float = 24.0
 
 var _sound: SoundManager
 var _configured := false
-var _impact_damage_cd: Dictionary = {}
+var _collision_response_cd: Dictionary = {}
 var _hover_phase := 0.0
 var _core_color: Color
 var _sand: SandTerrain
 const BuildEvents = preload("res://scripts/equipment/BuildEventBus.gd")
-const BuildContext = preload("res://scripts/equipment/BuildEventContext.gd")
-var _last_impact_magnet_state := -1
-var _last_impact_magnet_time := -2501
 var _player: Player
 var _visuals: Dictionary = {}
 var _core_mat: StandardMaterial3D
@@ -232,10 +229,10 @@ func _physics_process(delta: float) -> void:
 	if _dead:
 		return
 	_impact_active_timer = maxf(_impact_active_timer - delta, 0.0)
-	for key: Variant in _impact_damage_cd.keys():
-		_impact_damage_cd[key] -= delta
-		if _impact_damage_cd[key] <= 0.0:
-			_impact_damage_cd.erase(key)
+	for key: Variant in _collision_response_cd.keys():
+		_collision_response_cd[key] -= delta
+		if _collision_response_cd[key] <= 0.0:
+			_collision_response_cd.erase(key)
 	if global_position.y < -25.0:
 		_die("跌出战场")
 		return
@@ -372,101 +369,69 @@ func _resolve_slide_collisions() -> void:
 		var normal := col.get_normal()
 		var contact := col.get_position()
 		var id := collider.get_instance_id()
-		if _impact_damage_cd.has(id):
+		if _collision_response_cd.has(id):
 			continue
-		if active and collider.has_method("take_fodder_impact"):
-			var speed := maxf(incident.dot(-normal), 0.0)
-			if speed >= 12.0 and incident.length() >= 12.0:
-				collider.take_fodder_impact(speed, physics_mass, contact)
-				velocity = incident.bounce(normal) * 0.35
-				_impact_damage_cd[id] = 0.75
-				_impact_effect(contact, normal, speed, Color(1.0, 0.72, 0.24), true)
-				return
 		if collider is ArenaFodder:
 			var other := collider as ArenaFodder
 			if other._dead:
 				continue
 			var closing := maxf((incident - other._pre_step_velocity).dot(-normal), 0.0)
 			if closing >= impact_speed_threshold and (active or other.is_physics_impact_active()):
-				# Use the body driving the contact as the damage source, independent of tick order.
+				# Transfer momentum from the body driving the contact, independent of tick order.
 				if other.is_physics_impact_active() and (not active or other._pre_step_velocity.dot(normal) > incident.dot(-normal)):
-					other._transfer_impact(self, other._pre_step_velocity, -normal, contact, closing)
+					other._transfer_impact(self, other._pre_step_velocity, -normal, closing)
 				else:
-					_transfer_impact(other, incident, normal, contact, closing)
+					_transfer_impact(other, incident, normal, closing)
 				return
 			var separation := Vector3(normal.x, 0.0, normal.z)
 			if separation.length_squared() > 0.001:
 				velocity += separation.normalized() * 1.6
 			continue
-		if not (collider is StaticBody3D) or (not active and -incident.y < fall_damage_threshold):
+		if not (collider is StaticBody3D) or not active:
 			continue
 		if _resolve_surface_impact(collider, contact, normal, incident, active):
-			_impact_damage_cd[id] = 0.18
+			_collision_response_cd[id] = 0.18
 			return
 
 
-func _transfer_impact(other: ArenaFodder, incident: Vector3, normal: Vector3, contact: Vector3, closing: float) -> void:
+func _transfer_impact(other: ArenaFodder, incident: Vector3, normal: Vector3, closing: float) -> void:
 	var m1 := maxf(physics_mass, 1.0)
 	var m2 := maxf(other.get_physics_mass(), 1.0)
 	var delivered := m1 / (m1 + m2)
 	var recoil := m2 / (m1 + m2)
 	var dv_self := normal * (1.68 * closing * recoil)
 	var dv_other := -normal * (1.68 * closing * delivered)
-	_impact_damage_cd[other.get_instance_id()] = 0.18
-	other._impact_damage_cd[get_instance_id()] = 0.18
+	_collision_response_cd[other.get_instance_id()] = 0.18
+	other._collision_response_cd[get_instance_id()] = 0.18
 	apply_collision_momentum((incident + dv_self).limit_length(48.0), dv_self, true)
 	other.apply_collision_momentum((other._pre_step_velocity + dv_other).limit_length(48.0), dv_other, true)
 	mark_physics_impact_active(2.2)
 	other.mark_physics_impact_active(2.2)
-	var energy := closing * impact_damage_scale * ArenaPhysicsConfig.impact_damage_mult
-	other.take_damage(energy * delivered * other.get_impact_vulnerability(), "动能撞击")
-	take_damage(energy * recoil * impact_vulnerability, "动能反冲")
-	_impact_effect(contact, normal, closing, Color(1.0, 0.71, 0.42), true)
-	if is_instance_valid(_player):
-		_player.notify_hitmarker(clampf(closing / 20.0, 0.4, 1.0), false, other._dead)
 
 
 func _resolve_surface_impact(collider: Object, contact: Vector3, normal: Vector3, incident: Vector3, active: bool) -> bool:
 	var speed := maxf(-incident.dot(normal), 0.0)
-	var damage := speed * impact_damage_scale * impact_vulnerability * ArenaPhysicsConfig.impact_damage_mult
 	var host := get_parent()
 	if is_instance_valid(_sand) and (collider == _sand or collider is SandTerrain.SculptedMagnetBody):
 		var state := _sand.get_build_magnet_state(contact, collider)
-		if active and speed >= impact_speed_threshold * 0.85 and is_instance_valid(_player) and (collider != _sand or _sand.find_raised_magnet_pos(contact, 1.6).is_finite()):
-			var now := Time.get_ticks_msec()
-			var ctx := BuildContext.new()
-			ctx.player = _player
-			ctx.sand = _sand
-			ctx.sound = _sound
-			ctx.enemy = self
-			ctx.pos = contact
-			ctx.normal = normal
-			ctx.velocity = incident
-			ctx.magnet_state = state
-			ctx.prev_magnet_state = _last_impact_magnet_state if now - _last_impact_magnet_time <= 2500 else -1
-			_last_impact_magnet_state = state
-			_last_impact_magnet_time = now
-			_player.get_build_event_bus().dispatch(BuildEvents.HOOK_ON_ENEMY_IMPACT, ctx)
 		if state == 3 and active and speed >= impact_speed_threshold * 0.75:
 			velocity = (incident.bounce(normal) * 1.85 + normal * 12.0 + Vector3.UP * 10.0).limit_length(66.0)
 			mark_physics_impact_active(2.2)
 			_impulse_lock_timer = maxf(_impulse_lock_timer, 0.60)
 			floor_snap_length = 0.0
-			_impact_effect(contact, normal, speed, Color(0.95, 0.24, 0.88), true, false)
+			_impact_effect(contact, normal, speed, Color(0.95, 0.24, 0.88), true)
 			ArenaVFX.spawn_repulsor_bounce(host, contact, normal, Color(0.95, 0.24, 0.88), 0.36)
-			take_damage(damage * 0.20, "斥力抛射")
 			return true
 		if state == 1:
 			if speed >= impact_speed_threshold * 0.85:
 				velocity = incident.slide(normal) * 0.22 + normal * 2.4
 				_impulse_lock_timer = maxf(_impulse_lock_timer, 0.55)
 				floor_snap_length = 0.0
-				_impact_effect(contact, normal, speed, Color(1.0, 0.65, 0.25), true, false)
+				_impact_effect(contact, normal, speed, Color(1.0, 0.65, 0.25), true)
 				if is_instance_valid(_sound):
 					_sound.play_harden_ricochet()
-				take_damage(damage * 1.55, "钢墙处决")
 				return true
-		elif speed >= magnet_unstable_speed:
+		elif state == 0 and active and speed >= magnet_unstable_speed:
 			var wall_pos := _sand.find_raised_magnet_pos(contact, 1.6)
 			if wall_pos.is_finite():
 				if speed >= magnet_detonate_speed or _sand.is_unstable_at_world_pos(contact, 1.8):
@@ -481,33 +446,21 @@ func _resolve_surface_impact(collider: Object, contact: Vector3, normal: Vector3
 						if is_instance_valid(_sound):
 							_sound.play_shatter_shotgun(0.85)
 						ArenaVFX.spawn_armor_shatter(host, contact, normal)
-						_impact_effect(contact, normal, speed, Color(0.8, 0.9, 1.0), true, false)
-						take_damage(damage, "撞磁引爆")
+						_impact_effect(contact, normal, speed, Color(0.8, 0.9, 1.0), true)
 						return true
 				elif _sand.mark_magnetized_cluster_unstable(wall_pos) > 0:
-					_impact_effect(contact, normal, speed, Color(0.5, 0.42, 1.0), false, false)
+					_impact_effect(contact, normal, speed, Color(0.5, 0.42, 1.0), false)
 					if is_instance_valid(_sound):
 						_sound.play_armor_break()
-					take_damage(damage, "撞击磁墙")
 					return true
-	if normal.y < 0.65 and speed >= impact_speed_threshold:
-		_impact_effect(contact, normal, speed, Color(1.0, 0.71, 0.42), true)
-		take_damage(damage, "撞墙处决")
-		return true
-	if normal.y >= 0.65 and -incident.y >= fall_damage_threshold and active:
-		_impact_effect(contact, normal, -incident.y, Color(0.74, 0.59, 0.43), false)
-		take_damage(-incident.y * impact_damage_scale * impact_vulnerability * ArenaPhysicsConfig.impact_damage_mult, "坠落重击")
-		return true
 	return false
 
 
-func _impact_effect(contact: Vector3, normal: Vector3, speed: float, color: Color, sparks: bool, slam: bool = true) -> void:
+func _impact_effect(contact: Vector3, normal: Vector3, speed: float, color: Color, sparks: bool) -> void:
 	var intensity := clampf(speed / 24.0, 0.35, 1.0)
 	ArenaVFX.spawn_shockwave_ring(get_parent(), contact, 1.0 + intensity * 1.6, color, 0.24, normal)
 	if sparks:
 		ArenaVFX.spawn_enemy_hit_sparks(get_parent(), contact, normal, color, 10)
-	if slam and is_instance_valid(_sound):
-		_sound.play_impact_slam(intensity)
 
 
 func _animate_legs(delta: float) -> void:

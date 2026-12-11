@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Arena = preload("res://scenes/arena/OpenArena.tscn")
+const Boss = preload("res://scripts/arena/ArenaBoss.gd")
 const Mega = preload("res://scripts/arena/ArenaMegaSetpieces.gd")
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
 const SmartSculpt = preload("res://scripts/sculpt/SmartSculptSolver.gd")
@@ -36,6 +37,7 @@ func _run() -> void:
 	_check_uphill_sand_sculpt(arena.get_node("SandTerrain"))
 	print("Worst synchronous reroll: %.1f ms" % worst_ms)
 	_check(worst_ms < 400.0, "Reroll exceeded 400 ms")
+	await _check_combat(arena._player)
 	_check_interactions(arena)
 	await process_frame
 	await physics_frame
@@ -247,6 +249,81 @@ func _floor_hit(space: PhysicsDirectSpaceState3D, origin: Vector3, depth: float)
 	return space.intersect_ray(PhysicsRayQueryParameters3D.create(origin, origin + Vector3.DOWN * depth, 1 | 2))
 
 
+func _check_combat(player: Player) -> void:
+	var fixture := Node3D.new()
+	fixture.position = Vector3.UP * 500.0
+	root.add_child(fixture)
+	var boss := Boss.new()
+	boss.player = player
+	fixture.add_child(boss)
+	boss.set_physics_process(false)
+	var bug := ArenaFodder.new()
+	bug.position = Vector3(24.0, 0.0, 0.0)
+	fixture.add_child(bug)
+	bug.set_physics_process(false)
+	var other := ArenaFodder.new()
+	other.position = Vector3(32.0, 0.0, 0.0)
+	fixture.add_child(other)
+	other.set_physics_process(false)
+	var wall := StaticBody3D.new()
+	var wall_shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(2.0, 4.0, 0.2)
+	wall_shape.shape = box
+	wall.add_child(wall_shape)
+	wall.position = bug.position + Vector3.FORWARD * 0.7
+	fixture.add_child(wall)
+	await physics_frame
+
+	var ground_origin := boss.to_global(Vector3(0.0, 2.0, 20.0))
+	var hit := ArenaPushPull._ray_terrain(player, ground_origin, Vector3.FORWARD, 48.0)
+	_check(hit.get("collider") == boss and boss.shape_owner_get_owner(boss.shape_find_owner(hit.shape)) == boss._shield_collider,
+		"Boss shield did not intercept a horizontal ground-level shot")
+	var core_dir := ground_origin.direction_to(boss.to_global(Vector3(0.0, 16.8, -1.75)))
+	hit = ArenaPushPull._ray_terrain(player, ground_origin, core_dir, 48.0)
+	_check(hit.get("collider") == boss and boss.to_local(hit.position).z > 2.2,
+		"Boss shield did not intercept a ground shot aimed at the head")
+	_check(ArenaPushPull.has_wave_target(player, ground_origin, core_dir), "Cannon readiness missed the boss")
+	if hit.get("collider") == boss:
+		var boss_hp := boss.hp
+		boss.take_cannon_hit(hit.position, 100.0, 0.0, false)
+		_check(is_equal_approx(boss_hp - boss.hp, 30.0), "Shield hit did not use the 0.30x damage multiplier")
+
+	var origin := bug.global_position + Vector3(0.0, 0.45, 5.0)
+	_check(ArenaPushPull.has_wave_target(player, origin, Vector3.FORWARD), "Cannon readiness missed fodder in the cone")
+	var camera_transform := player.camera.global_transform
+	player.camera.global_transform = Transform3D(Basis.IDENTITY, origin)
+	player._update_weapon_aim(Vector3.INF, false)
+	var aim := player.get_weapon_aim_hint()
+	_check(aim.get("target_in_range", false) and aim.crosshair == "◈" and aim.text == "",
+		"Cannon crosshair did not signal readiness while aiming into the air")
+	player.camera.global_transform = camera_transform
+	var bug_hp := bug.hp
+	var cannon := ArenaPushPull.new()
+	_check(cannon._push_enemies(player, origin, Vector3.FORWARD, 0.0) == 1 and bug.hp < bug_hp and bug.hp > 0.0,
+		"Kinetic wave did not deal light direct damage to one fodder enemy")
+	bug_hp = bug.hp
+	var other_hp := other.hp
+	bug._transfer_impact(other, Vector3.RIGHT * 24.0, Vector3.LEFT, 24.0)
+	_check(bug.hp == bug_hp and other.hp == other_hp, "Enemy-to-enemy collision dealt damage")
+	bug.velocity = Vector3.FORWARD * 36.0
+	bug._pre_step_velocity = bug.velocity
+	bug.move_and_slide()
+	_check(bug.get_slide_collision_count() > 0 and bug.get_slide_collision(0).get_collider() == wall,
+		"Fodder collision fixture did not hit the wall")
+	bug._resolve_slide_collisions()
+	_check(bug.hp == bug_hp, "Wall collision dealt damage")
+	bug._resolve_surface_impact(wall, bug.global_position, Vector3.UP, Vector3.DOWN * 24.0, true)
+	_check(bug.hp == bug_hp, "Hard landing dealt damage")
+	boss._enter_stagger()
+	await process_frame
+	_check(boss._shield_collider.disabled, "Boss shield collider stayed active during stagger")
+	boss._physics_process(boss.stagger_duration)
+	await process_frame
+	_check(not boss._shield_collider.disabled, "Boss shield collider did not return after stagger")
+	fixture.queue_free()
+
+
 func _check_interactions(arena: Node3D) -> void:
 	var zone: Dictionary = arena._arch_zones[0]
 	var center: Vector3 = zone.center
@@ -272,8 +349,9 @@ func _check_interactions(arena: Node3D) -> void:
 	relic = arena._relics[0]
 	target = relic.crystal.global_position
 	var cannon := ArenaPushPull.new()
-	var hit := cannon._ray_terrain(arena._player, target + Vector3.UP * 2.0, Vector3.DOWN, 5.0)
+	var hit := ArenaPushPull._ray_terrain(arena._player, target + Vector3.UP * 2.0, Vector3.DOWN, 5.0)
 	_check(hit.get("collider") == relic, "Kinetic cannon mask missed relic")
+	_check(ArenaPushPull.has_wave_target(arena._player, target + Vector3.UP * 2.0, Vector3.DOWN), "Cannon readiness missed the relic")
 	_check(cannon._hit_cannon_target(hit, 0.5, false, arena._player), "Kinetic cannon did not hit relic")
 	_check(arena._relics.size() == 2 and relic.is_queued_for_deletion(), "Shot did not collect relic")
 
