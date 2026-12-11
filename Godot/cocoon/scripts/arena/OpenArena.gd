@@ -1993,13 +1993,6 @@ func _apply_proc_upgrades() -> void:
 
 
 func _build_proc_sites() -> void:
-	for arc in _proc_map.hardened_arcs:
-		var center: Vector2 = arc.center
-		# SandTerrain's preset arc uses an inward curve sign.
-		_sand_terrain.spawn_hardened_arc_wall(_surface(center.x, center.y), arc.bearing, ProcMap.ARC_RADIUS, ProcMap.ARC_SPAN, 7.0, 7.5)
-	for spire in _proc_map.hardened_spires:
-		var p: Vector2 = spire.point
-		_sand_terrain.spawn_hardened_spire(_surface(p.x, p.y), 5.5, spire.height)
 	for i in range(_proc_map.rings.size()):
 		var ring := _add_collectible(EndlessCollectible.Kind.SKY_RING, _proc_map.rings[i])
 		ring.rotation = _proc_map.ring_rotations[i]

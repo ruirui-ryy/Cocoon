@@ -991,6 +991,8 @@ func is_within_bounds(world_pos: Vector3) -> bool:
 
 
 func get_height_at_world_pos(world_pos: Vector3) -> float:
+	if not world_pos.is_finite():
+		return global_position.y
 	var xz := _vector_local_xz(world_pos)
 	var height := _sample_base_height_local(xz)
 	for magnet in _sculpted_magnets:
@@ -999,11 +1001,13 @@ func get_height_at_world_pos(world_pos: Vector3) -> float:
 
 
 func _sample_base_height_local(local_pos: Vector2) -> float:
+	if not local_pos.is_finite() or heights.is_empty():
+		return 0.0
 	var gx: float = clampf((local_pos.x + _half_span) / cell_size, 0.0, float(grid_size - 1))
 	var gz: float = clampf((local_pos.y + _half_span) / cell_size, 0.0, float(grid_size - 1))
 
-	var x0: int = int(floor(gx))
-	var z0: int = int(floor(gz))
+	var x0: int = clampi(int(floor(gx)), 0, grid_size - 1)
+	var z0: int = clampi(int(floor(gz)), 0, grid_size - 1)
 	var x1: int = mini(x0 + 1, grid_size - 1)
 	var z1: int = mini(z0 + 1, grid_size - 1)
 
@@ -1021,6 +1025,8 @@ func _sample_base_height_local(local_pos: Vector2) -> float:
 
 
 func get_normal_at_world_pos(world_pos: Vector3) -> Vector3:
+	if not world_pos.is_finite() or heights.is_empty():
+		return Vector3.UP
 	var local_pos: Vector3 = to_local(world_pos)
 	var x: int = clampi(int(round((local_pos.x + _half_span) / cell_size)), 0, grid_size - 1)
 	var z: int = clampi(int(round((local_pos.z + _half_span) / cell_size)), 0, grid_size - 1)
