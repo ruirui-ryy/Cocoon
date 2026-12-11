@@ -71,8 +71,8 @@ func _init(map_seed: int) -> void:
 	_runway_top = rng.randf_range(12.0, 15.0)
 	_sinkhole = _sink_axis * rng.randf_range(140.0, 150.0)
 	_sink_radius = rng.randf_range(60.0, 66.0)
-	_sink_rim = rng.randf_range(11.0, 13.0)
-	_sink_floor = rng.randf_range(-18.0, -16.2)
+	_sink_rim = rng.randf_range(6.5, 8.0)
+	_sink_floor = rng.randf_range(-12.5, -11.0)
 
 	_spawn_local = Vector2.from_angle(-TAU / 6.0) * 46.0
 	spawn = _spawn_local.rotated(_angle)
@@ -153,9 +153,10 @@ func height_at(x: float, z: float) -> float:
 
 	var sink_distance := p.distance_to(_sinkhole)
 	if sink_distance < _sink_radius + 15.0:
-		var u := clampf((sink_distance - 18.0) / (_sink_radius - 20.0), 0.0, 1.0)
-		# Single continuous half-pipe bowl: gentle floor (<30 deg) steepening smoothly to ~60 deg at the rim.
-		var wall := pow(u, 2.8)
+		var u := clampf((sink_distance - 16.0) / (_sink_radius - 18.0), 0.0, 1.0)
+		# Continuous skate-bowl half-pipe: smooth ~18-20m relief with a 55-60 deg non-walkable coping lip
+		# so a single 28 m/s sculpted launch ramp cleanly clears the top.
+		var wall := 0.22 * u + 0.78 * pow(u, 4.8)
 		var crater := lerpf(_sink_floor, _sink_rim, wall)
 		height = lerpf(crater, height, smoothstep(_sink_radius, _sink_radius + 15.0, sink_distance))
 	return height
@@ -165,7 +166,7 @@ func is_magnetized(x: float, z: float) -> bool:
 	var p := Vector2(x, z).rotated(-_angle)
 	var sink_distance := p.distance_to(_sinkhole)
 	if sink_distance < _sink_radius:
-		return sink_distance >= 24.0 and sink_distance <= 42.0
+		return sink_distance >= 24.0 and sink_distance <= 50.0
 	if p.distance_squared_to(_mesa) < 18.0 * 18.0:
 		return true
 	var r := p.length()

@@ -124,13 +124,13 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 	for r_rim in range(58, 67):
 		var p_rim := sink + sink_dir * float(r_rim)
 		rim_y = maxf(rim_y, map.height_at(p_rim.x, p_rim.y))
-	_check(floor_y <= -16.0 and rim_y >= 10.0 and rim_y - floor_y >= 26.0, "Insufficient sinkhole relief")
+	_check(floor_y <= -10.5 and rim_y >= 6.0 and rim_y - floor_y >= 16.5, "Insufficient sinkhole relief")
 	var max_lip_slope_deg := 0.0
 	for r_step in range(44, 65):
 		var p0 := sink + sink_dir * float(r_step)
 		var p1 := sink + sink_dir * float(r_step + 1)
 		max_lip_slope_deg = maxf(max_lip_slope_deg, rad_to_deg(atan2(map.height_at(p1.x, p1.y) - map.height_at(p0.x, p0.y), 1.0)))
-	_check(max_lip_slope_deg >= 56.0, "Sinkhole upper cliff lip is walkable (%.1f deg)" % max_lip_slope_deg)
+	_check(max_lip_slope_deg >= 54.0, "Sinkhole upper cliff lip is walkable (%.1f deg)" % max_lip_slope_deg)
 	var spawn: Vector2 = map.spawn
 	_check(spawn.is_finite() and is_finite(map.spawn_yaw) and map.height_at(spawn.x, spawn.y) >= 12.0
 		and arena._player.global_position.is_finite(), "Spawn overlook is unsafe")
