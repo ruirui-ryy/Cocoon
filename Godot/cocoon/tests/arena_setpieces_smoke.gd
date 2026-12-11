@@ -33,6 +33,7 @@ func _run() -> void:
 		await process_frame
 		_check_map(arena, map_seed)
 		print("Validated seed %d (biome %d)" % [map_seed, i % 4])
+	_check_uphill_sand_sculpt(arena.get_node("SandTerrain"))
 	print("Worst synchronous reroll: %.1f ms" % worst_ms)
 	_check(worst_ms < 400.0, "Reroll exceeded 400 ms")
 	_check_interactions(arena)
@@ -99,6 +100,7 @@ func _check_map(arena: Node3D, map_seed: int) -> void:
 	_check(arena._relics.size() == 4, "Expected four relics")
 	_check(arena._arch_zones.size() == 1, "Expected one arch zone")
 	_check_ride_surfaces(arena)
+	_check_viaduct_climb_sculpt(arena.get_node("SandTerrain"), arena._props.get_node("VIADUCT"))
 	var space := arena.get_world_3d().direct_space_state
 	for relic: StaticBody3D in arena._relics:
 		var mount := relic.global_position
@@ -155,6 +157,63 @@ func _check_elevated_sculpt(terrain: SandTerrain, mount: Vector3, bridge: Static
 		_check(wall_bounds.position.y + terrain.global_position.y > surface_y - 1.0,
 			"Viaduct arc wall preview extends below the deck")
 	terrain.clear_sculpt_preview()
+
+
+func _check_viaduct_climb_sculpt(terrain: SandTerrain, bridge: StaticBody3D) -> void:
+	var space := bridge.get_world_3d().direct_space_state
+	var start_hit := _floor_hit(space, bridge.to_global(Vector3(0.0, 27.0, -30.0)), 31.0)
+	var tip_hit := _floor_hit(space, bridge.to_global(Vector3(0.0, 27.0, -15.0)), 31.0)
+	var on_climb: bool = start_hit.get("collider") == bridge and tip_hit.get("collider") == bridge
+	_check(on_climb, "Could not locate the viaduct climb for the sculpt test")
+	if not on_climb:
+		return
+	var start: Vector3 = start_hit.position
+	var forward := bridge.global_basis.z
+	var ramp := SmartSculpt.compute_launch_ramp(start - forward * 3.0, 8.0, forward,
+		0.0, 0.0, terrain, 1.5, 15.0, 1.0, 6.0, start)
+	var tip: Vector3 = ramp.tip
+	var tip_surface_y: float = tip_hit.position.y
+	_check(tip_surface_y > start.y + 4.0, "Viaduct test needs a climb beyond the initial ray height")
+	_check(ramp.valid and absf(tip.y - tip_surface_y) < 0.1 and ramp.target_top_y > tip_surface_y + 0.5,
+		"Launch ramp did not clear the viaduct climb")
+	var preview := terrain.preview_sculpt_ramp(ramp.start, tip, ramp.target_top_y, ramp.half_width)
+	_check(preview.cell_count > 0, "Could not preview a ramp on the viaduct climb")
+	if preview.cell_count > 0:
+		var arrays: Array = terrain._parametric_preview_inst.mesh.surface_get_arrays(0)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var weights: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+		var edges_follow_deck := true
+		for i in vertices.size():
+			if weights[i].x > 0.001:
+				continue
+			var vertex := terrain.to_global(vertices[i])
+			if (vertex - tip).dot(forward) > 0.001:
+				continue
+			var deck := _floor_hit(space, Vector3(vertex.x, bridge.global_position.y + 27.0, vertex.z), 31.0)
+			edges_follow_deck = (edges_follow_deck and deck.get("collider") == bridge
+				and absf(vertex.y - deck.position.y) < 0.35)
+		_check(edges_follow_deck, "Launch ramp edges do not follow the viaduct climb")
+	terrain.clear_sculpt_preview()
+
+
+func _check_uphill_sand_sculpt(terrain: SandTerrain) -> void:
+	var saved_heights := terrain.heights.duplicate()
+	var start := terrain.global_position
+	var span := 12.0
+	var first_x := floori(terrain._half_span / terrain.cell_size)
+	var last_x := first_x + ceili(span / terrain.cell_size) + 1
+	var center_z := roundi(terrain._half_span / terrain.cell_size)
+	for z in range(center_z - 1, center_z + 2):
+		for x in range(first_x, last_x + 1):
+			var local_x := x * terrain.cell_size - terrain._half_span
+			terrain.heights[z * terrain.grid_size + x] = local_x * 0.75
+	start.y = terrain.get_height_at_world_pos(start)
+	var ramp := SmartSculpt.compute_launch_ramp(start - Vector3.RIGHT * 3.0, 8.0, Vector3.RIGHT,
+		0.0, 0.0, terrain, 1.5, span, 1.0, 6.0, start)
+	terrain.heights = saved_heights
+	var tip: Vector3 = ramp.tip
+	_check(absf(tip.y - start.y - span * 0.75) < 0.1, "Uphill sculpt test did not sample the steep sand slope")
+	_check(ramp.valid and ramp.target_top_y > tip.y + 0.5, "Launch ramp did not clear the uphill sand slope")
 
 
 func _check_ride_surfaces(arena: Node3D) -> void:

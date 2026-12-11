@@ -36,6 +36,7 @@ var _laterals := PackedVector2Array()
 var _bases := PackedFloat32Array()
 var _length := 0.0
 var _rise := 0.0
+var _top_y := 0.0
 var _crest_start := 0.0
 var _crest_end := 0.0
 var _flat_width := 0.0
@@ -94,8 +95,12 @@ func _configure(spec: Dictionary, terrain: StaticBody3D, preview: bool = false) 
 		_flat_width = spec.half_width * 0.84
 		_outer_width = spec.half_width + 0.65
 		_spine = PackedVector2Array([a, a + direction * _length])
-		_bases = PackedFloat32Array([spec.base_y, spec.base_y])
-		_rise = spec.top_y - spec.base_y
+		_top_y = spec.top_y
+		_rise = _top_y - spec.base_y
+		if spec.has("spine_base_y") and (spec.spine_base_y as PackedFloat32Array).size() >= 2:
+			_bases = spec.spine_base_y
+		else:
+			_bases = PackedFloat32Array([spec.base_y, spec.base_y])
 	elif kind == Kind.SPIRE:
 		var center_xz: Vector2 = spec.center_xz
 		_spine = PackedVector2Array([center_xz])
@@ -212,12 +217,27 @@ func _weight(u: float, v: float) -> float:
 
 
 func _surface_y(base: float, ground: float, weight: float) -> float:
-	var ref_y := lerpf(ground, base, smoothstep(0.0, 0.18, weight))
-	return lerpf(ref_y, base + _rise, weight) - _skirt_depth() * (1.0 - smoothstep(0.0, 0.08, weight))
+	if kind == Kind.RAMP:
+		var crest_y := maxf(_top_y, ground + 0.35)
+		return lerpf(ground, crest_y, weight)
+	var peak_y := maxf(base + _rise, ground + _rise * 0.35)
+	return lerpf(ground, peak_y, weight) - _skirt_depth() * (1.0 - smoothstep(0.0, 0.08, weight))
 
 
 func _skirt_depth() -> float:
 	return 0.25 if kind == Kind.SPIRE or (kind == Kind.ARC_WALL and is_zero_approx(_curve_sign)) else 0.0
+
+
+func _ramp_base_y(u: float) -> float:
+	# The sampled span ends at the tip, before the rounded back.
+	var sample := clampf(u / (_crest_end - 0.25), 0.0, 1.0) * (_bases.size() - 1)
+	var segment := mini(floori(sample), _bases.size() - 2)
+	return lerpf(_bases[segment], _bases[segment + 1], sample - segment)
+
+
+func _effective_ground(base: float, ground: float, elevated: bool) -> float:
+	# Only elevated supports should raise the low side of a cross-slope.
+	return maxf(ground, base - 0.15) if elevated and base > ground + 0.15 else ground
 
 
 func _build_arrays(preview: bool) -> Array:
@@ -258,6 +278,11 @@ func _build_arrays(preview: bool) -> Array:
 		var center := _spine[0] if kind == Kind.SPIRE else (_spine[i] if kind == Kind.ARC_WALL else _spine[0].lerp(_spine[1], uf))
 		var lateral := _laterals[i] if kind == Kind.ARC_WALL else _laterals[0]
 		var base := _bases[i] if kind == Kind.ARC_WALL else _bases[0]
+		var support_center := center
+		if kind == Kind.RAMP:
+			base = _ramp_base_y(u)
+			support_center = _spine[0].lerp(_spine[1], minf(u, _crest_end - 0.25) / _length)
+		var elevated: bool = base > _terrain._sample_base_height_local(support_center) + 0.15
 		for j in v_steps + 1:
 			var vf := float(j) / v_steps
 			var xz: Vector2
@@ -278,7 +303,7 @@ func _build_arrays(preview: bool) -> Array:
 				xz = center + lateral * (side * width / _outer_width)
 				weight = _weight(u, side)
 			var ground: float = _terrain._sample_base_height_local(xz)
-			var effective_ground := maxf(ground, base - 0.18) if base > ground + 0.15 else ground
+			var effective_ground := _effective_ground(base, ground, elevated)
 			var y := _surface_y(base, effective_ground, weight)
 			vertices[vi] = Vector3(xz.x, y, xz.y)
 			var rise := maxf(y - effective_ground, 0.0)
@@ -417,7 +442,9 @@ func shift_local(offset: Vector3) -> void:
 	var xz := Vector2(offset.x, offset.z)
 	for i in _spine.size():
 		_spine[i] += xz
+	for i in _bases.size():
 		_bases[i] += offset.y
+	_top_y += offset.y
 
 
 func _in_bounds(xz: Vector2, pad: float) -> bool:
@@ -485,20 +512,28 @@ func sample_height_local(local_xz: Vector2) -> float:
 			return -INF
 		var t := clampf(dist / maxf(_outer_width, 0.01), 0.0, 1.0)
 		var w := pow(0.5 + 0.5 * cos(t * PI), _spire_power)
-		return _surface_y(_bases[0], _terrain._sample_base_height_local(local_xz), w)
+		return _sample_surface_y(_bases[0], local_xz, _spine[0], w)
 	if kind == Kind.RAMP:
 		var uv := _ramp_coords(local_xz)
 		if uv.x < -0.0001 or uv.x > _length + 0.0001 or absf(uv.y) > _outer_width + 0.0001:
 			return -INF
-		return _surface_y(_bases[0], _terrain._sample_base_height_local(local_xz), _weight(uv.x, uv.y))
+		var center := _spine[0].lerp(_spine[1], clampf(uv.x, 0.0, _crest_end - 0.25) / _length)
+		return _sample_surface_y(_ramp_base_y(uv.x), local_xz, center, _weight(uv.x, uv.y))
 	var highest := -INF
 	for i in _spine.size() - 1:
 		var uv := _arc_coords(local_xz, i, 0.0)
 		if uv.is_finite():
 			var u := (i + uv.x) * _length / ARC_STEPS
 			var base := lerpf(_bases[i], _bases[i + 1], uv.x)
-			highest = maxf(highest, _surface_y(base, _terrain._sample_base_height_local(local_xz), _weight(u, uv.y)))
+			var center := _spine[i].lerp(_spine[i + 1], uv.x)
+			highest = maxf(highest, _sample_surface_y(base, local_xz, center, _weight(u, uv.y)))
 	return highest
+
+
+func _sample_surface_y(base: float, xz: Vector2, center: Vector2, weight: float) -> float:
+	var ground: float = _terrain._sample_base_height_local(xz)
+	var elevated: bool = base > _terrain._sample_base_height_local(center) + 0.15
+	return _surface_y(base, _effective_ground(base, ground, elevated), weight)
 
 
 func sample_normal_local(local_xz: Vector2) -> Vector3:

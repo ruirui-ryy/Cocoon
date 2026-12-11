@@ -144,6 +144,16 @@ static func compute_catch_ramp(p0: Vector3, v0: Vector3, g_air: float, view_fwd:
 		"immediate": touch_time < maxf(terrain.sculpt_erupt_duration + 0.12, 0.36), "forward": fwd, "trajectory": trajectory}
 
 
+static func _sample_max_surface_height(a: Vector3, b: Vector3, terrain: SandTerrain, ref_y: float, steps: int = 4) -> float:
+	var max_y := -INF
+	for i in range(steps + 1):
+		var surface_y := terrain.get_sculpt_surface_height_at_world_pos(a.lerp(b, float(i) / steps), ref_y)
+		if is_finite(surface_y):
+			max_y = maxf(max_y, surface_y)
+			ref_y = surface_y
+	return max_y
+
+
 static func compute_launch_ramp(p0: Vector3, v_h: float, fwd: Vector3, pitch_rad: float, height_offset: float, terrain: SandTerrain, base_half_w: float, ramp_len: float, min_h: float, max_h: float, aimed_ground: Vector3 = Vector3.INF) -> Dictionary:
 	fwd = _flat_forward(fwd)
 	var run := fwd * ramp_len
@@ -152,19 +162,24 @@ static func compute_launch_ramp(p0: Vector3, v_h: float, fwd: Vector3, pitch_rad
 	var tip := start + run
 	var ref_y := aimed_ground.y if aimed_ground.is_finite() else p0.y
 	start.y = terrain.get_sculpt_surface_height_at_world_pos(start, ref_y)
-	tip.y = terrain.get_sculpt_surface_height_at_world_pos(tip, ref_y)
+	var max_ground_y := _sample_max_surface_height(start, tip, terrain, ref_y, 4)
+	tip.y = terrain.get_sculpt_surface_height_at_world_pos(tip, maxf(ref_y, max_ground_y))
 	var height_cap := minf(max_h, _height_room(start.y, terrain))
 	var height := clampf(launch_auto_height(v_h, pitch_rad, min_h) + height_offset, minf(min_h, height_cap), height_cap)
-	var lip := Vector3(tip.x, start.y + height, tip.z)
-	var slope := SculptedMagnetBody.ramp_profile_derivative(0.96) * height / maxf(ramp_len - 0.35, 0.05)
+	var min_clear_top := maxf(tip.y, max_ground_y) + maxf(height * 0.45, 1.2)
+	var max_world_y := terrain.global_position.y + terrain.maximum_height - 0.1
+	var lip_y := minf(maxf(start.y + height, min_clear_top), max_world_y)
+	var effective_height := maxf(lip_y - start.y, 0.0)
+	var lip := Vector3(tip.x, lip_y, tip.z)
+	var slope := SculptedMagnetBody.ramp_profile_derivative(0.96) * effective_height / maxf(ramp_len - 0.35, 0.05)
 	var launch_speed := maxf(v_h, 6.0)
 	var launch_velocity := (fwd + Vector3.UP * slope).normalized() * launch_speed
 	var trajectory := PackedVector3Array()
 	for i in range(10):
 		trajectory.append(_ballistic_point(lip, launch_velocity, 24.0, i * 0.065) + Vector3.UP * 0.35)
-	return {"valid": height >= 0.55 and terrain.is_within_bounds(start) and terrain.is_within_bounds(tip),
+	return {"valid": effective_height >= 0.55 and terrain.is_within_bounds(start) and terrain.is_within_bounds(tip),
 		"blocked_by_hardened": terrain.is_hardened_at_world_pos(start, 2.0) or terrain.is_hardened_at_world_pos(tip, 2.0),
-		"start": start, "tip": tip, "target_top_y": lip.y, "height": height, "half_width": base_half_w, "slope": slope,
+		"start": start, "tip": tip, "target_top_y": lip.y, "height": effective_height, "half_width": base_half_w, "slope": slope,
 		"forward": fwd, "trajectory": trajectory}
 
 
@@ -285,8 +300,9 @@ static func compute_manual_reverse_ramp(p0: Vector3, fwd: Vector3, requested_hei
 	var tip := start + run
 	var ref_y := aim.y if aim.is_finite() else p0.y
 	start.y = terrain.get_sculpt_surface_height_at_world_pos(start, ref_y)
-	tip.y = terrain.get_sculpt_surface_height_at_world_pos(tip, ref_y)
-	var base_y := maxf(start.y, tip.y)
+	var max_ground_y := _sample_max_surface_height(start, tip, terrain, ref_y, 4)
+	tip.y = terrain.get_sculpt_surface_height_at_world_pos(tip, maxf(ref_y, max_ground_y))
+	var base_y := maxf(maxf(start.y, tip.y), max_ground_y)
 	var height := minf(clampf(requested_height, min_h, max_h), _height_room(base_y, terrain))
 	var top_y := base_y + height
 	var trajectory := PackedVector3Array()

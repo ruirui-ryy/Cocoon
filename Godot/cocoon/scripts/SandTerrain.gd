@@ -3226,11 +3226,31 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 	var local_top_y: float = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
 	var hw: float = clampf(half_width, 0.8, 4.4)
 	if use_parametric_sculpt_meshes:
+		const SAMPLES := 9
+		var spine_base_y := PackedFloat32Array()
+		var cur_ref_y := point_a.y
+		var prev_h := 0.0
+		var prev_sand := 0.0
+		var max_spine_y := -INF
+		for i in range(SAMPLES):
+			var point := point_a.lerp(point_b, float(i) / (SAMPLES - 1))
+			var h := get_sculpt_surface_height_at_world_pos(point, cur_ref_y)
+			var sand := _sample_base_height_local(_vector_local_xz(point)) + global_position.y
+			if i > 0 and prev_h > prev_sand + 1.2 and h < prev_h - 4.0:
+				h = prev_h
+			var local_y := h - global_position.y
+			spine_base_y.append(local_y)
+			max_spine_y = maxf(max_spine_y, local_y)
+			cur_ref_y = h
+			prev_h = h
+			prev_sand = sand
 		base_y = maxf(_sample_base_height_local(a_xz), point_a.y - global_position.y)
-		local_top_y = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
+		local_top_y = clampf(maxf(target_top_y_world - global_position.y, max_spine_y + 0.65),
+			minf(base_y + 0.55, maximum_height), maximum_height)
 		return _preview_parametric_sculpt({"kind": SculptedMagnetBody.Kind.RAMP,
 			"a_xz": a_xz, "b_xz": b_xz, "base_y": base_y, "top_y": local_top_y,
-			"half_width": hw, "peak_add": local_top_y - base_y}, PackedVector2Array([a_xz, b_xz]))
+			"spine_base_y": spine_base_y, "half_width": hw, "peak_add": local_top_y - base_y},
+			PackedVector2Array([a_xz, b_xz]))
 	var outer_lat: float = hw + 0.55
 	var flat_lat: float = hw * 0.84
 	var crest_start: float = maxf(span - 0.35, span * 0.86)
