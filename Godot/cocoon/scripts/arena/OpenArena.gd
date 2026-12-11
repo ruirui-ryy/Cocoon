@@ -22,7 +22,7 @@ const CHAIN_RADIUS := 3.4
 const GOLD := Color(1.0, 0.74, 0.20)
 const CYAN := Color(0.47, 0.92, 1.0)
 const AMBER := Color(1.0, 0.28, 0.08)
-const BRUSH_NAMES := ["磁弧墙", "磁坡", "", "垂直磁墙", "智能笔刷"]
+const BRUSH_NAMES := ["磁弧墙", "磁坡", "", "", "智能笔刷"]
 
 class Gate:
 	var root: Node3D
@@ -948,7 +948,7 @@ func _build_hud() -> void:
 	_mag_boost_badge.offset_bottom += 44.0 - _mag_boost_badge.offset_top
 	_mag_boost_badge.offset_top = 44.0
 	_mag_boost_badge.hide()
-	var hint := _label(root, "左键主武器 · Q 钢化 · E 发射磁力球 · 按住E钩爪牵引 · 右键智能塑形(点按放墙/拖拽调坡弯墙) · 1–3 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
+	var hint := _label(root, "左键主武器 · Q 钢化 · E 发射磁力球 · 按住E钩爪牵引 · 右键智能塑形(点按放坡/拖拽调坡弯墙) · 1–2 手动笔刷 · ~ 智能 · P 慢放 · B 装备 · F1–F3 切图 · R 重置 · Esc 菜单", 15, Color.WHITE)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
 
 	_interact_prompt = _label(root, "", 18, CYAN)
@@ -1591,8 +1591,6 @@ func _update_hud() -> void:
 	if shape == Player.SculptShape.SMART:
 		var smart := _player.get_smart_brush_hud_state()
 		brush_name = "智能笔刷 [%s]" % (smart.label if smart.dragging else smart.ready_text)
-	elif shape == Player.SculptShape.VERTICAL_WALL:
-		brush_name += " %d/%d" % [_player.get_vertical_wall_charges(), Player.MAX_VERTICAL_WALL_CHARGES]
 		var wall_recharge := _player.get_vertical_wall_recharge_remaining()
 		if wall_recharge > 0.0:
 			brush_name += " · %.1f 秒后恢复 1 次" % wall_recharge

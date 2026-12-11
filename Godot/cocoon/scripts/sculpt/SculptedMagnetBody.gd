@@ -3,7 +3,9 @@ extends CollisionShape3D
 enum Kind { RAMP, ARC_WALL, SPIRE }
 
 const BACK_DROP := 0.85
-const ARC_STEPS := 40
+const ARC_STEPS := 48
+const RAMP_CURVE_POWER := 2.05
+const QUARTER_PIPE_BLEND := 0.30
 
 var kind: int = Kind.RAMP
 var is_preset := false
@@ -39,6 +41,7 @@ var _flat_width := 0.0
 var _outer_width := 0.0
 var _negative_width := 0.0
 var _positive_width := 0.0
+var _curve_sign := 0.0
 var _spire_power := 1.85
 
 
@@ -87,7 +90,7 @@ func _configure(spec: Dictionary, terrain: StaticBody3D) -> void:
 		_crest_start = maxf(span - 0.35, span * 0.86)
 		_crest_end = span + 0.25
 		_length = _crest_end + BACK_DROP
-		_flat_width = spec.half_width * 0.78
+		_flat_width = spec.half_width * 0.84
 		_outer_width = spec.half_width + 0.65
 		_spine = PackedVector2Array([a, a + direction * _length])
 		_bases = PackedFloat32Array([spec.base_y, spec.base_y])
@@ -121,8 +124,11 @@ func _configure(spec: Dictionary, terrain: StaticBody3D) -> void:
 			_spine.append(points[segment].lerp(points[segment + 1], t))
 			_bases.append(lerpf(base_heights[segment], base_heights[segment + 1], t))
 		_rise = spec.wall_height
+		_curve_sign = signf(spec.get("curve_sign", 0.0))
 		_flat_width = maxf(spec.half_thickness * 0.65, 0.55)
-		_outer_width = _flat_width + maxf(_rise * 0.58, spec.half_thickness * 2.1)
+		_outer_width = arc_apron_width(_rise, spec.half_thickness)
+		if is_zero_approx(_curve_sign):
+			_outer_width = _flat_width + maxf(_rise * 0.58, spec.half_thickness * 2.1)
 	for i in _spine.size():
 		var direction := (_spine[mini(i + 1, _spine.size() - 1)] - _spine[maxi(0, i - 1)]).normalized()
 		_laterals.append(Vector2(-direction.y, direction.x))
@@ -141,6 +147,23 @@ func _configure(spec: Dictionary, terrain: StaticBody3D) -> void:
 					_negative_width = minf(_negative_width, limit)
 				else:
 					_positive_width = minf(_positive_width, limit)
+		if _curve_sign > 0.0:
+			_negative_width = minf(_negative_width, _positive_width * 0.45)
+		elif _curve_sign < 0.0:
+			_positive_width = minf(_positive_width, _negative_width * 0.45)
+
+
+static func arc_apron_width(height: float, half_thickness: float) -> float:
+	return maxf(half_thickness * 0.65, 0.55) + maxf(height * 0.72, half_thickness * 2.1)
+
+
+static func ramp_profile(t: float) -> float:
+	return lerpf(pow(t, RAMP_CURVE_POWER), 1.0 - sqrt(maxf(0.0, 1.0 - t * t)), QUARTER_PIPE_BLEND)
+
+
+static func ramp_profile_derivative(t: float) -> float:
+	return lerpf(RAMP_CURVE_POWER * pow(t, RAMP_CURVE_POWER - 1.0),
+		t / sqrt(1.0 - t * t), QUARTER_PIPE_BLEND)
 
 
 func eval_ramp_weight(u: float, v_abs: float) -> float:
@@ -148,7 +171,8 @@ func eval_ramp_weight(u: float, v_abs: float) -> float:
 		return 0.0
 	var long_w := 1.0
 	if u < _crest_start:
-		long_w = pow(clampf(u / maxf(_crest_start, 0.05), 0.0, 1.0), 1.35)
+		var t := clampf(u / maxf(_crest_start, 0.05), 0.0, 1.0)
+		long_w = ramp_profile(t)
 	elif u > _crest_end:
 		long_w = 0.5 + 0.5 * cos((u - _crest_end) / BACK_DROP * PI)
 	var lat_w := 0.5 + 0.5 * cos(clampf((v_abs - _flat_width) / (_outer_width - _flat_width), 0.0, 1.0) * PI)
@@ -160,10 +184,21 @@ func _weight(u: float, v: float) -> float:
 	if kind == Kind.RAMP:
 		return eval_ramp_weight(u, side)
 	var end_taper := clampf(_length * 0.22, 4.8, 7.2)
-	var end_t := clampf(minf(u, _length - u) / end_taper, 0.0, 1.0)
+	var exit_taper := end_taper if is_zero_approx(_curve_sign) else clampf(_length * 0.12, 3.2, 4.8)
+	var end_t := clampf(minf(u / end_taper, (_length - u) / exit_taper), 0.0, 1.0)
 	if end_t <= 0.0:
 		return 0.0
 	var end_h := pow(0.5 - 0.5 * cos(end_t * PI), 1.35)
+	if not is_zero_approx(_curve_sign):
+		var bank := clampf((_outer_width - side) / (_outer_width - _flat_width), 0.0, 1.0)
+		if v * _curve_sign >= 0.0:
+			# Round the steep bank into the flat lip over its last 10%.
+			var shoulder := maxf(bank - 0.9, 0.0)
+			var t := (bank - shoulder * shoulder * 5.0) / 0.95 * 0.985
+			var quarter := (1.0 - sqrt(maxf(0.0, 1.0 - t * t))) / (1.0 - sqrt(1.0 - 0.985 * 0.985))
+			var power := pow(t / 0.985, 2.35)
+			return end_h * lerpf(power, quarter, QUARTER_PIPE_BLEND)
+		return end_h * smoothstep(0.0, 1.0, bank)
 	var end_w := lerpf(0.22, 1.0, sqrt(end_t))
 	var eff_flat := _flat_width * end_w
 	var eff_outer := maxf(_outer_width * end_w, eff_flat + 0.25)
@@ -177,13 +212,16 @@ func _weight(u: float, v: float) -> float:
 
 func _surface_y(base: float, ground: float, weight: float) -> float:
 	var ref_y := lerpf(ground, base, smoothstep(0.0, 0.18, weight))
-	var skirt := 0.15 if kind == Kind.RAMP else 0.25
-	return lerpf(ref_y, base + _rise, weight) - skirt * (1.0 - smoothstep(0.0, 0.08, weight))
+	return lerpf(ref_y, base + _rise, weight) - _skirt_depth() * (1.0 - smoothstep(0.0, 0.08, weight))
+
+
+func _skirt_depth() -> float:
+	return 0.25 if kind == Kind.SPIRE or (kind == Kind.ARC_WALL and is_zero_approx(_curve_sign)) else 0.0
 
 
 func _build_arrays(preview: bool) -> Array:
-	var u_steps := 14 if kind == Kind.SPIRE else (28 if kind == Kind.RAMP else ARC_STEPS)
-	var v_steps := 28 if kind == Kind.SPIRE else (10 if kind == Kind.RAMP else 12)
+	var u_steps := 14 if kind == Kind.SPIRE else (32 if kind == Kind.RAMP else ARC_STEPS)
+	var v_steps := 28 if kind == Kind.SPIRE else (10 if kind == Kind.RAMP else 18)
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
@@ -196,12 +234,13 @@ func _build_arrays(preview: bool) -> Array:
 		var u := uf * _length
 		if kind == Kind.RAMP:
 			# Reserve rows for the crest and rounded back, even for very long ramps.
-			if i <= 20:
-				u = _crest_start * i / 20.0
-			elif i <= 22:
-				u = lerpf(_crest_start, _crest_end, (i - 20) / 2.0)
+			var face_steps := u_steps - 8
+			if i <= face_steps:
+				u = _crest_start * i / face_steps
+			elif i <= face_steps + 2:
+				u = lerpf(_crest_start, _crest_end, (i - face_steps) / 2.0)
 			else:
-				u = lerpf(_crest_end, _length, (i - 22) / 6.0)
+				u = lerpf(_crest_end, _length, (i - face_steps - 2) / 6.0)
 			uf = u / _length
 		var center := _spine[0] if kind == Kind.SPIRE else (_spine[i] if kind == Kind.ARC_WALL else _spine[0].lerp(_spine[1], uf))
 		var lateral := _laterals[i] if kind == Kind.ARC_WALL else _laterals[0]
@@ -461,8 +500,7 @@ func sample_normal_local(local_xz: Vector2) -> Vector3:
 func _normal_height(xz: Vector2) -> float:
 	var y := sample_height_local(xz)
 	if y == -INF:
-		var skirt := 0.15 if kind == Kind.RAMP else 0.25
-		return _terrain._sample_base_height_local(xz) - skirt
+		return _terrain._sample_base_height_local(xz) - _skirt_depth()
 	return y
 
 

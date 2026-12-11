@@ -1,5 +1,7 @@
 extends RefCounted
 
+const SculptedMagnetBody = preload("res://scripts/sculpt/SculptedMagnetBody.gd")
+
 enum SmartIntent { LAUNCH_RAMP, CATCH_RAMP, ARC_WALL, VERTICAL_WALL }
 enum SmartAxisLock { NONE, VERTICAL_RAMP, HORIZONTAL_ARC }
 
@@ -12,13 +14,11 @@ const SWITCH_COOLDOWN_MS := 120
 
 const CATCH_MAX_STEPS := 18
 const CATCH_STEP_DT := 0.125
-const CATCH_MIN_CLEARANCE := 2.2
-const CATCH_MIN_AIR_ELAPSED := 0.18
-const CATCH_S_TARGET := 0.72
-const CATCH_S_POW_HEIGHT := 0.6416
-const CATCH_S_SLOPE_COEFF := 0.0882
-const CATCH_SLOPE_FORGIVENESS_RAD := deg_to_rad(10.0)
-const CATCH_AUTO_HEIGHT_CAP := 6.8
+const CATCH_MIN_CLEARANCE := 1.4
+const CATCH_MIN_AIR_ELAPSED := 0.10
+const CATCH_S_TARGET := 0.76
+const CATCH_SLOPE_FORGIVENESS_RAD := deg_to_rad(3.0)
+const CATCH_AUTO_HEIGHT_CAP := 11.5
 const CATCH_MIN_HORIZ_SPEED := 2.5
 
 const LAUNCH_HEIGHT_BASE := 1.6
@@ -75,57 +75,73 @@ static func compute_catch_ramp(p0: Vector3, v0: Vector3, g_air: float, view_fwd:
 	var v_dn := maxf(-v_land.y, 0.0)
 	var moving := v_h >= CATCH_MIN_HORIZ_SPEED
 	var fwd := horizontal / v_h if moving else _flat_forward(view_fwd)
-	var theta := clampf(atan2(v_dn, v_h) - CATCH_SLOPE_FORGIVENESS_RAD, deg_to_rad(14.0), deg_to_rad(36.0))
-	var auto_height := tan(theta) / CATCH_S_SLOPE_COEFF if moving else clampf(5.5 + v_dn * 0.14, 5.5, max_h)
+	var effective_len := maxf(ramp_len * 1.25, 16.0)
+	var face_len := effective_len - 0.35
+	var target_weight := SculptedMagnetBody.ramp_profile(CATCH_S_TARGET)
+	var slope_per_meter := SculptedMagnetBody.ramp_profile_derivative(CATCH_S_TARGET) / face_len
+	var theta := clampf(atan2(v_dn, v_h) - CATCH_SLOPE_FORGIVENESS_RAD, deg_to_rad(18.0), deg_to_rad(44.0))
+	var auto_height := tan(theta) / slope_per_meter if moving else 5.5 + v_dn * 0.14
 	auto_height = clampf(auto_height, min_h, CATCH_AUTO_HEIGHT_CAP)
-	var height := clampf(auto_height + height_offset, min_h, max_h)
+	var requested_height := clampf(auto_height + height_offset, min_h, max_h)
 	var t_land: float = landing.t_land
-	var half_w := clampf(base_half_w + 0.4 + clampf(t_land * 0.55, 0.0, 0.8), 2.6, 3.4)
-	var d_crest := (1.0 - CATCH_S_TARGET) * (ramp_len - 0.35) if moving else 4.2
-	var touch_time := _catch_touch_time(t_land, v_dn, g_air, height)
+	var half_w := clampf(base_half_w + 0.9 + clampf(t_land * 0.55, 0.0, 0.9), 3.4, 4.4)
+	var d_crest := effective_len - CATCH_S_TARGET * face_len
+	var run := fwd * effective_len
 	var p_land: Vector3 = landing.p_land
-	var touch := p_land - fwd * (v_h * (t_land - touch_time))
-	var run := fwd * ramp_len
-	var start := _fit_run(touch - fwd * d_crest, run, terrain, half_w + 1.1)
-	var blocked := false
-	for attempt in range(5):
-		touch = start + fwd * d_crest
-		blocked = terrain.is_hardened_at_world_pos(start, 2.0) or terrain.is_hardened_at_world_pos(touch, 2.0)
-		if not blocked or attempt == 4:
-			break
-		start = _fit_run(start - fwd * 2.5, run, terrain, half_w + 1.1)
-	var tip := start + run
-	start.y = terrain.get_height_at_world_pos(start)
-	tip.y = terrain.get_height_at_world_pos(tip)
-	var base_y := maxf(start.y, tip.y)
-	height = minf(height, _height_room(base_y, terrain))
-	var dist_to_crest := Vector2(start.x - p0.x, start.z - p0.z).dot(Vector2(fwd.x, fwd.z))
-	var max_safe_h := p0.y - base_y - 0.85
-	if dist_to_crest > 0.0 and moving:
-		var dist_back := maxf(dist_to_crest - 0.75, 0.0)
-		var t_crest := dist_to_crest / maxf(v_h, 0.5)
-		var t_back := dist_back / maxf(v_h, 0.5)
-		# The concave-down path is lowest at one of the two ends of the back lip.
-		var player_y := minf(_ballistic_point(p0, v0, g_air, t_crest).y, _ballistic_point(p0, v0, g_air, t_back).y)
-		max_safe_h = player_y - base_y - 1.15
-	height = minf(height, max_safe_h)
-	if t_land < 0.28:
-		var clearance := p0.y - terrain.get_height_at_world_pos(p0)
-		height = minf(height, maxf((clearance - 0.35) / CATCH_S_POW_HEIGHT, 0.0))
-	touch_time = _catch_touch_time(t_land, v_dn, g_air, height)
+	var start := Vector3.ZERO
+	var tip := Vector3.ZERO
+	var touch := Vector3.ZERO
+	var touch_time := t_land
+	var top_y := 0.0
+	var height := 0.0
+	var low := 0.0
+	var high := requested_height
+	var candidate := high
+	# A lower lip moves the target contact forward. Solve placement and lip clearance
+	# together so lowering the height cannot silently move contact down to the tail.
+	for attempt in range(13):
+		var contact_y := p_land.y + target_weight * candidate
+		var contact_time := _descending_time_at_height(p0, v0, g_air, contact_y)
+		var anchor := _ballistic_point(p0, v0, g_air, contact_time) - fwd * d_crest
+		var trial_start := _fit_run(anchor, run, terrain, half_w + 1.1)
+		var trial_tip := trial_start + run
+		var trial_touch := trial_start + fwd * d_crest
+		trial_start.y = terrain.get_height_at_world_pos(trial_start)
+		trial_tip.y = terrain.get_height_at_world_pos(trial_tip)
+		var base_y := maxf(trial_start.y, trial_tip.y)
+		var crest_time := maxf((trial_start - p0).dot(fwd) / maxf(v_h, 0.5), 0.0) if moving else 0.0
+		var back_time := maxf(crest_time - (0.25 + SculptedMagnetBody.BACK_DROP) / maxf(v_h, 0.5), 0.0)
+		var margin := 0.55 if crest_time > 0.0 else 0.45
+		var crest_clearance := minf(_ballistic_point(p0, v0, g_air, crest_time).y,
+			_ballistic_point(p0, v0, g_air, back_time).y)
+		var max_safe_h := crest_clearance - base_y - margin
+		if candidate <= minf(max_safe_h, _height_room(base_y, terrain)):
+			low = candidate
+			height = candidate
+			start = trial_start
+			tip = trial_tip
+			touch = trial_touch
+			top_y = base_y + candidate
+			touch.y = lerpf(tip.y, top_y, target_weight)
+			touch_time = _descending_time_at_height(p0, v0, g_air, touch.y)
+			if attempt == 0:
+				break
+		else:
+			high = candidate
+		candidate = (low + high) * 0.5
+	var blocked := terrain.is_hardened_at_world_pos(start, 2.0) or terrain.is_hardened_at_world_pos(touch, 2.0)
 	var trajectory := PackedVector3Array()
-	var ball_touch := _ballistic_point(p0, v0, g_air, touch_time)
-	touch.y = tip.y + (base_y + height - tip.y) * CATCH_S_POW_HEIGHT
 	for i in range(6):
-		var fraction := (i + 1) / 6.0
-		var point := _ballistic_point(p0, v0, g_air, touch_time * fraction)
-		trajectory.append(point + (touch - ball_touch) * fraction + Vector3.UP * 0.35)
-	trajectory.append(touch.lerp(tip, 0.5) + Vector3.UP * 0.35)
-	trajectory.append(tip + Vector3.UP * 0.35)
+		var point := _ballistic_point(p0, v0, g_air, touch_time * (i + 1) / 6.0)
+		trajectory.append(point + Vector3.UP * 0.35)
+	for i in range(4):
+		var point := touch.lerp(tip, i / 3.0)
+		point.y = lerpf(tip.y, top_y, SculptedMagnetBody.ramp_profile(CATCH_S_TARGET * (1.0 - i / 3.0)))
+		trajectory.append(point + Vector3.UP * 0.35)
 	return {"valid": height >= 0.55 and terrain.is_within_bounds(start) and terrain.is_within_bounds(tip),
-		"blocked_by_hardened": blocked, "start": start, "tip": tip, "target_top_y": base_y + height,
-		"catch_height": height, "half_width": half_w, "t_land": t_land,
-		"immediate": t_land < maxf(terrain.sculpt_erupt_duration + 0.12, 0.36), "forward": fwd, "trajectory": trajectory}
+		"blocked_by_hardened": blocked, "start": start, "tip": tip, "target_top_y": top_y,
+		"catch_height": height, "half_width": half_w, "t_land": t_land, "slope": (top_y - tip.y) * slope_per_meter,
+		"immediate": touch_time < maxf(terrain.sculpt_erupt_duration + 0.12, 0.36), "forward": fwd, "trajectory": trajectory}
 
 
 static func compute_launch_ramp(p0: Vector3, v_h: float, fwd: Vector3, pitch_rad: float, height_offset: float, terrain: SandTerrain, base_half_w: float, ramp_len: float, min_h: float, max_h: float, aimed_ground: Vector3 = Vector3.INF) -> Dictionary:
@@ -139,7 +155,7 @@ static func compute_launch_ramp(p0: Vector3, v_h: float, fwd: Vector3, pitch_rad
 	var height_cap := minf(max_h, _height_room(start.y, terrain))
 	var height := clampf(launch_auto_height(v_h, pitch_rad, min_h) + height_offset, minf(min_h, height_cap), height_cap)
 	var lip := Vector3(tip.x, start.y + height, tip.z)
-	var slope := 1.35 * height / maxf(ramp_len - 0.35, 0.05)
+	var slope := SculptedMagnetBody.ramp_profile_derivative(0.96) * height / maxf(ramp_len - 0.35, 0.05)
 	var launch_speed := maxf(v_h, 6.0)
 	var launch_velocity := (fwd + Vector3.UP * slope).normalized() * launch_speed
 	var trajectory := PackedVector3Array()
@@ -147,7 +163,7 @@ static func compute_launch_ramp(p0: Vector3, v_h: float, fwd: Vector3, pitch_rad
 		trajectory.append(_ballistic_point(lip, launch_velocity, 24.0, i * 0.065) + Vector3.UP * 0.35)
 	return {"valid": height >= 0.55 and terrain.is_within_bounds(start) and terrain.is_within_bounds(tip),
 		"blocked_by_hardened": terrain.is_hardened_at_world_pos(start, 2.0) or terrain.is_hardened_at_world_pos(tip, 2.0),
-		"start": start, "tip": tip, "target_top_y": lip.y, "height": height, "half_width": base_half_w,
+		"start": start, "tip": tip, "target_top_y": lip.y, "height": height, "half_width": base_half_w, "slope": slope,
 		"forward": fwd, "trajectory": trajectory}
 
 
@@ -165,6 +181,8 @@ static func compute_adaptive_wall_params(p0: Vector3, v_h: float, fwd: Vector3, 
 		var direction := signf(curve if not is_zero_approx(curve) else strafe_x)
 		curve = (-1.0 if direction < 0.0 else 1.0) * minf(WALL_MIN_ENGAGE_CURVE, curve_max)
 	var anchor := _aim_or_lead(p0, fwd, clampf(v_h * 0.18, 2.0, 5.5), aimed_ground, 2.0, 22.0)
+	if v_h >= CATCH_MIN_HORIZ_SPEED:
+		anchor = p0 + fwd * clampf((anchor - p0).dot(fwd), 2.0, 22.0)
 	var points := build_heading_wall_arc(anchor, fwd, curve, wall_len, wall_height, terrain, half_thickness)
 	var trajectory := PackedVector3Array()
 	for point in points:
@@ -177,10 +195,9 @@ static func _ballistic_point(p0: Vector3, v0: Vector3, gravity: float, t: float)
 	return p0 + v0 * t - Vector3.UP * (0.5 * gravity * t * t)
 
 
-static func _catch_touch_time(t_land: float, v_dn: float, gravity: float, height: float) -> float:
-	var y_touch := CATCH_S_POW_HEIGHT * height
-	var early := (v_dn - sqrt(maxf(v_dn * v_dn - 2.0 * gravity * y_touch, 0.0))) / gravity
-	return t_land - clampf(early, 0.0, maxf(t_land - 0.05, 0.0))
+static func _descending_time_at_height(p0: Vector3, v0: Vector3, gravity: float, height: float) -> float:
+	var discriminant := v0.y * v0.y + 2.0 * gravity * (p0.y - height)
+	return maxf((v0.y + sqrt(maxf(discriminant, 0.0))) / gravity, 0.0)
 
 
 static func _flat_forward(direction: Vector3) -> Vector3:
@@ -205,43 +222,56 @@ static func _height_room(base_y: float, terrain: SandTerrain) -> float:
 	return maxf(terrain.maximum_height - (base_y - terrain.global_position.y) - 0.1, 0.0)
 
 
-static func compute_heading_wall_lateral_offset(curve: float, wall_height: float, half_thickness: float = 1.05, player_radius: float = 0.38) -> float:
-	var clamped_rise: float = clampf(wall_height, 0.8, 15.0)
-	var crest_hw: float = maxf(half_thickness * 0.65, 0.55)
-	var slope_run: float = maxf(clamped_rise * 0.58, half_thickness * 2.1)
-	var outer_hw: float = crest_hw + slope_run
-	var tip_outer_hw: float = outer_hw * 0.62
-	var full_offset: float = tip_outer_hw + player_radius + 0.12
-	var blend: float = clampf(-curve / 0.10, -1.0, 1.0)
-	return full_offset * blend
+static func compute_heading_wall_lateral_offset(curve: float, wall_height: float, half_thickness: float = 1.05, player_radius: float = 0.38, width_limit: float = INF) -> float:
+	var width := SculptedMagnetBody.arc_apron_width(clampf(wall_height, 0.8, 15.0), half_thickness)
+	var apron_offset := maxf(minf(width, width_limit) * 0.72 - player_radius, 0.0)
+	return apron_offset * clampf(-curve / 0.10, -1.0, 1.0)
 
 
 static func build_heading_wall_arc(anchor: Vector3, forward: Vector3, curve: float, total_len: float, wall_height: float, sand_terrain: SandTerrain = null, half_thickness: float = 1.05) -> PackedVector3Array:
-	var pts := PackedVector3Array()
-	var steps: int = 18
-	var safe_len: float = maxf(total_len, 8.0)
-	var step_len: float = safe_len / float(steps)
-	var total_turn: float = curve * WALL_MAX_TURN_RAD
-	var fwd_flat := Vector3(forward.x, 0.0, forward.z).normalized()
-	if fwd_flat.length_squared() < 0.0001:
-		fwd_flat = Vector3.FORWARD
-	var right: Vector3 = fwd_flat.cross(Vector3.UP).normalized()
-	var lateral_offset: float = compute_heading_wall_lateral_offset(curve, wall_height, half_thickness)
+	const STEPS := SculptedMagnetBody.ARC_STEPS
+	var curvature := PackedFloat32Array()
+	var integral := 0.0
+	for i in STEPS:
+		var t := (i + 0.5) / STEPS
+		var weight := smoothstep(0.0, 0.22, t) * (1.0 - 0.35 * smoothstep(0.82, 1.0, t))
+		curvature.append(weight)
+		integral += weight
 
-	var cursor: Vector3 = anchor + right * lateral_offset
-	if sand_terrain != null:
-		cursor = sand_terrain.clamp_world_pos_to_bounds(cursor)
-		cursor.y = sand_terrain.get_height_at_world_pos(cursor)
-	pts.append(cursor)
-
-	for i: int in range(1, steps + 1):
-		var t: float = (float(i) - 0.5) / float(steps)
-		var heading: Vector3 = fwd_flat.rotated(Vector3.UP, -total_turn * t)
-		cursor = cursor + heading * step_len
-		if sand_terrain != null:
-			cursor = sand_terrain.clamp_world_pos_to_bounds(cursor)
-			cursor.y = sand_terrain.get_height_at_world_pos(cursor)
+	var fwd := _flat_forward(forward)
+	var right := fwd.cross(Vector3.UP)
+	var step_len := maxf(total_len, 8.0) / STEPS
+	var max_turn := absf(curve) * WALL_MAX_TURN_RAD / integral
+	var radius_limit := 0.9 * step_len / maxf(max_turn, 0.000001)
+	var lateral_offset := compute_heading_wall_lateral_offset(curve, wall_height, half_thickness, 0.38, radius_limit)
+	var cursor := anchor + right * lateral_offset
+	var pts := PackedVector3Array([cursor])
+	var heading := 0.0
+	for weight in curvature:
+		var turn := curve * WALL_MAX_TURN_RAD * weight / integral
+		cursor += fwd.rotated(Vector3.UP, -(heading + 0.5 * turn)) * step_len
+		heading += turn
 		pts.append(cursor)
+
+	if sand_terrain != null:
+		# Translate the spine as a unit at terrain edges to preserve its curvature.
+		var lower := sand_terrain.to_local(pts[0])
+		var upper := lower
+		for point in pts:
+			var local := sand_terrain.to_local(point)
+			lower = lower.min(local)
+			upper = upper.max(local)
+		var width := SculptedMagnetBody.arc_apron_width(clampf(wall_height, 0.8, 15.0), half_thickness)
+		var extent := (upper - lower) * 0.5
+		var center := (lower + upper) * 0.5
+		var world_center := sand_terrain.to_global(center)
+		var fit_x := sand_terrain.to_local(sand_terrain.clamp_world_pos_to_bounds(world_center, width + extent.x))
+		var fit_z := sand_terrain.to_local(sand_terrain.clamp_world_pos_to_bounds(world_center, width + extent.z))
+		var offset := Vector3(fit_x.x - center.x, 0.0, fit_z.z - center.z)
+		for i in pts.size():
+			var point := sand_terrain.to_global(sand_terrain.to_local(pts[i]) + offset)
+			point.y = sand_terrain.get_height_at_world_pos(point)
+			pts[i] = point
 	return pts
 
 
@@ -260,10 +290,11 @@ static func compute_manual_reverse_ramp(p0: Vector3, fwd: Vector3, requested_hei
 	for i in range(8):
 		var fraction := i / 7.0
 		var point := start.lerp(tip, fraction)
-		var profile := pow(clampf((1.0 - fraction) * ramp_len / (ramp_len - 0.35), 0.0, 1.0), 1.35)
+		var profile := SculptedMagnetBody.ramp_profile(clampf((1.0 - fraction) * ramp_len / (ramp_len - 0.35), 0.0, 1.0))
 		point.y = lerpf(tip.y, top_y, profile) + 0.35
 		trajectory.append(point)
 	return {"valid": height >= 0.55 and terrain.is_within_bounds(start) and terrain.is_within_bounds(tip),
 		"blocked_by_hardened": terrain.is_hardened_at_world_pos(start, 2.0),
 		"start": start, "tip": tip, "target_top_y": top_y, "catch_height": height,
-		"half_width": half_w, "forward": fwd, "trajectory": trajectory}
+		"half_width": half_w, "forward": fwd, "trajectory": trajectory,
+		"slope": (top_y - tip.y) * SculptedMagnetBody.ramp_profile_derivative(CATCH_S_TARGET) / (ramp_len - 0.35)}

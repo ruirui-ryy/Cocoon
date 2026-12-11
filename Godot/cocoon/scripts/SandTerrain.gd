@@ -1199,6 +1199,7 @@ func spawn_hardened_arc_wall(center_pos: Vector3, bearing_rad: float, arc_radius
 			"spine_xz": spine_xz,
 			"spine_base_y": spine_base_y,
 			"wall_height": height,
+			"curve_sign": 1.0,
 			"half_thickness": wall_thickness * 0.42,
 		}, SculptedMagnetBody.MagnetState.HARDENED)
 		return {"ok": true, "center": center_pos}
@@ -2958,7 +2959,7 @@ func _clear_preview_buffers_only() -> void:
 	_preview_max_z = -1
 
 
-func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_thickness: float = 0.85, pillar_radius: float = 1.45) -> Dictionary:
+func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_thickness: float = 0.85, pillar_radius: float = 1.45, curve_sign: float = 0.0) -> Dictionary:
 	if points.is_empty():
 		clear_sculpt_preview()
 		return {"ok": false, "peak_add": 0.0, "is_pillar": false, "cell_count": 0}
@@ -2976,7 +2977,8 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 		if not is_pillar:
 			var spine := PackedVector2Array()
 			var bases := PackedFloat32Array()
-			for p in smooth_polyline_xz(points, 2):
+			var wall_points := smooth_polyline_xz(points, 2) if is_zero_approx(curve_sign) else points
+			for p in wall_points:
 				var xz := _vector_local_xz(p)
 				if not spine.is_empty() and spine[-1].distance_squared_to(xz) < 0.000001:
 					continue
@@ -2986,7 +2988,7 @@ func preview_sculpt_wall(points: PackedVector3Array, wall_height: float, half_th
 				var rise := clampf(wall_height, 0.8, 15.0)
 				return _preview_parametric_sculpt({"kind": SculptedMagnetBody.Kind.ARC_WALL,
 					"spine_xz": spine, "spine_base_y": bases, "wall_height": rise,
-					"half_thickness": half_thickness, "peak_add": rise}, spine)
+					"half_thickness": half_thickness, "curve_sign": curve_sign, "peak_add": rise}, spine)
 		_clear_parametric_preview()
 	var gs: int = grid_size
 	var peak_add: float = 0.0
@@ -3199,7 +3201,7 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 	var perp: Vector2 = Vector2(-dir.y, dir.x)
 	var base_y: float = _vector_base_height(point_a)
 	var local_top_y: float = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
-	var hw: float = clampf(half_width, 0.8, 4.0)
+	var hw: float = clampf(half_width, 0.8, 4.4)
 	if use_parametric_sculpt_meshes:
 		base_y = _sample_base_height_local(a_xz)
 		local_top_y = clampf(target_top_y_world - global_position.y, minf(base_y + 0.55, maximum_height), maximum_height)
@@ -3207,7 +3209,7 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 			"a_xz": a_xz, "b_xz": b_xz, "base_y": base_y, "top_y": local_top_y,
 			"half_width": hw, "peak_add": local_top_y - base_y}, PackedVector2Array([a_xz, b_xz]))
 	var outer_lat: float = hw + 0.55
-	var flat_lat: float = hw * 0.78
+	var flat_lat: float = hw * 0.84
 	var crest_start: float = maxf(span - 0.35, span * 0.86)
 	var crest_end: float = span + 0.30
 	var back_drop: float = 0.75
@@ -3235,7 +3237,7 @@ func preview_sculpt_ramp(point_a: Vector3, point_b: Vector3, target_top_y_world:
 			var long_w: float
 			if u < crest_start:
 				var u_norm: float = clampf(u / maxf(crest_start, 0.05), 0.0, 1.0)
-				long_w = pow(u_norm, 1.35)
+				long_w = SculptedMagnetBody.ramp_profile(u_norm)
 			elif u <= crest_end:
 				long_w = 1.0
 			else:
