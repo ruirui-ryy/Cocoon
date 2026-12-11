@@ -24,6 +24,8 @@ var enabled: bool = true
 var state: int = ACTIVE
 var elapsed := 0.0
 var phase_index := 0
+var portal_boss := false
+var max_shield := MAX_SHIELD
 var shield := MAX_SHIELD
 var integrity := MAX_INTEGRITY
 var invuln_timer := 0.0
@@ -43,7 +45,7 @@ func reset() -> void:
 	state = ACTIVE
 	elapsed = 0.0
 	phase_index = 0
-	shield = MAX_SHIELD
+	shield = max_shield
 	integrity = MAX_INTEGRITY
 	invuln_timer = 0.0
 	total_kills = 0
@@ -69,8 +71,8 @@ func step(delta: float, player_speed: float) -> Dictionary:
 		chain_count = 0
 	peak_speed = maxf(peak_speed, player_speed)
 	if player_speed >= 26.0:
-		shield = minf(MAX_SHIELD, shield + 4.5 * delta)
-	if not boss_spawned and (_boss_requested or elapsed >= BOSS_SPAWN_TIME):
+		shield = minf(max_shield, shield + 4.5 * delta)
+	if not boss_spawned and (_boss_requested or (not portal_boss and elapsed >= BOSS_SPAWN_TIME)):
 		boss_spawned = true
 		_boss_requested = false
 		tick.spawn_boss = true
@@ -91,7 +93,8 @@ func register_boss_defeated() -> bool:
 	if not boss_spawned or state != ACTIVE:
 		return false
 	boss_defeated = true
-	state = VICTORY
+	if not portal_boss:
+		state = VICTORY
 	return true
 
 
@@ -111,12 +114,12 @@ func register_kill(kill_tag: String) -> Dictionary:
 		chain_count += 1
 		max_chain = maxi(max_chain, chain_count)
 		chain_timer = CHAIN_WINDOW
-	shield = minf(MAX_SHIELD, shield + shield_gain)
+	shield = minf(max_shield, shield + shield_gain)
 	return {"is_physics": is_physics, "chain": chain_count, "shield_gain": shield_gain}
 
 
 func register_hardened_bounce() -> float:
-	shield = minf(MAX_SHIELD, shield + 5.0)
+	shield = minf(max_shield, shield + 5.0)
 	return 5.0
 
 

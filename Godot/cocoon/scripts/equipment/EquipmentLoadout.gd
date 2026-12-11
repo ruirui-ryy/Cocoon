@@ -25,6 +25,7 @@ var equipped_weapons: Array[StringName]:
 var equipped_brushes: Array[StringName]:
 	get:
 		return [brush_id]
+var run_stat_multipliers: Dictionary = {}
 var equipped_modifiers: Array[StringName] = []
 
 
@@ -124,7 +125,7 @@ func get_allowed_sculpt_shapes() -> Array[int]:
 
 
 func get_stat_mult(stat_key: String) -> float:
-	var multiplier := 1.0
+	var multiplier := float(run_stat_multipliers.get(stat_key, 1.0))
 	for id in equipped_modifiers:
 		var stats: Dictionary = Registry.get_item(id).get("stats", {})
 		multiplier *= float(stats.get(stat_key, 1.0))

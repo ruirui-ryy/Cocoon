@@ -1,5 +1,6 @@
 extends Node3D
 
+const ProcMap = preload("res://scripts/arena/ArenaProcMapGen.gd")
 const Presets = preload("res://scripts/arena/ArenaMapPresets.gd")
 const Boss = preload("res://scripts/arena/ArenaBoss.gd")
 const RunDirector = preload("res://scripts/arena/ArenaRunDirector.gd")
@@ -37,7 +38,33 @@ var _boss_hp: ProgressBar
 var _boss_armor: ProgressBar
 var _boss_phase: Label
 var _boss_summon: Button
+enum PortalState { IDLE, BOSS_ACTIVE, WARP_READY }
+
 var _preset: Presets
+var _proc_map: ProcMap
+var _proc_stage := 1
+var _proc_first_seed: int
+var _proc_upgrades: Dictionary = {}
+var _relics: Array[RelicTarget] = []
+var _portal_state := PortalState.IDLE
+var _portal_position: Vector3
+var _portal_glow: StandardMaterial3D
+var _portal_beam: StandardMaterial3D
+var _portal_charge := 0.0
+var _portal_inside := false
+var _warp_pending := false
+var _classic_fog: Color
+var _classic_sun: Color
+
+
+class RelicTarget extends StaticBody3D:
+	signal collected(relic: RelicTarget)
+	var upgrade: Dictionary
+	var crystal: MeshInstance3D
+
+	func take_cannon_hit(_point: Vector3, _damage: float, _charge: float, _reflected: bool) -> void:
+		collected.emit(self)
+
 var _props: Node3D
 var _enemies_root: Node3D
 var _kills := 0
@@ -67,6 +94,8 @@ var _run_overlay: Control
 var _run_title: Label
 var _run_stats: Label
 var _run_retry: Button
+var _run_endless: Button
+var _classic_survival := true
 var _capture_before_pause := true
 var _slowmo_enabled := true
 var _preview_active := false
@@ -164,6 +193,11 @@ var _explosion_control_mult_label: Label
 @onready var _hud: CanvasLayer = $HUD
 
 
+func _enter_tree() -> void:
+	var terrain: SandTerrain = $SandTerrain
+	terrain.cell_size = 408.0 / float(terrain.grid_size - 1)
+
+
 func _ready() -> void:
 	_stone.albedo_color = Color(0.21, 0.18, 0.19)
 	_stone.roughness = 0.92
@@ -185,7 +219,10 @@ func _ready() -> void:
 	_build_hud()
 	_build_console_panel()
 	_refresh_weapon_bar()
-	_load_map(Presets.MapId.CRATER_BOWL)
+	$WorldEnvironment.environment = $WorldEnvironment.environment.duplicate()
+	_classic_fog = $WorldEnvironment.environment.fog_light_color
+	_classic_sun = $Sun.light_color
+	_randomize_proc_map()
 
 
 func _exit_tree() -> void:
@@ -198,6 +235,10 @@ func _input(event: InputEvent) -> void:
 	var key: Key = KEY_NONE
 	if event is InputEventKey:
 		key = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+	if key in [KEY_N, KEY_F4] and (not _paused or _run_overlay.visible):
+		_randomize_proc_map()
+		get_viewport().set_input_as_handled()
+		return
 	if _run_overlay.visible:
 		if key == KEY_R:
 			_restart()
@@ -244,6 +285,10 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	match key:
+		KEY_E:
+			if not _proc_map or _portal_state != PortalState.IDLE or not _is_inside_portal(_player.global_position, 10.0):
+				return
+			_activate_portal()
 		KEY_ESCAPE:
 			_set_pause_open(not _paused)
 		KEY_R:
@@ -257,7 +302,7 @@ func _input(event: InputEvent) -> void:
 		KEY_F3:
 			_switch_map(Presets.MapId.TWIN_PEAK)
 		KEY_TAB:
-			_switch_map((int(_preset.id) + 1) % Presets.MapId.size() as Presets.MapId)
+			_switch_map(Presets.MapId.CRATER_BOWL if _proc_map else ((int(_preset.id) + 1) % Presets.MapId.size()) as Presets.MapId)
 		_:
 			return
 	get_viewport().set_input_as_handled()
@@ -289,6 +334,10 @@ func _process(delta: float) -> void:
 		holo_core.rotate_y(real_delta * 1.35)
 		holo_core.position.y = _console_parts["holo_core_base_y"] + sin(_console_anim_time * 2.2) * 0.15
 		holo_screen.position.y = _console_parts["holo_screen_base_y"] + sin(_console_anim_time * 1.7) * 0.07
+	if _proc_map:
+		for relic in _relics:
+			relic.crystal.rotate_y(real_delta * 1.65)
+		_portal_glow.emission_energy_multiplier = 3.6 + sin(Time.get_ticks_msec() * 0.005) * 0.8
 	_interact_prompt.visible = not _paused and not _console_open
 	_update_hud()
 
@@ -300,7 +349,8 @@ func _physics_process(delta: float) -> void:
 	if survival:
 		var tick := _run.step(delta, _player.velocity.length())
 		if tick.phase_changed:
-			_show_feedback("阶段 %d/3 · %s" % [_run.phase_index + 1, _run.get_phase().name], GOLD)
+			if not _proc_map:
+				_show_feedback("阶段 %d/3 · %s" % [_run.phase_index + 1, _run.get_phase().name], GOLD)
 			for archetype: int in tick.elite_burst:
 				_spawn_bug_outer_ring(archetype, 1.55, 1.22)
 		if tick.spawn_boss:
@@ -314,6 +364,8 @@ func _physics_process(delta: float) -> void:
 	var contact_offset := Vector3.UP * 0.9
 	var from := _previous_position + contact_offset
 	var to := pos + contact_offset
+	if _proc_map:
+		_update_proc_sites(delta, from, to)
 	_check_gates(from, to)
 	_check_pickups(from, to)
 	_update_chain(delta, from, to)
@@ -322,6 +374,9 @@ func _physics_process(delta: float) -> void:
 	if not _magnet_pads.is_empty() and _bug_rate_scale > 0.01:
 		var rate_mult := _run.get_effective_spawn_rate_mult() if survival else 1.0
 		var cap := _run.get_effective_max_bugs(_bug_max_count) if survival else _bug_max_count
+		if _proc_map:
+			rate_mult *= 1.0 + 0.18 * (_proc_stage - 1)
+			cap += mini(18, 2 * (_proc_stage - 1))
 		if _boss_active() and not _boss.is_enraged:
 			cap = maxi(0, cap - 4)
 		var interval := BUG_RESPAWN_INTERVAL / (_bug_rate_scale * rate_mult)
@@ -335,18 +390,29 @@ func _physics_process(delta: float) -> void:
 
 
 func _switch_map(id: Presets.MapId) -> void:
-	if id != _preset.id:
+	if _proc_map or id != _preset.id:
+		_proc_map = null
+		_proc_upgrades.clear()
 		_load_map(id)
 
 
 func _restart() -> void:
-	_load_map(_preset.id)
+	_proc_upgrades.clear()
+	if _proc_map:
+		_load_proc_stage(_proc_first_seed, 1)
+	else:
+		_load_map(_preset.id)
 
 
 func _load_map(id: Presets.MapId) -> void:
 	if _run_overlay.visible:
 		_set_run_ended_pause(false)
 	_clear_boss()
+	_run.portal_boss = _proc_map != null
+	_run.enabled = _run.portal_boss or _classic_survival
+	_run_toggle.set_pressed_no_signal(_run.enabled)
+	_run_endless.visible = not _run.portal_boss
+	_apply_proc_upgrades()
 	_run.reset()
 	_run_damage_flash.color.a = 0.0
 	_player.kinetic_cannon_enabled = true
@@ -371,20 +437,32 @@ func _load_map(id: Presets.MapId) -> void:
 
 	_preset = Presets.new(id)
 	_sand_terrain.reset_world_origin_offset()
-	_sand_terrain.set_terrain_preset(_preset.height_at, _preset.is_magnetized)
+	if _proc_map:
+		_sand_terrain.set_terrain_preset(_proc_map.height_at, _proc_map.is_magnetized)
+	else:
+		_sand_terrain.set_terrain_preset(_preset.height_at, _preset.is_magnetized)
 	_respawn(true)
 	_rebuild_props()
-	_run_toggle.disabled = _magnet_pads.is_empty()
+	_run_toggle.disabled = _proc_map != null or _magnet_pads.is_empty()
 	_map_badge.text = "F%d  %s" % [int(id) + 1, Presets.NAMES[id]]
 	_subtitle.text = Presets.SUBTITLES[id]
+	$WorldEnvironment.environment.fog_light_color = _classic_fog
+	$Sun.light_color = _classic_sun
+	if _proc_map:
+		$WorldEnvironment.environment.fog_light_color = ProcMap.FOG[_proc_map.biome]
+		$Sun.light_color = ProcMap.SUN[_proc_map.biome]
+		_map_badge.text = "STAGE %d · %s #%d" % [_proc_stage, ProcMap.NAMES[_proc_map.biome], _proc_map.seed_value]
+		_subtitle.text = "N 随机新图 · F 控制台 · F1-F3 经典图"
 	_update_hud()
 
 
 func _respawn(rolling_start: bool) -> void:
-	var spawn := _surface(_preset.spawn.x, _preset.spawn.y, 0.32)
-	if rolling_start and _preset.id == Presets.MapId.CRATER_BOWL:
+	var point := _proc_map.spawn if _proc_map else _preset.spawn
+	var yaw := _proc_map.spawn_yaw if _proc_map else _preset.spawn_yaw
+	var spawn := _surface(point.x, point.y, 0.32)
+	if not _proc_map and rolling_start and _preset.id == Presets.MapId.CRATER_BOWL:
 		spawn.y = maxf(spawn.y, 58.0)
-	_player.teleport_to(spawn, _preset.spawn_yaw)
+	_player.teleport_to(spawn, yaw)
 	_player.reset_physics_interpolation()
 	if rolling_start:
 		_player.velocity = -_player.global_basis.z * 11.0
@@ -495,15 +573,17 @@ func _rebuild_props() -> void:
 	_kills = 0
 	_bug_spawn_timer = 0.0
 	_magnet_pads.clear()
-	var is_crater := _preset.id == Presets.MapId.CRATER_BOWL
-	for spawn_point: Vector2 in _preset.magnet_spawns:
+	_relics.clear()
+	var is_crater := not _proc_map and _preset.id == Presets.MapId.CRATER_BOWL
+	var pads := _proc_map.magnet_spawns if _proc_map else _preset.magnet_spawns
+	for spawn_point: Vector2 in pads:
 		_add_magnet_pad(spawn_point)
 	if is_crater:
 		var crater_center := _surface(0.0, 0.0)
 		_sand_terrain.spawn_hardened_spire(crater_center, 21.7, 38.0)
 		for bearing: float in [30.0, 150.0, 270.0]:
 			_sand_terrain.spawn_hardened_arc_wall(crater_center, deg_to_rad(bearing), 121.0, 1.48, 46.5, 14.5)
-	if not _preset.magnet_spawns.is_empty():
+	if not _proc_map and not pads.is_empty():
 		var console_root := Node3D.new()
 		console_root.name = "BattlefieldConsole"
 		console_root.position = _surface(0.0, 24.0 if is_crater else 0.0, 0.0)
@@ -511,7 +591,7 @@ func _rebuild_props() -> void:
 		_props.add_child(console_root)
 		_console_parts = ArenaModels.build_arena_console(console_root)
 	if not _magnet_pads.is_empty():
-		for i in range(BUG_INITIAL_COUNT):
+		for i in range(BUG_INITIAL_COUNT + (mini(14, _proc_stage - 1) if _proc_map else 0)):
 			_spawn_bug_outer_ring()
 
 	_targets.clear()
@@ -521,9 +601,16 @@ func _rebuild_props() -> void:
 	_crystals_taken = 0
 	_gates_broken = 0
 	_chain_respawn = 0.0
-	for spec: Vector4 in _preset.monoliths:
+	_chain_time = 0.0
+	_chain_taken = 0
+	if _proc_map:
+		_build_proc_sites()
+	var monoliths := _proc_map.monoliths if _proc_map else _preset.monoliths
+	for spec: Vector4 in monoliths:
 		var pos := _surface(spec.x, spec.z, spec.y * 0.5 - 0.65)
 		_props.add_child(DesertMonolith.create(pos, Vector3(spec.w, spec.y, spec.w * 0.9), spec.x + spec.z))
+	if _proc_map:
+		return
 	for spec: Presets.StoneBox in _preset.stone_boxes:
 		var box := _stone_box(_props, spec.center, spec.size)
 		box.rotation.y = spec.yaw
@@ -557,7 +644,7 @@ func _spawn_bug_outer_ring(archetype: int = -1, hp_mult: float = 1.0, size_mult:
 			continue
 		var bug := ArenaFodder.new()
 		var kind := _next_bug_archetype() if archetype < 0 else archetype
-		bug.setup(_sand_terrain, _player, _sound, hp_mult, kind)
+		bug.setup(_sand_terrain, _player, _sound, hp_mult * (1.0 + 0.14 * (_proc_stage - 1) if _proc_map else 1.0), kind)
 		var spawn_height := 0.35 + (bug.flying_hover_height if kind == ArenaFodder.Archetype.FLYING else 0.0)
 		bug.position = _enemies_root.to_local(_surface(candidate.x, candidate.y, spawn_height))
 		bug.died.connect(_on_bug_died)
@@ -1040,11 +1127,11 @@ func _build_run_overlay(root: Control) -> void:
 	_run_retry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_run_retry.pressed.connect(_restart)
 	actions.add_child(_run_retry)
-	var endless := Button.new()
-	endless.text = "无尽沙盒继续"
-	endless.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	endless.pressed.connect(_continue_endless)
-	actions.add_child(endless)
+	_run_endless = Button.new()
+	_run_endless.text = "无尽沙盒继续"
+	_run_endless.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_run_endless.pressed.connect(_continue_endless)
+	actions.add_child(_run_endless)
 
 
 func _survival_enabled() -> bool:
@@ -1058,6 +1145,7 @@ func _set_survival_enabled(enabled: bool) -> void:
 			_run.reset()
 	if enabled and _run.state != RunDirector.ACTIVE:
 		_run.reset()
+	_classic_survival = enabled
 	_run.enabled = enabled
 	_run_toggle.set_pressed_no_signal(enabled)
 	_update_run_hud()
@@ -1074,12 +1162,18 @@ func _update_run_hud() -> void:
 		return
 	var remaining := _run.elapsed if _run.boss_spawned else _run.get_remaining_time()
 	_run_clock.text = "%s   ·   %s" % [_run.get_phase().name, _format_run_time(ceili(remaining))]
+	if _proc_map:
+		match _portal_state:
+			PortalState.IDLE: _run_clock.text = "寻找紫色传送门"
+			PortalState.BOSS_ACTIVE: _run_clock.text = "磁力巨像 · BOSS 决战"
+			PortalState.WARP_READY: _run_clock.text = "传送门已充能！冲入传送门跃迁至 Stage %d" % (_proc_stage + 1)
 	var timer_color := CYAN
-	if not _run.boss_spawned and remaining <= 15.0:
+	if not _proc_map and not _run.boss_spawned and remaining <= 15.0:
 		timer_color = GOLD if remaining > 5.0 else AMBER
 	_run_clock.add_theme_color_override("font_color", timer_color)
 	var cores := "◆ ".repeat(_run.integrity) + "◇ ".repeat(RunDirector.MAX_INTEGRITY - _run.integrity)
-	_run_shield_label.text = "动能护盾  %.0f / %.0f   %s" % [_run.shield, RunDirector.MAX_SHIELD, cores.strip_edges()]
+	_run_shield_label.text = "动能护盾  %.0f / %.0f   %s" % [_run.shield, _run.max_shield, cores.strip_edges()]
+	_run_shield_bar.max_value = _run.max_shield
 	_run_shield_bar.value = _run.shield
 
 
@@ -1187,6 +1281,10 @@ func _build_console_panel() -> void:
 	pages.custom_minimum_size = Vector2(700, 440)
 	rows.add_child(pages)
 	var battlefield := _add_console_page(pages, true)
+	var random_map := Button.new()
+	random_map.text = "随机生成新地图 (N)"
+	random_map.pressed.connect(_randomize_proc_map)
+	battlefield.add_child(random_map)
 	_run_toggle = CheckButton.new()
 	_run_toggle.text = "巨像挑战模式"
 	_run_toggle.set_pressed_no_signal(_run.enabled)
@@ -1626,6 +1724,15 @@ func _update_hud() -> void:
 		speed, boost_arrow, _player.movement_config.get_speed_tier(speed), state, brush_name, slowmo,
 	]
 	_speed.add_theme_color_override("font_color", CYAN if mag_boost_active else Color.WHITE)
+	if _proc_map:
+		var summary := PackedStringArray()
+		for upgrade in ProcMap.UPGRADES:
+			if _proc_upgrades.has(upgrade.id):
+				summary.append("%s ×%d" % [upgrade.name, _proc_upgrades[upgrade.id]])
+		_progress.text = "高地祭坛 %d/%d" % [_proc_map.relic_sites.size() - _relics.size(), _proc_map.relic_sites.size()]
+		if not summary.is_empty():
+			_progress.text += "   ·   " + "  ".join(summary)
+		return
 	if not _magnet_pads.is_empty():
 		var active_pads := 0
 		for pad in _magnet_pads:
@@ -1713,8 +1820,11 @@ func _boss_active() -> bool:
 
 
 func _summon_boss_now() -> void:
-	_set_survival_enabled(true)
-	_run.trigger_boss_now()
+	if _proc_map:
+		_activate_portal()
+	else:
+		_set_survival_enabled(true)
+		_run.trigger_boss_now()
 	_set_console_open(false)
 
 
@@ -1734,6 +1844,9 @@ func _spawn_boss() -> void:
 		if score < best_score:
 			best_score = score
 			site = candidate
+	if _proc_map:
+		site = _proc_map.portal_pos + (Vector2.ZERO - _proc_map.portal_pos).normalized() * 16.0
+		_boss.max_hp *= pow(1.25, _proc_stage - 1)
 	_boss.position = _surface(site.x, site.y, 0.05)
 	var facing := player_xz - site
 	_boss.rotation.y = atan2(facing.x, facing.y)
@@ -1776,7 +1889,12 @@ func _on_boss_enraged() -> void:
 
 
 func _on_boss_defeated() -> void:
-	if _run.register_boss_defeated():
+	if not _run.register_boss_defeated():
+		return
+	if _proc_map:
+		_set_portal_state(PortalState.WARP_READY)
+		_show_feedback("传送门已充能！冲入传送门跃迁至 Stage %d" % (_proc_stage + 1), GOLD)
+	else:
 		_finish_run(true)
 
 
@@ -1829,7 +1947,7 @@ func _update_boss_hud() -> void:
 	var active := _boss_active() and _run.state == RunDirector.ACTIVE
 	_boss_panel.visible = active
 	if is_instance_valid(_boss_summon):
-		_boss_summon.disabled = active
+		_boss_summon.disabled = active or (_proc_map != null and _portal_state != PortalState.IDLE)
 	if not active:
 		return
 	_boss_hp.max_value = _boss.max_hp
@@ -1841,3 +1959,179 @@ func _update_boss_hud() -> void:
 	var status := "破防硬直! %.1fs" % _boss.stagger_left if broken else "装甲硬直"
 	_boss_phase.text = "%s   ·   %.0f / %.0f HP   ·   %s" % [phase, _boss.hp, _boss.max_hp, status]
 	_boss_phase.add_theme_color_override("font_color", GOLD if broken else CYAN)
+
+
+func _randomize_proc_map() -> void:
+	_proc_upgrades.clear()
+	_proc_first_seed = _new_proc_seed()
+	_load_proc_stage(_proc_first_seed, 1)
+
+
+func _new_proc_seed() -> int:
+	var map_seed := randi()
+	while _proc_map and map_seed == _proc_map.seed_value:
+		map_seed = randi()
+	return map_seed
+
+
+func _load_proc_stage(map_seed: int, stage: int) -> void:
+	_proc_map = ProcMap.new(map_seed)
+	_proc_stage = stage
+	_load_map(Presets.MapId.CRATER_BOWL)
+
+
+func _apply_proc_upgrades() -> void:
+	var mag_stacks := int(_proc_upgrades.get("mag_range", 0))
+	_player.equipment_loadout.run_stat_multipliers = {
+		"cannon_damage_mult": 1.0 + 0.25 * int(_proc_upgrades.get("cannon_dmg", 0)),
+		"mag_range_mult": 1.0 + 0.18 * mag_stacks,
+		"mag_pull_mult": 1.0 + 0.15 * mag_stacks,
+		"sculpt_height_mult": 1.0 + 0.15 * int(_proc_upgrades.get("sculpt_boost", 0)),
+	}
+	_player.movement_config.run_mag_boost_bonus = 4.0 * int(_proc_upgrades.get("rail_speed", 0))
+	_run.max_shield = RunDirector.MAX_SHIELD + 30.0 * int(_proc_upgrades.get("shield_cap", 0))
+
+
+func _build_proc_sites() -> void:
+	for arc in _proc_map.hardened_arcs:
+		var center: Vector2 = arc.center
+		# SandTerrain's preset arc uses an inward curve sign.
+		_sand_terrain.spawn_hardened_arc_wall(_surface(center.x, center.y), arc.bearing, ProcMap.ARC_RADIUS, ProcMap.ARC_SPAN, 7.0, 7.5)
+	for spire in _proc_map.hardened_spires:
+		var p: Vector2 = spire.point
+		_sand_terrain.spawn_hardened_spire(_surface(p.x, p.y), 5.5, spire.height)
+	for i in range(_proc_map.rings.size()):
+		var ring := _add_collectible(EndlessCollectible.Kind.SKY_RING, _proc_map.rings[i])
+		ring.rotation = _proc_map.ring_rotations[i]
+		ring.scale *= 1.55
+		ring.pickup_radius *= 1.55
+	for site in _proc_map.relic_sites:
+		_build_relic(site)
+	_portal_position = _surface(_proc_map.portal_pos.x, _proc_map.portal_pos.y)
+	_portal_glow = _glow(Color("a894ff"), 3.6)
+	_portal_beam = _make_beacon(_props, _portal_position, 95.0, 1.9, Color("a894ff"))
+	var ring := _torus(_props, _portal_position + Vector3.UP * 6.7, 6.1, 7.0, _portal_glow)
+	ring.rotation.x = PI * 0.5
+	ring.rotation.y = atan2(_proc_map.spawn.x - _portal_position.x, _proc_map.spawn.y - _portal_position.z)
+	_torus(_props, _portal_position + Vector3.UP * 0.38, 6.7, 7.1, _portal_glow)
+	_torus(_props, _portal_position + Vector3.UP * 0.40, 7.8, 8.0, _glow(CYAN, 2.0))
+	_portal_charge = 0.0
+	_portal_inside = false
+	_warp_pending = false
+	_set_portal_state(PortalState.IDLE)
+
+
+func _build_relic(site: Dictionary) -> void:
+	var point: Vector2 = site.point
+	var relic := RelicTarget.new()
+	relic.position = _surface(point.x, point.y)
+	relic.collision_layer = ArenaPushPull.RELIC_TARGET_LAYER
+	relic.collision_mask = 0
+	relic.upgrade = site.upgrade
+	relic.collected.connect(_collect_relic)
+	_props.add_child(relic)
+	var pedestal := CylinderMesh.new()
+	pedestal.bottom_radius = 2.0
+	pedestal.top_radius = 1.1
+	pedestal.height = 1.5
+	pedestal.radial_segments = 6
+	_mesh_instance(relic, Vector3.UP * 0.56, pedestal, _stone)
+	_torus(relic, Vector3.UP * 1.1, 1.05, 1.46, _glow(CYAN, 2.8))
+	var prism := PrismMesh.new()
+	prism.size = Vector3(1.9, 2.7, 1.75)
+	relic.crystal = _mesh_instance(relic, Vector3.UP * 3.0, prism, _glow(GOLD, 3.3))
+	relic.crystal.rotation.z = 0.24
+	var shape := SphereShape3D.new()
+	shape.radius = 1.55
+	var collider := CollisionShape3D.new()
+	collider.position = relic.crystal.position
+	collider.shape = shape
+	relic.add_child(collider)
+	_make_beacon(relic, Vector3.UP * 1.5, 75.0, 0.90, GOLD)
+	_relics.append(relic)
+
+
+func _make_beacon(parent: Node3D, base: Vector3, height: float, radius: float, color: Color) -> StandardMaterial3D:
+	var material := _glow(color, 1.65)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color.a = 0.23
+	material.disable_fog = true
+	var beam := CylinderMesh.new()
+	beam.height = height
+	beam.bottom_radius = radius
+	beam.top_radius = radius * 0.42
+	beam.radial_segments = 12
+	beam.cap_bottom = false
+	beam.cap_top = false
+	_mesh_instance(parent, base + Vector3.UP * height * 0.5, beam, material)
+	return material
+
+
+func _collect_relic(relic: RelicTarget) -> void:
+	if not _relics.has(relic):
+		return
+	_relics.erase(relic)
+	var upgrade := relic.upgrade
+	_proc_upgrades[upgrade.id] = int(_proc_upgrades.get(upgrade.id, 0)) + 1
+	_apply_proc_upgrades()
+	if upgrade.id == "shield_cap":
+		_run.shield = _run.max_shield
+	relic.hide()
+	relic.queue_free()
+	_sound.play_collect()
+	_pulse(relic.position + Vector3.UP * 1.2, GOLD)
+	_player.launch_from_relic()
+	_show_feedback("获得强化: %s (%s)" % [upgrade.name, upgrade.desc], GOLD)
+
+
+func _is_inside_portal(pos: Vector3, radius: float) -> bool:
+	var offset := pos - _portal_position
+	return absf(offset.y) <= 10.0 and Vector2(offset.x, offset.z).length_squared() <= radius * radius
+
+
+func _update_proc_sites(delta: float, from: Vector3, to: Vector3) -> void:
+	for relic: RelicTarget in _relics.duplicate():
+		var center := relic.position + Vector3.UP * 2.1
+		var nearest := Geometry3D.get_closest_point_to_segment(center, from, to)
+		if nearest.distance_squared_to(center) <= 6.5 * 6.5:
+			_collect_relic(relic)
+	var inside := _is_inside_portal(to, 10.0)
+	if _portal_state == PortalState.IDLE:
+		_portal_charge = _portal_charge + delta if inside else 0.0
+		_interact_prompt.text = "紫色光柱 · 高速穿过中心可召唤首领"
+		if inside:
+			_interact_prompt.text = "[E] 召唤磁力巨像  ·  充能 %d%%" % mini(100, roundi(_portal_charge / 1.2 * 100.0))
+		var crossed_core := _is_inside_portal(Geometry3D.get_closest_point_to_segment(_portal_position, from, to), 4.0)
+		var surfed_through := crossed_core and _player.velocity.slide(Vector3.UP).length_squared() >= 18.0 * 18.0
+		if _portal_charge >= 1.2 or surfed_through:
+			_activate_portal()
+	elif _portal_state == PortalState.WARP_READY:
+		_interact_prompt.text = "冲入传送门 · Stage %d" % (_proc_stage + 1)
+		if inside and not _portal_inside and not _warp_pending:
+			_warp_pending = true
+			_warp_to_next_stage.call_deferred()
+	else:
+		_interact_prompt.text = "击败磁力巨像以充能传送门"
+	_portal_inside = inside
+
+
+func _activate_portal() -> void:
+	if _portal_state != PortalState.IDLE:
+		return
+	_set_portal_state(PortalState.BOSS_ACTIVE)
+	_run.trigger_boss_now()
+	_sound.play_circuit(true)
+
+
+func _set_portal_state(state: PortalState) -> void:
+	_portal_state = state
+	var color: Color = [Color("a894ff"), Color("ff2857"), Color("61ff9a")][state]
+	_portal_glow.albedo_color = color
+	_portal_glow.emission = color if state != PortalState.WARP_READY else GOLD
+	_portal_beam.albedo_color = Color(color, 0.23)
+	_portal_beam.emission = color
+
+
+func _warp_to_next_stage() -> void:
+	if _proc_map and _warp_pending and _portal_state == PortalState.WARP_READY and _run.state == RunDirector.ACTIVE:
+		_load_proc_stage(_new_proc_seed(), _proc_stage + 1)

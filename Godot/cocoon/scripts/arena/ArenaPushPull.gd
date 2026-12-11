@@ -5,6 +5,7 @@ const BuildEventBus = preload("res://scripts/equipment/BuildEventBus.gd")
 const BuildEventContext = preload("res://scripts/equipment/BuildEventContext.gd")
 
 const FALLBACK_SHATTER_RADIUS := 3.5
+const RELIC_TARGET_LAYER := 1 << 18
 
 var is_charging := false
 var charge_ratio := 0.0
@@ -124,7 +125,7 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 		action.charge = charge
 		player.get_build_event_bus().dispatch_core_action(&"cannon_fire", action)
 	var affected := _push_enemies(player, origin, forward, charge)
-	affected += int(_hit_boss(hit, charge, false))
+	affected += int(_hit_cannon_target(hit, charge, false, player))
 	var wall_action := "none"
 	var prompt := "动能霰弹炮"
 	var boost_res: Dictionary = {}
@@ -198,7 +199,7 @@ func fire_blast(player: Player, sand: SandTerrain, sound: SoundManager, charge: 
 		var reflected_charge := maxf(charge, 0.35) * 0.9
 		affected += _push_enemies(player, hit.position, reflected_dir, reflected_charge)
 		var reflected_hit := _ray_terrain(player, hit.position + hit.normal * 0.28, reflected_dir, ArenaPhysicsConfig.blast_range)
-		affected += int(_hit_boss(reflected_hit, reflected_charge, true))
+		affected += int(_hit_cannon_target(reflected_hit, reflected_charge, true, player))
 		for distance: float in [0.8, 2.4]:
 			ArenaVFX.spawn_shockwave_ring(host, hit.position + reflected_dir * distance, 1.0 + distance * 0.5, Color(1.0, 0.65, 0.25), 0.28, reflected_dir)
 		ArenaVFX.spawn_enemy_hit_sparks(host, hit.position, hit.normal, Color(1.0, 0.77, 0.45), 13)
@@ -360,14 +361,15 @@ func _grounded(obj: Node) -> bool:
 	return obj.has_method("is_airborne") and not bool(obj.call("is_airborne"))
 
 
-func _hit_boss(hit: Dictionary, charge: float, reflected: bool) -> bool:
+func _hit_cannon_target(hit: Dictionary, charge: float, reflected: bool, player: Player) -> bool:
 	var collider: Object = hit.get("collider")
 	if not is_instance_valid(collider) or not collider.has_method("take_cannon_hit"):
 		return false
-	collider.take_cannon_hit(hit.position, lerpf(45.0, 165.0, charge), charge, reflected)
+	var damage := lerpf(45.0, 165.0, charge) * player.equipment_loadout.get_stat_mult("cannon_damage_mult")
+	collider.take_cannon_hit(hit.position, damage, charge, reflected)
 	return true
 
 
 func _ray_terrain(player: Player, origin: Vector3, forward: Vector3, reach: float) -> Dictionary:
-	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, 1 | 2 | 16, [player.get_rid()])
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + forward * reach, 1 | 2 | 16 | RELIC_TARGET_LAYER, [player.get_rid()])
 	return player.get_world_3d().direct_space_state.intersect_ray(query)

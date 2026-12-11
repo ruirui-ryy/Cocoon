@@ -356,10 +356,10 @@ func _handle_sculpt_mouse_motion(relative: Vector2) -> bool:
 				var overflow := next_height - RAMP_HEIGHT_MIN
 				_sculpt_ramp_height = clampf(-RAMP_REVERSE_HEIGHT_MIN + overflow, -RAMP_REVERSE_HEIGHT_MAX, -RAMP_REVERSE_HEIGHT_MIN)
 			else:
-				_sculpt_ramp_height = clampf(next_height, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+				_sculpt_ramp_height = clampf(next_height, RAMP_HEIGHT_MIN, _get_ramp_height_limit())
 		elif next_height > -RAMP_REVERSE_HEIGHT_MIN:
 			var overflow := next_height + RAMP_REVERSE_HEIGHT_MIN
-			_sculpt_ramp_height = clampf(RAMP_HEIGHT_MIN + overflow, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+			_sculpt_ramp_height = clampf(RAMP_HEIGHT_MIN + overflow, RAMP_HEIGHT_MIN, _get_ramp_height_limit())
 		else:
 			_sculpt_ramp_height = clampf(next_height, -RAMP_REVERSE_HEIGHT_MAX, -RAMP_REVERSE_HEIGHT_MIN)
 	_preview_dirty = true
@@ -1435,7 +1435,7 @@ func _handle_smart_mouse_motion(relative: Vector2) -> bool:
 		_smart_wall_curve = clampf(_smart_wall_curve + along_motion * SmartSculpt.WALL_DX_SENSITIVITY, -curve_max, curve_max)
 	else:
 		_smart_height_offset = clampf(_smart_height_offset - along_motion * RAMP_MOUSE_SENSITIVITY,
-			-RAMP_REVERSE_HEIGHT_MAX - RAMP_HEIGHT_MAX, RAMP_HEIGHT_MAX + RAMP_REVERSE_HEIGHT_MAX)
+			-RAMP_REVERSE_HEIGHT_MAX - _get_ramp_height_limit(), _get_ramp_height_limit() + RAMP_REVERSE_HEIGHT_MAX)
 	return true
 
 
@@ -1483,7 +1483,7 @@ func _solve_smart_brush(strafe: float) -> Dictionary:
 	if defaults_to_catch:
 		offset = requested_height - SmartSculpt.launch_auto_height(speed, _pitch, RAMP_HEIGHT_MIN)
 	return SmartSculpt.compute_launch_ramp(p0, speed, fwd, _pitch, offset, _sand_terrain,
-		sculpt_ramp_half_width, SCULPT_RAMP_LENGTH, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX, _smart_aim_ground)
+		sculpt_ramp_half_width, SCULPT_RAMP_LENGTH, RAMP_HEIGHT_MIN, _get_ramp_height_limit(), _smart_aim_ground)
 
 
 func _update_smart_preview(releasing: bool = false) -> Dictionary:
@@ -1731,7 +1731,7 @@ func _update_vector_preview() -> void:
 				var base_y := maxf(_sand_terrain.get_height_at_world_pos(start), tip.y)
 				_sand_terrain.preview_sculpt_ramp(tip, start, base_y + catch_height, half_w)
 			else:
-				use_height = clampf(use_height, RAMP_HEIGHT_MIN, RAMP_HEIGHT_MAX)
+				use_height = clampf(use_height, RAMP_HEIGHT_MIN, _get_ramp_height_limit())
 				var base_y := _sand_terrain.get_height_at_world_pos(start)
 				_sand_terrain.preview_sculpt_ramp(start, tip, base_y + use_height, half_w)
 		return
@@ -2302,3 +2302,16 @@ func _update_weapon_aim(sand_hit: Vector3, primary: bool) -> void:
 		_boost_ready_aim = _sand_terrain.is_magnet_within_boost_radius(sand_hit, global_position, _effective_boost_radius())
 		if _boost_ready_aim:
 			_aim_hint = {"text": "爆破推进", "crosshair": "◎", "color": EquipmentController.GOLD}
+
+
+func _get_ramp_height_limit() -> float:
+	return RAMP_HEIGHT_MAX * equipment_loadout.get_stat_mult("sculpt_height_mult")
+
+
+func launch_from_relic() -> void:
+	var forward := Vector3(velocity.x, 0.0, velocity.z)
+	if forward.length_squared() < 1.0:
+		forward = -global_basis.z
+	velocity += forward.normalized() * 6.0
+	velocity.y = maxf(velocity.y, 5.0)
+	_finish_explosion_boost(true)

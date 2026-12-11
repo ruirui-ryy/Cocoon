@@ -89,6 +89,8 @@ func _setup(forward: Vector3, _aim_point: Vector3, volume: float, _radius: float
 	_absorbed = clampf(absorbed, 0.0, 1.0)
 	_powered = powered
 	_damage_scale = 1.0 + clampf(charge, 0.0, 1.0) * 0.35
+	if is_instance_valid(_player):
+		_damage_scale *= _player.equipment_loadout.get_stat_mult("cannon_damage_mult")
 
 	var volume_norm: float = clampf(volume / 3.2, 0.0, 1.0)
 	var count: int = int(round(lerpf(
